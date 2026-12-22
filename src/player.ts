@@ -11,6 +11,7 @@ import type { City } from './tiles.ts'
 import { Walker, wrap } from './walker.ts'
 import type { Obstacle } from './traffic.ts'
 import type { World } from './world.ts'
+import type { Hear } from './audio.ts'
 
 export type Mode = 'walk' | 'drive' | 'glide' | 'drone'
 export const MODES: Record<string, Mode> = { Digit1: 'walk', Digit2: 'drive', Digit3: 'glide', Digit4: 'drone' }
@@ -43,6 +44,8 @@ export class Player {
   private orbit = { yaw: 0, pitch: 0 } // radians a second
   private blend: { position: THREE.Vector3; turn: THREE.Quaternion; fov: number; t: number; seconds: number } | null = null
   private gettingOut = false
+  private heard = new THREE.Vector3()
+  private listening = false
 
   constructor(world: World, city: City, physics: Physics, input: Input, camera: THREE.PerspectiveCamera,
     drone: Drone, grounds: Grounds, shapes: Map<string, THREE.BufferGeometry>) {
@@ -91,6 +94,32 @@ export class Player {
   visit(view: View) {
     if (this.mode !== 'drone') this.go('drone')
     this.drone.flyTo(view)
+  }
+
+  /** What the soundscape needs: pace, footing, and whether this is a run. */
+  listen(dt: number): Hear {
+    if (!this.listening) {
+      this.heard.copy(this.position)
+      this.listening = true
+    }
+    const moved = this.position.distanceTo(this.heard) / Math.max(dt, 0.001)
+    this.heard.copy(this.position)
+    if (this.mode === 'walk') {
+      const speed = Math.hypot(this.walker.velocity.x, this.walker.velocity.z)
+      return {
+        mode: 'walk', speed, altitude: this.altitude, grounded: this.walker.grounded,
+        moving: speed > 0.35, running: speed > 4.4,
+      }
+    }
+    if (this.mode === 'drive') {
+      const speed = Math.abs(this.car.speed)
+      return { mode: 'drive', speed, altitude: this.altitude, grounded: true, moving: speed > 0.4, running: false }
+    }
+    if (this.mode === 'glide') {
+      return { mode: 'glide', speed: this.glider.speed, altitude: this.altitude, grounded: false, moving: true, running: false }
+    }
+    const speed = Math.max(this.drone.pace(), moved)
+    return { mode: 'drone', speed, altitude: this.altitude, grounded: false, moving: speed > 1, running: false }
   }
 
   /** Where the player is looking, for saving a visit. */

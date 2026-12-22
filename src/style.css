@@ -75,6 +75,15 @@ p { margin: 0; }
   position: fixed; right: 16px; top: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
   z-index: 3;
 }
+.sound {
+  width: 54px; height: 54px; display: grid; place-items: center; padding: 0; cursor: pointer; border: 3px solid #f4f7f2e6; border-radius: 50%;
+  background: linear-gradient(180deg, #ffffff4a 0%, #ffffff14 42%, #06351c1f 100%), linear-gradient(180deg, #1a9a5273 0%, #0f7a407d 48%, #0b64348a 100%);
+  box-shadow: inset 0 1px 0 #ffffff99, 0 10px 28px #00000055, 0 0 0 1px #0a3d2244;
+  -webkit-backdrop-filter: blur(22px) saturate(1.45); backdrop-filter: blur(22px) saturate(1.45);
+}
+.sound svg { width: 24px; height: 24px; fill: none; stroke: #f4f7f2; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sound:hover { filter: brightness(1.12); }
+.sound[aria-pressed="false"] { opacity: .72; }
 .hud-sheet {
   --panel-h: 54px;
   position: relative; width: 54px; height: 54px;

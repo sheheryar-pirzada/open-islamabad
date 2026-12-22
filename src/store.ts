@@ -6,6 +6,7 @@ const MODES: Mode[] = ['walk', 'drive', 'glide', 'drone']
 
 export interface Prefs {
   labels: boolean
+  muted: boolean
 }
 
 export interface SavedPlace {
@@ -22,7 +23,7 @@ export interface SaveData {
   last: SavedPlace | null
 }
 
-export const DEFAULT_PREFS: Prefs = { labels: true }
+export const DEFAULT_PREFS: Prefs = { labels: true, muted: false }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
@@ -31,6 +32,7 @@ function prefsFrom(value: unknown): Prefs {
   if (!value || typeof value !== 'object') return prefs
   const raw = value as Record<string, unknown>
   if (typeof raw.labels === 'boolean') prefs.labels = raw.labels
+  if (typeof raw.muted === 'boolean') prefs.muted = raw.muted
   return prefs
 }
 

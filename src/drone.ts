@@ -28,6 +28,10 @@ export class Drone {
     return y - this.world.ground(x, z, y)
   }
 
+  pace(): number {
+    return this.velocity.length()
+  }
+
   private speed(): number {
     return THREE.MathUtils.clamp(this.altitude() * 0.9, 18, 900)
   }

@@ -8,6 +8,7 @@ import { baysOf, floorHeight, floorsOf, FLATS, HOUSE, OFFICE, SHOPS } from './fa
 import { kerbed, SURFACE, type Patch } from './ground.ts'
 import { PARAPET, Places, Pool, type Shapes } from './kit.ts'
 import { CELL, type City, type Tile } from './tiles.ts'
+import { timed } from './timing.ts'
 import type { World } from './world.ts'
 
 const BLOCK = 4 // cells along a side. Planting is worked out one block at a time.
@@ -172,7 +173,7 @@ export class Dressing {
     const size = BLOCK * CELL
     const tile = this.city.tileAt(x0 + (bi + 0.5) * size, z0 + (bj + 0.5) * size)
     if (!tile?.data) return null
-    const plots = this.plant(tile, x0 + bi * size, z0 + bj * size, chances(bi * 7919 + bj * 104729 + 17))
+    const plots = timed('dressing block', () => this.plant(tile, x0 + bi * size, z0 + bj * size, chances(bi * 7919 + bj * 104729 + 17)))
     this.blocks.set(key, plots)
     return plots
   }
@@ -189,7 +190,7 @@ export class Dressing {
       const [i, j] = [Math.floor((x - left) / CELL), Math.floor((z - top) / CELL)]
       return i >= 0 && i < BLOCK && j >= 0 && j < BLOCK ? plots[j * BLOCK + i] : null
     }
-    const read = this.drawPlan(tile, left, top)
+    const read = timed('dressing plan', () => this.drawPlan(tile, left, top))
     const shade = new THREE.Color()
 
     const grow = (kind: number, x: number, z: number, scale: number, known = false) => {

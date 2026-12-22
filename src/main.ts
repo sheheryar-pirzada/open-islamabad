@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import './style.css'
+import { Soundscape } from './audio.ts'
 import { Benches } from './benches.ts'
 import { Buses } from './buses.ts'
 import { Centaurus } from './centaurus.ts'
@@ -20,6 +21,7 @@ import { Player } from './player.ts'
 import { School } from './school.ts'
 import { HAZE, Light, makeHorizon, makeSky, type Grounds } from './scenery.ts'
 import { City } from './tiles.ts'
+import { timings } from './timing.ts'
 import { Traffic } from './traffic.ts'
 import { makeDeck } from './deck.ts'
 import { makeTunnel } from './tunnel.ts'
@@ -77,7 +79,12 @@ async function start() {
   const kites = new Kites(world)
   scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, tunnels, player.group, kites.mesh, dressing.group, grass.mesh, traffic.group, buses.group)
   const saved = store.load()
-  const hud = new Hud(world, drone, player, saved.prefs, (prefs) => store.savePrefs(prefs))
+  const sound = new Soundscape(saved.prefs.muted, (muted) => store.savePrefs({ ...store.load().prefs, muted }))
+  sound.mount(document.querySelector('#hud-right')!)
+  addEventListener('keydown', (event) => {
+    if (event.code === 'KeyM' && !event.repeat && !document.body.classList.contains('welcoming')) sound.setMuted(!sound.muted)
+  })
+  const hud = new Hud(world, drone, player, saved.prefs, (prefs) => store.savePrefs({ ...store.load().prefs, labels: prefs.labels }))
 
   // Start above Blue Area, looking up the avenue to the mosque and the hills.
   // ?at=x,z,height,yaw,pitch opens a particular view instead.
@@ -117,13 +124,14 @@ async function start() {
   let ready = false
   const was = new THREE.Vector3()
   const ahead = new THREE.Vector3()
-  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses }
+  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses, sound, timings }
   if (import.meta.env.DEV) Object.assign(window, { game: state })
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(Math.max(now - last, 0) / 1000, 0.1)
     last = now
     was.copy(player.position)
     player.update(dt)
+    sound.update(dt, player.listen(dt))
     kites.update(player.position, now / 1000)
     state.settled = city.update(camera.position, ready ? 5 : 30)
     blow(now / 1000)

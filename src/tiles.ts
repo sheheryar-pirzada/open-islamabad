@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { GROUND_FRAGMENT, GROUND_PARS } from './detail.ts'
 import { lookOf, type Look, wallMaterial } from './facade.ts'
 import { FAR_GRAVEL, FAR_PAVING, FAR_VERGE, groundUniforms, roadside } from './ground.ts'
+import { timed } from './timing.ts'
 import { trenchShader, type Underpass } from './underpass.ts'
 import { fetchBuffer, World } from './world.ts'
 
@@ -772,10 +773,10 @@ export class City {
       if (terrain !== tile.terrainLevel) work.push(() => tile.buildTerrain(terrain))
       if (tile.data) {
         const paint = levelFor(PAINT, tile.distance, tile.paintLevel)
-        if (paint !== tile.paintLevel) work.push(() => tile.paint(paint, this.anisotropy))
+        if (paint !== tile.paintLevel) work.push(() => timed(`paint ${PAINT[paint].pixels}`, () => tile.paint(paint, this.anisotropy)))
         if (!tile.boxes && tile.data.boxCount) work.push(() => tile.buildBoxes())
         if (!tile.outlines && tile.data.outlines.length && tile.distance < OUTLINES_WITHIN) {
-          work.push(() => tile.buildOutlines())
+          work.push(() => timed('outlines', () => tile.buildOutlines()))
         }
       }
       for (const job of work) {
