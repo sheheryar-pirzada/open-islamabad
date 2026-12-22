@@ -5,6 +5,7 @@
  */
 import RAPIER from '@dimforge/rapier3d-compat'
 import * as THREE from 'three'
+import type { Headlights } from './headlights.ts'
 import type { MetroStation } from './metro.ts'
 import { GROUPS, type Physics } from './physics.ts'
 import { loadShapes, shiny, type Obstacle } from './traffic.ts'
@@ -12,6 +13,8 @@ import type { World } from './world.ts'
 
 // Metres behind the nose, as in tools/build_bus.py.
 const [AXLE_1, AXLE_2, JOINT, AXLE_3, LENGTH] = [2.9, 9.4, 11.6, 15.1, 18]
+const HEAD = { x: 0.95, y: 0.75, z: -AXLE_2 - 0.02 }
+const TAIL = { x: 1.05, y: 1, z: LENGTH - JOINT + 0.02 }
 const [FRONT_END, TRAILER_START] = [10.9, 12.3]
 const [TRACK, RADIUS] = [1.08, 0.48]
 const FOLDS = 7
@@ -367,6 +370,10 @@ export class Buses {
         body.setNextKinematicRotation(TURN)
       }
     }
+  }
+
+  light(lights: Headlights, camera: THREE.Vector3) {
+    for (const { front, trailer } of this.buses) lights.add(front, HEAD, trailer, TAIL, camera)
   }
 
   private draw(camera: THREE.Vector3) {

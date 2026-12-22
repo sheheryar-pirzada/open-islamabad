@@ -54,6 +54,8 @@ const ICONS = {
   speed: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.2 16.8A8 8 0 1 1 18.8 16.8"/><path d="m12 13 4.2-4.2"/><circle class="fill" cx="12" cy="13" r="1.3"/></svg>',
   climb: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6"/><path d="m7 11 5-5 5 5"/></svg>',
   drop: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v13"/><path d="m7 13 5 5 5-5"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg>',
+  weather: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5a4 4 0 0 1-.4-8 5.5 5.5 0 0 1 10.6 1.2 3.5 3.5 0 0 1-.4 6.8H7Z"/></svg>',
   level: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16"/><path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/></svg>',
 } as const
 
@@ -146,7 +148,7 @@ export class Hud {
     }
     const fab = $('modes').querySelector('.hud-fab')
     if (fab) fab.innerHTML = MODE_ICONS[mode]
-    $('help').textContent = `${HELP[mode]} · L labels · M sound`
+    $('help').textContent = `${HELP[mode]} · L labels · M sound · T time of day`
   }
 
   private bindSheets() {
@@ -234,7 +236,7 @@ export class Hud {
   }
 
   /** Slower-changing text; no need to do this every frame. */
-  updateText() {
+  updateText({ time, weather }: { time: string; weather: string }) {
     const { x, z } = this.player.position
     let best = sectorAt(this.world.info.sectors, x, z)
     let nearest = best ? 0 : 2200
@@ -244,6 +246,7 @@ export class Hud {
     }
     $('place').textContent = best || (this.world.ground(x, z) > 700 ? 'Margalla Hills' : 'Islamabad')
     $('altitude').replaceChildren(...this.status())
+    $('sky').replaceChildren(chip(ICONS.clock, time), ...(weather ? [chip(ICONS.weather, weather)] : []))
   }
 
   private status(): HTMLElement[] {

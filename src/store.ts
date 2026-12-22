@@ -4,9 +4,14 @@ import type { Mode } from './player.ts'
 const KEY = 'islamabad.save'
 const MODES: Mode[] = ['walk', 'drive', 'glide', 'drone']
 
+export type TimeChoice = 'live' | 'morning' | 'afternoon' | 'evening' | 'night'
+const TIMES: TimeChoice[] = ['live', 'morning', 'afternoon', 'evening', 'night']
+
 export interface Prefs {
   labels: boolean
   muted: boolean
+  /** Follow the clock in Islamabad, or keep to one time of day. */
+  time: TimeChoice
 }
 
 export interface SavedPlace {
@@ -23,7 +28,7 @@ export interface SaveData {
   last: SavedPlace | null
 }
 
-export const DEFAULT_PREFS: Prefs = { labels: true, muted: false }
+export const DEFAULT_PREFS: Prefs = { labels: true, muted: false, time: 'live' }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
@@ -33,6 +38,7 @@ function prefsFrom(value: unknown): Prefs {
   const raw = value as Record<string, unknown>
   if (typeof raw.labels === 'boolean') prefs.labels = raw.labels
   if (typeof raw.muted === 'boolean') prefs.muted = raw.muted
+  if (TIMES.includes(raw.time as TimeChoice)) prefs.time = raw.time as TimeChoice
   return prefs
 }
 

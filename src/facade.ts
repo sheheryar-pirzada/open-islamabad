@@ -1,5 +1,6 @@
 /** What the walls and roofs of ordinary buildings look like. Drawn in the shader, so all of them can have it. */
 import * as THREE from 'three'
+import { LAMPS } from './daylight.ts'
 
 export const HOUSE = 0
 export const FLATS = 1
@@ -42,6 +43,7 @@ export function wallMaterial(boxes: boolean): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial({ vertexColors: !boxes })
   material.customProgramCacheKey = () => `walls-${boxes}`
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.lamps = LAMPS
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
         attribute vec4 look; ${boxes ? '' : 'attribute vec3 wall;'}
@@ -62,12 +64,14 @@ export function wallMaterial(boxes: boolean): THREE.MeshLambertMaterial {
       .replace('#include <common>', `#include <common>\n${PARS}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         diffuseColor.rgb = onLook.z > 0.5 ? roof( diffuseColor.rgb, length( vViewPosition ) ) : facade( diffuseColor.rgb );`)
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += roomLight * lamps;')
   }
   return material
 }
 
 const PARS = /* glsl */`
   varying vec4 onWall; varying vec3 onLook; varying vec2 onRoof;
+  uniform float lamps; vec3 roomLight = vec3( 0.0 ); // from windows and shops, after dark
   float chance( vec2 p ) { p = fract( p * vec2( 0.1031, 0.1130 ) + 0.317 ); p += dot( p, p.yx + 33.33 ); return fract( ( p.x + p.y ) * p.x ); }
   float speckle( vec2 p ) {
     vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
@@ -121,6 +125,10 @@ const PARS = /* glsl */`
     c = mix( c, mix( glass, vec3( s > 0.5 ? 0.5 : 0.09 ), bar * 0.8 ), pane );
     float cover = 4.0 * size.x * size.y / ( wide * tall ) * ( office ? 1.0 : onWall.z > 6.0 ? 0.82 : 0.45 );
     c = mix( c, mix( wall, vec3( 0.10, 0.12, 0.13 ), cover ), blur );
+    // Some rooms have a light on, warm or white. Far off, where windows run together, whole bays do.
+    float on = step( office ? 0.7 : 0.6, fract( r * 57.0 ) );
+    vec3 bulb = mix( vec3( 1.0, 0.62, 0.28 ), vec3( 0.85, 0.92, 1.0 ), step( office ? 0.35 : 0.72, fract( r * 83.0 ) ) ) * ( 0.45 + 0.5 * fract( r * 19.0 ) );
+    roomLight = bulb * on * mix( pane * ( 1.0 - bar * 0.8 ), cover, blur );
     // A line at each floor.
     float line = inside( vec2( 0.0, ( at.y - floor( at.y + 0.5 ) ) * tall ), vec2( 1.0, 0.07 ), soft );
     c = mix( c, wall * ( s > 0.4 ? 1.1 : 0.8 ), line * ( 1.0 - blur ) * step( tall * 0.5, v ) );
@@ -137,13 +145,17 @@ const PARS = /* glsl */`
             ( 0.35 + 0.65 * chance( floor( q * vec2( 5.0, 2.2 ) ) + floor( r * 60.0 ) ) * ( 1.0 - smoothstep( 0.1, 0.4, soft.x ) ) )
             * smoothstep( 0.08, 0.2, fract( q.y * 2.2 ) ) * step( 0.45, q.y ) );
       c = mix( wall * 0.85, behind, front );
+      roomLight = r < 0.45 ? vec3( 0.0 ) : ( behind * 2.2 + vec3( 0.12, 0.09, 0.05 ) ) * front;
       float sign = inside( q - vec2( 0.0, 2.62 + ( tall - 2.62 ) * 0.42 - 0.05 ), vec2( wide * 0.5 - 0.06, 0.36 ), soft );
       vec2 letter = vec2( m.x * 4.2, v * 3.0 );
       float writing = step( 0.56, speckle( letter + r * 90.0 ) ) * inside( q - vec2( 0.0, 2.62 + ( tall - 2.62 ) * 0.42 - 0.05 ), vec2( wide * 0.34, 0.15 ), soft );
       c = mix( c, mix( paint, vec3( 0.75, 0.72, 0.62 ), writing * ( 1.0 - smoothstep( 0.05, 0.2, soft.x ) ) ), sign );
+      if ( r >= 0.45 ) roomLight += c * sign * 0.9;
     } else if ( ! office && v < 2.3 && abs( id.x - floor( fract( seed * 5.7 ) * bays ) ) < 0.5 ) {
       vec2 q = vec2( m.x, v - 1.1 );
-      c = mix( wall, vec3( 0.13, 0.08, 0.05 ), inside( q, vec2( 0.55, 1.1 ), soft ) );
+      float door = inside( q, vec2( 0.55, 1.1 ), soft );
+      c = mix( wall, vec3( 0.13, 0.08, 0.05 ), door );
+      roomLight *= 1.0 - door;
       c = mix( c, vec3( 0.2, 0.13, 0.085 ), inside( vec2( abs( q.x ) - 0.27, abs( q.y ) - 0.5 ), vec2( 0.18, 0.36 ), soft ) );
     }
     return c;

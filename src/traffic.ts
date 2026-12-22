@@ -6,6 +6,8 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { DAY } from './daylight.ts'
+import type { Headlights, Lamps } from './headlights.ts'
 import { GROUPS, type Physics } from './physics.ts'
 import type { City, Segment } from './tiles.ts'
 import type { World } from './world.ts'
@@ -23,21 +25,28 @@ const BUSWAY = 7 // metres wide, which no other road of its kind is
 interface Kind {
   name: string; wheel: string
   front: number; rear: number; track: number; radius: number; long: number; wide: number; high: number
+  head: Lamps; tail: Lamps
   paints: string[] // empty if painted already. Listed more than once if common
 }
-const TAXI = { wheel: 'wheel', front: -1.02, rear: 1.14, track: 0.6, radius: 0.262, long: 1.65, wide: 0.7, high: 1.4, paints: [] } // as in tools/build_taxi.py
+const TAXI = { wheel: 'wheel', front: -1.02, rear: 1.14, track: 0.6, radius: 0.262, long: 1.65, wide: 0.7, high: 1.4,
+  head: { x: 0.49, y: 0.565, z: -1.62 }, tail: { x: 0.57, y: 0.66, z: 1.64 }, paints: [] } // as in tools/build_taxi.py
 const [WHITE, SILVER, GREY, BLACK, RED, BLUE] = ['#eceded', '#b4b8bb', '#4d5257', '#101114', '#8c121c', '#27507f']
 const KINDS: Kind[] = [
   { name: 'yellow', ...TAXI },
   { name: 'black', ...TAXI },
   // The rest as in tools/build_cars.py
   { name: 'saloon', wheel: 'saloon-wheel', front: -1.385, rear: 1.315, track: 0.775, radius: 0.32, long: 2.32, wide: 0.9, high: 1.43,
+    head: { x: 0.66, y: 0.68, z: -2.22 }, tail: { x: 0.68, y: 0.88, z: 2.24 },
     paints: [WHITE, BLACK, WHITE, GREY, SILVER, RED, WHITE, BLUE, BLACK] },
   { name: 'family', wheel: 'family-wheel', front: -1.35, rear: 1.25, track: 0.735, radius: 0.3, long: 2.22, wide: 0.85, high: 1.5,
+    head: { x: 0.63, y: 0.69, z: -2.12 }, tail: { x: 0.64, y: 0.9, z: 2.14 },
     paints: [WHITE, SILVER, GREY, WHITE, RED, BLACK, SILVER, BLUE] },
   { name: 'hatch', wheel: 'hatch-wheel', front: -1.15, rear: 1.31, track: 0.645, radius: 0.27, long: 1.7, wide: 0.74, high: 1.49,
+    head: { x: 0.54, y: 0.695, z: -1.6 }, tail: { x: 0.5, y: 0.48, z: 1.64 },
     paints: [WHITE, SILVER, WHITE, '#3f7fae', GREY, WHITE, BLACK, SILVER] },
 ]
+/** The player's car, which is one of them. */
+export const SALOON = KINDS.find(({ name }) => name === 'saloon')!
 const MIX = [4, 0, 2, 3, 4, 1, 2, 4, 3] // which kinds, over and over
 
 /** One stretch of road being driven, from `from` metres along it. `way` is 1 if from a to b. */
@@ -73,6 +82,7 @@ export function shiny(glass: boolean): THREE.Material {
   const material = new THREE.MeshLambertMaterial(
     { vertexColors: true, transparent: glass, opacity: glass ? 0.42 : 1, depthWrite: !glass, side: glass ? THREE.DoubleSide : THREE.FrontSide })
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.day = DAY
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying float gloss;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\ngloss = uv.x;')
@@ -81,14 +91,14 @@ export function shiny(glass: boolean): THREE.Material {
           vColor.rgb = mix( vColor.rgb, color.rgb, uv.y ); // only the paint, which is 0 here, as glTF turns textures over
         #endif`)
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float gloss;')
+      .replace('#include <common>', '#include <common>\nvarying float gloss; uniform float day;')
       .replace('#include <opaque_fragment>', /* glsl */`
         vec3 look = normalize( vViewPosition ), facing = normalize( normal );
         float glance = pow( 1.0 - clamp( dot( facing, look ), 0.0, 1.0 ), 4.0 );
         vec3 away = inverseTransformDirection( reflect( - look, facing ), viewMatrix );
         vec3 sky = mix( vec3( 0.16, 0.16, 0.14 ), mix( vec3( 0.55, 0.63, 0.7 ), vec3( 0.16, 0.3, 0.5 ), clamp( away.y, 0.0, 1.0 ) ), smoothstep( -0.06, 0.08, away.y ) );
         float mirror = gloss * gloss * ( 0.05 + 0.55 * glance );
-        outgoingLight = mix( outgoingLight, sky, mirror );
+        outgoingLight = mix( outgoingLight, sky * day, mirror );
         #if NUM_DIR_LIGHTS > 0
           vec3 halfway = normalize( directionalLights[ 0 ].direction + look );
           outgoingLight += directLight.color * gloss * gloss * 0.35 * pow( max( dot( facing, halfway ), 0.0 ), 140.0 );
@@ -431,6 +441,14 @@ export class Traffic {
       if (!taxi) continue
       body.setNextKinematicTranslation(this.physics.toLocal(taxi.position))
       body.setNextKinematicRotation(this.pose(taxi, TURN))
+    }
+  }
+
+  light(lights: Headlights, camera: THREE.Vector3) {
+    for (const taxi of this.taxis) {
+      if (!taxi.active) continue
+      BODY.compose(taxi.position, this.pose(taxi, TURN), ONE)
+      lights.add(BODY, taxi.kind.head, BODY, taxi.kind.tail, camera)
     }
   }
 

@@ -1,4 +1,4 @@
-/** Islamabad clock, seasons, and sun/moon position. Not wired into the scene yet. */
+/** Islamabad clock, seasons, and sun/moon position. The scene follows it in atmosphere.ts. */
 import { PLACE } from './place.ts'
 
 const RAD = Math.PI / 180

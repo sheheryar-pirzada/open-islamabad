@@ -4,9 +4,10 @@
  * roads and houses. The same place always comes out the same.
  */
 import * as THREE from 'three'
+import { LAMPS } from './daylight.ts'
 import { baysOf, floorHeight, floorsOf, FLATS, HOUSE, OFFICE, SHOPS } from './facade.ts'
 import { kerbed, SURFACE, type Patch } from './ground.ts'
-import { PARAPET, Places, Pool, type Shapes } from './kit.ts'
+import { makeLamplight, PARAPET, Places, Pool, type Shapes } from './kit.ts'
 import { CELL, type City, type Tile } from './tiles.ts'
 import { timed } from './timing.ts'
 import type { World } from './world.ts'
@@ -49,6 +50,8 @@ export class Dressing {
   private blocks = new Map<string, Plot[]>()
   private plants: Pool[][]
   private parts: Pool[]
+  private lamplight = makeLamplight()
+  private pools: Pool
   private plan: CanvasRenderingContext2D
   private at = new THREE.Vector3(Infinity, 0, 0)
   private facing = new THREE.Vector3()
@@ -56,15 +59,16 @@ export class Dressing {
   private wait = 0
   private reach: number
 
-  constructor(world: World, city: City, shapes: Shapes, material: THREE.Material, avoid: (x: number, z: number) => boolean, planted: Planted[] = []) {
+  constructor(world: World, city: City, shapes: Shapes, material: THREE.Material, lamp: THREE.Material, avoid: (x: number, z: number) => boolean, planted: Planted[] = []) {
     this.world = world
     this.city = city
     this.avoid = avoid
     this.planted = planted
     this.reach = matchMedia('(pointer: coarse)').matches ? 0.5 : 1
     this.plants = PLANTS.map((name) => [0, 1, 2].map((level) => new Pool(shapes.get(`${name}-${level}`)!, material, level < 2)))
-    this.parts = PARTS.map((name) => new Pool(shapes.get(name)!, material, true))
-    for (const pool of [...this.plants.flat(), ...this.parts]) this.group.add(pool.group)
+    this.parts = PARTS.map((name) => new Pool(shapes.get(name)!, name === 'lamp' ? lamp : material, true))
+    this.pools = new Pool(this.lamplight.geometry, this.lamplight.material, false)
+    for (const pool of [...this.plants.flat(), ...this.parts, this.pools]) this.group.add(pool.group)
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = (BLOCK * CELL) / METRES + MARGIN * 2
     this.plan = canvas.getContext('2d', { willReadFrequently: true })!
@@ -99,6 +103,8 @@ export class Dressing {
     const camera = view.position
     const facing = view.getWorldDirection(new THREE.Vector3())
     this.wait -= dt
+    this.pools.group.visible = LAMPS.value > 0.01
+    this.lamplight.material.opacity = LAMPS.value * 0.42
     const { x0, z0 } = this.world.info
     const size = BLOCK * CELL
     const far = 3000 * this.reach
@@ -133,7 +139,7 @@ export class Dressing {
 
   /** Choose what to draw, and in how much detail. */
   private show(camera: THREE.Vector3, far: number) {
-    const pools = [...this.plants.flat(), ...this.parts]
+    const pools = [...this.plants.flat(), ...this.parts, this.pools]
     for (const pool of pools) pool.begin()
     const { x0, z0 } = this.world.info
     const size = BLOCK * CELL
@@ -158,7 +164,9 @@ export class Dressing {
         plot.parts.forEach((places, k) => {
           const name = PARTS[k]
           const within = name === 'kerb' || name === 'edging' ? 150 : name === 'parapet' ? 500 : name === 'lamp' ? 700 : name === 'stairhead' || name === 'wall' || name === 'porch' ? 600 : name === 'tank' || name === 'solar' ? 380 : 170
-          if (d < within * this.reach) this.parts[k].add(places)
+          if (d >= within * this.reach) return
+          this.parts[k].add(places)
+          if (name === 'lamp') this.pools.add(places)
         })
       }
     }

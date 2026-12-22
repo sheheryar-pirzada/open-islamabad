@@ -1,4 +1,4 @@
-/** Live and cached weather for Islamabad. Not wired into the scene yet. */
+/** Live and cached weather for Islamabad. Shown by atmosphere.ts. */
 import { PLACE } from './place.ts'
 
 export const WEATHER_CODES: Record<number, string> = {
@@ -270,7 +270,7 @@ export async function loadClimate(): Promise<ClimateNormals> {
   return res.json() as Promise<ClimateNormals>
 }
 
-/** Hourly sample nearest to `date`, for later day-cycle work. */
+/** Hourly sample nearest to `date`. */
 export function weatherAt(report: WeatherReport, date = new Date()): WeatherHour | WeatherNow {
   if (!report.hourly.length) return report.current
   const t = date.getTime()

@@ -68,6 +68,7 @@ p { margin: 0; }
   font: 600 17px/1.2 Barlow, sans-serif; color: #eef6ef; letter-spacing: .01em;
   text-shadow: 0 1px 2px #06351c80;
 }
+.sign-meta + .sign-meta { margin-top: 8px; padding-top: 0; border-top: 0; }
 .chip { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .chip svg { width: 18px; height: 18px; flex: none; fill: none; stroke: #f4f7f2; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .chip svg .fill { fill: #f4f7f2; stroke: none; }

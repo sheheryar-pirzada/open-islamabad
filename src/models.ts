@@ -1,5 +1,6 @@
 /** The player's car and the paraglider's wing. Both face -z. */
 import * as THREE from 'three'
+import { DAY } from './daylight.ts'
 import { Person } from './avatar.ts'
 import { shiny } from './traffic.ts'
 
@@ -14,7 +15,7 @@ function add(to: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE
 /** The player's car is the saloon in tools/build_cars.py, and these are its axles, wheels and steering wheel. */
 export const WHEELS: [x: number, z: number][] = [[-0.775, -1.385], [0.775, -1.385], [-0.775, 1.315], [0.775, 1.315]]
 export const WHEEL_RADIUS = 0.32
-const RIDE = 0.55 // height of the origin above the road, at rest
+export const RIDE = 0.55 // height of the origin above the road, at rest
 const HUB = new THREE.Vector3(0.387, 0.84, -0.54)
 const TILT = THREE.MathUtils.degToRad(64)
 const [HELM_UP, HELM_AXLE] = [new THREE.Vector3(0, Math.sin(TILT), -Math.cos(TILT)), new THREE.Vector3(0, Math.cos(TILT), Math.sin(TILT))]
@@ -80,8 +81,10 @@ export class CarModel {
 function canopyMaterial(): THREE.Material {
   const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, emissive: '#ffffff' })
   material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
-      'totalEmissiveRadiance *= vColor.rgb * 0.45;')
+    shader.uniforms.day = DAY
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float day;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= vColor.rgb * 0.45 * day;')
   }
   return material
 }

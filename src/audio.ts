@@ -1,4 +1,4 @@
-/** Wind, traffic, footsteps and a calm music bed, mixed from the way the player is moving. */
+/** Wind, rain, traffic, footsteps and a calm music bed, mixed from the way the player is moving. */
 import type { Mode } from './player.ts'
 
 export interface Hear {
@@ -100,6 +100,7 @@ export class Soundscape {
   private music: GainNode | null = null
   private wind: Bed | null = null
   private traffic: Bed | null = null
+  private rain: Bed | null = null
   private engine: { gain: GainNode; filter: BiquadFilterNode; osc: OscillatorNode; rumble: OscillatorNode } | null = null
   private stride: GainNode | null = null
   private cloth: Bed | null = null
@@ -171,6 +172,7 @@ export class Soundscape {
     const white = noise(ctx, 2.4, false)
     this.wind = this.bed(ctx, pink, master, 'bandpass', 700, 0.55)
     this.traffic = this.bed(ctx, pink, master, 'lowpass', 280, 0.6)
+    this.rain = this.bed(ctx, white, master, 'bandpass', 2600, 0.3)
     this.cloth = this.bed(ctx, white, master, 'highpass', 1800, 0.5)
     this.stride = gain(ctx, 0)
     this.stride.connect(master)
@@ -184,9 +186,10 @@ export class Soundscape {
     void ctx.resume()
   }
 
-  update(dt: number, hear: Hear) {
+  /** `rain` goes from 0 to 1, and `breeze` is the wind in metres a second. */
+  update(dt: number, hear: Hear, rain = 0, breeze = 0) {
     const ctx = this.ctx
-    if (!ctx || !this.wind || !this.traffic || !this.engine || !this.stride || !this.cloth || !this.music) return
+    if (!ctx || !this.wind || !this.traffic || !this.rain || !this.engine || !this.stride || !this.cloth || !this.music) return
     const now = ctx.currentTime
     const flying = hear.mode === 'glide' || hear.mode === 'drone'
     const driving = hear.mode === 'drive'
@@ -196,7 +199,8 @@ export class Soundscape {
     const wind = flying
       ? clamp(0.08 + pace / 90 + hear.altitude / 5000, 0.08, 0.34)
       : walking ? clamp(pace / 80, 0, 0.04) : driving ? clamp(pace / 220, 0, 0.05) : 0
-    fade(this.wind.gain.gain, wind, now)
+    fade(this.wind.gain.gain, clamp(wind + clamp((breeze - 4) / 90, 0, 0.12), 0, 0.36), now)
+    fade(this.rain.gain.gain, rain * (driving ? 0.075 : 0.1), now, 1.2)
     fade(this.wind.filter.frequency, flying ? 480 + pace * 28 + hear.altitude * 0.08 : 900, now, 0.5)
 
     const traffic = driving ? clamp(0.07 + pace / 90, 0.07, 0.22) : walking ? 0.035 : flying ? 0.012 : 0.02

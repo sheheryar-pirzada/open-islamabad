@@ -1,5 +1,6 @@
 /** The models made by tools/build_kit.py, drawn many at a time. */
 import * as THREE from 'three'
+import { LAMPS } from './daylight.ts'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
@@ -7,7 +8,7 @@ export type Shapes = Map<string, THREE.BufferGeometry>
 
 export const wind = { value: 0 }
 
-export async function loadKit(): Promise<{ shapes: Shapes; material: THREE.Material }> {
+export async function loadKit(): Promise<{ shapes: Shapes; material: THREE.Material; lamp: THREE.Material }> {
   const { scene } = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/city-kit.glb`)
   const shapes: Shapes = new Map()
   let map: THREE.Texture | null = null
@@ -19,6 +20,10 @@ export async function loadKit(): Promise<{ shapes: Shapes; material: THREE.Mater
   const plain = shapes.get('wall')!.attributes.uv
   for (const painted of [true, false]) shapes.set(painted ? 'kerb' : 'edging', makeKerb(painted, plain.getX(0), plain.getY(0)))
   shapes.set('parapet', makeBlock(['#d5d1c5', '#33332f', '#d5d1c5'], PARAPET, plain.getX(0), plain.getY(0)))
+  return { shapes, material: kitMaterial(map), lamp: lampMaterial(map) }
+}
+
+function kitMaterial(map: THREE.Texture | null): THREE.Material {
   const material = new THREE.MeshLambertMaterial({ map, vertexColors: true, alphaTest: 0.45, side: THREE.DoubleSide })
   material.onBeforeCompile = (shader) => {
     shader.uniforms.wind = wind
@@ -42,7 +47,39 @@ export async function loadKit(): Promise<{ shapes: Shapes; material: THREE.Mater
       .replace('#include <normal_fragment_begin>',
         THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
   }
-  return { shapes, material }
+  return material
+}
+
+/** Street lights, whose heads are lit after dark. */
+function lampMaterial(map: THREE.Texture | null): THREE.Material {
+  const material = new THREE.MeshLambertMaterial({ map, vertexColors: true, side: THREE.DoubleSide })
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.lamps = LAMPS
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float head;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nhead = step( 1.75, position.z ) * step( position.y, 8.96 );')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float head; uniform float lamps;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vec3( 3.0, 2.1, 1.1 ) * smoothstep( 0.5, 1.0, head ) * lamps;')
+  }
+  return material
+}
+
+/** The light a street lamp throws on the road, laid just above it. */
+export function makeLamplight(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 128
+  const g = canvas.getContext('2d')!
+  const fade = g.createRadialGradient(64, 64, 0, 64, 64, 64)
+  for (const [at, tone] of [[0, '#fff'], [0.25, '#aaa'], [0.55, '#3c3c3c'], [0.8, '#0e0e0e'], [1, '#000']] as const) fade.addColorStop(at, tone)
+  g.fillStyle = fade
+  g.fillRect(0, 0, 128, 128)
+  const map = new THREE.CanvasTexture(canvas)
+  map.colorSpace = THREE.SRGBColorSpace
+  return new THREE.Mesh(
+    new THREE.PlaneGeometry(26, 26).rotateX(-Math.PI / 2).translate(0, 0.22, 2.1),
+    // Fog would show the square it is drawn on.
+    new THREE.MeshBasicMaterial({ map, color: '#ffb669', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }))
 }
 
 /** Low blocks of masonry along the edge of a hill road, in metres. */
@@ -66,8 +103,9 @@ function makeBlock(bands: string[], { length, height, sunk, depth }: typeof PARA
   }))
 }
 
-export function blow(seconds: number) {
-  wind.value = seconds * 1.1
+/** Leaves and grass move faster in more wind, given in metres a second. */
+export function blow(dt: number, speed: number) {
+  wind.value += dt * Math.min(0.7 + speed * 0.16, 3)
 }
 
 /** Places for one shape: 16 numbers of position and 3 of colour for each. */

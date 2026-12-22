@@ -1,28 +1,32 @@
 import * as THREE from 'three'
 import './style.css'
+import { Atmosphere, TIME_CHOICES } from './atmosphere.ts'
 import { Soundscape } from './audio.ts'
 import { Benches } from './benches.ts'
 import { Buses } from './buses.ts'
 import { Centaurus } from './centaurus.ts'
+import { HAZE } from './daylight.ts'
 import { Detail } from './detail.ts'
 import { Dressing } from './dressing.ts'
 import { Drone } from './drone.ts'
 import { Kites } from './glider.ts'
 import { Grass } from './ground.ts'
+import { Headlights } from './headlights.ts'
 import { Hud, setStatus } from './hud.ts'
 import { store } from './store.ts'
 import { Input } from './input.ts'
 import { blow, loadKit } from './kit.ts'
 import { MetroStation } from './metro.ts'
+import { RIDE } from './models.ts'
 import { Monument } from './monument.ts'
 import { Mosque } from './mosque.ts'
 import { Physics } from './physics.ts'
 import { Player } from './player.ts'
 import { School } from './school.ts'
-import { HAZE, Light, makeHorizon, makeSky, type Grounds } from './scenery.ts'
+import { Light, makeHorizon, makeSky, type Grounds } from './scenery.ts'
 import { City } from './tiles.ts'
 import { timings } from './timing.ts'
-import { Traffic } from './traffic.ts'
+import { SALOON, Traffic } from './traffic.ts'
 import { makeDeck } from './deck.ts'
 import { makeTunnel } from './tunnel.ts'
 import { Welcome } from './welcome.ts'
@@ -37,7 +41,7 @@ async function start() {
 
   const world = await World.load()
   const scene = new THREE.Scene()
-  scene.fog = new THREE.FogExp2(HAZE, 0.000038)
+  const fog = scene.fog = new THREE.FogExp2(HAZE, 0.000038)
   const camera = new THREE.PerspectiveCamera(60, 1, 1, 70000)
   const drone = new Drone(world, camera)
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
@@ -56,7 +60,7 @@ async function start() {
     roofed: (x, z) => modelled.some((it) => it.roofed(x, z)),
   }
   const buses = await Buses.load(world, physics, stations)
-  const dressing = new Dressing(world, city, kit.shapes, kit.material, (x, z) => grounds.contains(x, z) || buses.passes(x, z) || world.flyovers.some((it) => it.within(x, z, 0.5)), school.trees)
+  const dressing = new Dressing(world, city, kit.shapes, kit.material, kit.lamp, (x, z) => grounds.contains(x, z) || buses.passes(x, z) || world.flyovers.some((it) => it.within(x, z, 0.5)), school.trees)
   physics.dressing = detail.dressing = dressing
   const grass = new Grass(world)
   const tunnels = new THREE.Group().add(...world.underpasses.map((underpass) => makeTunnel(world, city, underpass)), ...world.flyovers.map((flyover) => makeDeck(world, flyover)))
@@ -79,10 +83,20 @@ async function start() {
   const kites = new Kites(world)
   scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, tunnels, player.group, kites.mesh, dressing.group, grass.mesh, traffic.group, buses.group)
   const saved = store.load()
+  // ?time=night and ?weather=65 (a WMO weather code) show a particular sky.
+  const asked = new URLSearchParams(location.search)
+  const time = TIME_CHOICES.find((it) => it === asked.get('time')) ?? saved.prefs.time
+  const air = new Atmosphere(fog, light, time, asked.has('weather') ? Number(asked.get('weather')) : null,
+    (time) => store.savePrefs({ ...store.load().prefs, time }))
+  const lights = new Headlights()
+  scene.add(air.rain.mesh, lights.group)
   const sound = new Soundscape(saved.prefs.muted, (muted) => store.savePrefs({ ...store.load().prefs, muted }))
   sound.mount(document.querySelector('#hud-right')!)
+  air.mount(document.querySelector('#hud-right')!)
   addEventListener('keydown', (event) => {
-    if (event.code === 'KeyM' && !event.repeat && !document.body.classList.contains('welcoming')) sound.setMuted(!sound.muted)
+    if (event.repeat || document.body.classList.contains('welcoming')) return
+    if (event.code === 'KeyM') sound.setMuted(!sound.muted)
+    if (event.code === 'KeyT') air.next()
   })
   const hud = new Hud(world, drone, player, saved.prefs, (prefs) => store.savePrefs({ ...store.load().prefs, labels: prefs.labels }))
 
@@ -124,17 +138,18 @@ async function start() {
   let ready = false
   const was = new THREE.Vector3()
   const ahead = new THREE.Vector3()
-  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses, sound, timings }
+  const chassis = new THREE.Matrix4()
+  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses, sound, air, lights, timings }
   if (import.meta.env.DEV) Object.assign(window, { game: state })
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(Math.max(now - last, 0) / 1000, 0.1)
     last = now
     was.copy(player.position)
     player.update(dt)
-    sound.update(dt, player.listen(dt))
+    sound.update(dt, player.listen(dt), air.wet, air.wind)
     kites.update(player.position, now / 1000)
     state.settled = city.update(camera.position, ready ? 5 : 30)
-    blow(now / 1000)
+    blow(dt, air.wind)
     if (ready) dressing.update(camera, dt)
     // Lead the player by a couple of seconds, unless they have just jumped somewhere.
     ahead.subVectors(player.position, was).multiplyScalar(2 / Math.max(dt, 0.001))
@@ -153,11 +168,28 @@ async function start() {
       setStatus('')
     }
     if (city.failed) setStatus(city.failed.message)
+    // No rain in the tunnels, or under the roofs of the landmarks when near the ground.
+    const { x, y, z } = camera.position
+    const under = y < world.bed(x, z) - 0.5 || (player.mode !== 'drone' && player.altitude < 12 && grounds.roofed(x, z))
+    air.update(dt, camera.position, !under)
+    lights.begin(air.dim)
+    if (player.mode === 'drive') {
+      const { group } = player.car.model
+      group.updateMatrix()
+      chassis.makeTranslation(0, -RIDE, 0).premultiply(group.matrix)
+      lights.add(chassis, SALOON.head, chassis, SALOON.tail, camera.position)
+      lights.drive(chassis, SALOON.head)
+    }
+    if (ready) {
+      traffic.light(lights, camera.position)
+      buses.light(lights, camera.position)
+    }
+    lights.end(fog.density, renderer.domElement.height)
     light.follow(camera, world.ground(camera.position.x, camera.position.z, camera.position.y))
     hud.update()
     if (now > textDue) {
       textDue = now + 250
-      hud.updateText()
+      hud.updateText(air.text)
       remember()
     }
     renderer.render(scene, camera)
