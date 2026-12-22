@@ -10,9 +10,9 @@ const THICK = 0.35
 const LEDGE = 0.2 // height of the kerb beside the road under a bridge
 const LANE = 3.5
 
-type Corner = [x: number, y: number, z: number]
+export type Corner = [x: number, y: number, z: number]
 
-class Sheet {
+export class Sheet {
   position: number[] = []
   uv: number[] = []
 
@@ -226,7 +226,7 @@ function cutToTiles(poly: Point[], city: City): Point[][] {
   return parts
 }
 
-function steps([from, to]: Range, step: number): Range[] {
+export function steps([from, to]: Range, step: number): Range[] {
   const n = Math.max(1, Math.round((to - from) / step))
   return Array.from({ length: n }, (_, k) => [from + ((to - from) * k) / n, from + ((to - from) * (k + 1)) / n])
 }
@@ -243,7 +243,7 @@ function picture(size: number, draw: (g: CanvasRenderingContext2D) => void): THR
 }
 
 /** Cast panels, streaked by rain. One picture covers six metres. */
-const concretePicture = () => picture(512, (g) => {
+export const concretePicture = () => picture(512, (g) => {
   g.fillStyle = '#a9a69d'
   g.fillRect(0, 0, 512, 512)
   let seed = 7

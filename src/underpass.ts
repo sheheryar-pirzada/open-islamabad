@@ -3,6 +3,7 @@
  * straight trench cut out of it, with a floor of its own. Where bridges cross, the ground is
  * left whole to be the bridge, and there are two levels. The model is made in tunnel.ts.
  */
+import type { Flyover } from './flyover.ts'
 import type { World } from './world.ts'
 
 /** As measured from OpenStreetMap by tools/build_map.py. */
@@ -163,9 +164,9 @@ export class Underpass {
   }
 }
 
-/** A GLSL function saying whether a point is in the open part of any of these. */
-export function trenchShader(underpasses: Underpass[], margin = 0): string {
-  return `bool inTrench( vec2 at, bool flap ) { ${underpasses.map((u) => u.shader(margin)).join('\n')} return false; }`
+/** A GLSL function saying whether a point is in the open part of any of these, or at a flyover. */
+export function trenchShader(underpasses: Underpass[], margin = 0, flyovers: Flyover[] = []): string {
+  return `bool inTrench( vec2 at, bool flap ) { ${[...underpasses.map((u) => u.shader(margin)), ...flyovers.map((f) => f.shader())].join('\n')} return false; }`
 }
 
 /** Cut a convex shape along a line, into the part on its positive side and the rest. */

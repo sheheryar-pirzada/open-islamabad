@@ -85,6 +85,9 @@ MODELLED = {  # and how far round each to clear, in metres
 
 UNDERPASS = "7th Avenue Underpass"  # the one below Jinnah Avenue
 RAMP = 130  # length of the slope at each end
+FLYOVER = "Jinnah Avenue Bridge"  # part of its name
+SLOPE = 150  # metres of solid ramp at each end
+RAISED = 32  # added to the kind of a line on a flyover
 UNDER, CUT = 8, 16  # added to the kind of a line: below a bridge, and ending square where that begins
 
 _start = time.time()
@@ -208,7 +211,7 @@ def lanes_of(t, usual):
 def read_osm(path):
     usual = usual_lanes(path)
     lines, areas, buildings, places, landmarks, avenue = [], [], [], [], {}, []
-    sunk, bridges = [], []  # where they are in `lines`
+    sunk, bridges, deck = [], [], []  # where they are in `lines`
     for o in osmium.FileProcessor(str(path)).with_locations().with_areas():
         t = o.tags
         if o.is_node():
@@ -236,6 +239,8 @@ def read_osm(path):
                     sunk.append(len(lines) - 1)
                 elif t.get("bridge") == "yes":
                     bridges.append(len(lines) - 1)
+                if FLYOVER in (t.get("name:en") or t.get("name") or "") or t.get("highway") == "busway":
+                    deck.append(len(lines) - 1)
                 if "Jinnah Avenue" in (t.get("name:en") or t.get("name") or ""):
                     avenue.append(lines[-1][-1])
         elif o.is_area():
@@ -256,7 +261,7 @@ def read_osm(path):
                         landmarks[name] = poly
                 if cls is not None:
                     areas.append((cls, poly))
-    return lines, areas, buildings, places, landmarks, shapely.union_all(avenue).buffer(150), sunk, bridges
+    return lines, areas, buildings, places, landmarks, shapely.union_all(avenue).buffer(150), sunk, bridges, deck
 
 
 def cut_underpass(lines, sunk, bridges):
@@ -306,6 +311,77 @@ def cut_underpass(lines, sunk, bridges):
         "roads": [{"from": round(p, 2), "to": round(q, 2), "width": width} for p, q in offsets],
     }
     return info, box(half + 1, s0, s1)
+
+
+def raise_flyover(lines, deck):
+    """Measure the flyover, mark the roads on it, and move the slip roads clear of its ramps. Returns it, and the ground it takes up."""
+    ways = sorted((shapely.get_coordinates(lines[i][-1]) for i in deck if lines[i][0] == 0), key=lambda w: -np.hypot(*(w[-1] - w[0])))
+    a, b = ways[:2]  # the rest are where it meets the street
+    if (a[-1] - a[0]) @ (b[-1] - b[0]) < 0:
+        b = b[::-1]
+    start, end = (a[0] + b[0]) / 2, (a[-1] + b[-1]) / 2
+    length = np.hypot(*(end - start))
+    along = (end - start) / length
+    right = np.array([-along[1], along[0]])
+    local = lambda p: np.column_stack([(p - start) @ right, (p - start) @ along])
+    place = lambda q: start + q[:, :1] * right + q[:, 1:] * along
+    offset = lambda w: [float(np.interp(s, *local(w)[np.argsort(local(w)[:, 1])][:, ::-1].T)) for s in (0, length)]
+    (a0, a1), (b0, b1) = sorted((offset(a), offset(b)))
+    wide = max(lines[i][1] for i in deck if lines[i][0] == 0)
+    edge = lambda s: np.interp(s, [0, length], [b0 - a0, b1 - a1]) / 2 + wide / 2 + .6
+    middle = lambda s: np.interp(s, [0, length], [a0 + b0, a1 + b1]) / 2
+    corners = [(middle(s) + side * edge(s), s) for side, s in ((-1, 0), (1, 0), (1, length), (-1, length))]
+    ground = shapely.Polygon(place(np.array(corners)))
+
+    bus = [[], []]
+    for i in deck:
+        kind, wide_, line = lines[i]
+        inside, rest = shapely.intersection(line, ground), shapely.difference(line, ground)
+        if inside.length < 1:
+            continue
+        if kind == 1:
+            q = local(shapely.get_coordinates(inside))
+            bus[0] += q[:, 1].tolist()
+            bus[1] += q[:, 0].tolist()
+        parts = [(kind | RAISED, wide_, g) for g in shapely.get_parts(inside) if g.length > .1]
+        parts += [(kind, wide_, g) for g in shapely.get_parts(rest) if g.length > .1]
+        lines[i] = parts[0]
+        lines += parts[1:]
+    order = np.argsort(bus[0])
+    track = [float(np.interp(s, np.array(bus[0])[order], np.array(bus[1])[order])) for s in (0, length)]
+
+    # The tiles are flat, so roads mapped a little under the edge of a ramp have to stand further out.
+    near = ground.buffer(8)
+    for i, (kind, width, line) in enumerate(lines):
+        if kind > 2 or not line.intersects(near):
+            continue
+        q = local(shapely.get_coordinates(shapely.segmentize(line, 8)))
+        s, off = q[:, 1], q[:, 0] - middle(q[:, 1])
+        ease = lambda t: (lambda u: u * u * (3 - 2 * u))(np.clip(t, 0, 1))
+        ramps = np.where(np.abs(s - length / 2) > length / 2 - SLOPE, 1, ease((SLOPE + 40 - np.minimum(s, length - s)) / 40))
+        beside = ease(s / 40) * ease((length - s) / 40) * ramps
+        clear = edge(s) + width / 2 + .7
+        push = np.where(np.abs(off) > edge(s) - 6, np.maximum(clear - np.abs(off), 0), 0) * beside
+        if push.max() > .05:
+            q[:, 0] += np.sign(off) * push
+            lines[i] = (kind, width, shapely.LineString(place(q)))
+
+    # Two rows of piers, moved along or left out where they would stand on the roads beneath.
+    below = [g.buffer(w / 2 + 1.4) for k, w, g in lines if k < 3 and g.intersects(ground)]
+    below = shapely.union_all(below) if below else shapely.Point()
+    piers = []
+    for s in np.arange(SLOPE + 12, length - SLOPE - 6, 24):
+        for side in (-1, 1):
+            for shift in (0, 3, -3, 6, -6, 9, -9):
+                q = np.array([[middle(s + shift) + side * edge(s) * .58, s + shift]])
+                if not below.contains(shapely.Point(place(q)[0])):
+                    piers.append(np.round(q[0], 2).tolist())
+                    break
+    info = {
+        "name": FLYOVER, "start": np.round(start, 2).tolist(), "end": np.round(end, 2).tolist(), "slope": SLOPE,
+        "roads": [[round(v, 2) for v in o] for o in ((a0, a1), (b0, b1))], "width": wide, "bus": [round(v, 2) for v in track], "piers": piers,
+    }
+    return info, ground.buffer(1)
 
 
 def clear_lanes(polys, heights):
@@ -466,7 +542,7 @@ def main():
         terrain_job = pool.apply_async(build_terrain)
         osm_path = clip_osm()
         ms_jobs = pool.map_async(read_ms, sorted(DATA.glob("ms-buildings-Pakistan-*.csv.gz")), chunksize=1)
-        lines, areas, osm, places, landmarks, blue_area, sunk, bridges = read_osm(osm_path)
+        lines, areas, osm, places, landmarks, blue_area, sunk, bridges, deck = read_osm(osm_path)
         log(f"OSM: {len(lines)} lines, {len(areas)} areas, {len(osm)} buildings")
         ground, horizon = terrain_job.get()
         ms = ms_jobs.get()
@@ -519,6 +595,10 @@ def main():
         underpass, trench = cut_underpass(lines, sunk, bridges)
         hit = shapely.intersects(polys, trench)
         polys, heights = polys[~hit], heights[~hit]
+        flyover, below = raise_flyover(lines, deck)
+        under = shapely.intersects(polys, below)
+        polys, heights = polys[~under], heights[~under]
+        log(f"{FLYOVER}: {len(flyover['piers'])} piers, {under.sum()} buildings cleared")
         log(f"{UNDERPASS}: under {len(underpass['covers'])} bridges, {hit.sum()} buildings cleared")
         polys, heights = clear_lanes(polys, heights)
 
@@ -542,7 +622,7 @@ def main():
         "tile": TILE, "nx": NX, "nz": NZ, "x0": X0, "z0": Z0, "cell": CELL,
         "horizon": {"cell": HCELL, "halfX": HX, "halfZ": HZ},
         "origin": [LAT0, LON0], "metresPerDegree": [M_LAT, M_LON],
-        "landmarks": marks, "underpasses": [underpass], "places": out_places,
+        "landmarks": marks, "underpasses": [underpass], "flyovers": [flyover], "places": out_places,
     }, ensure_ascii=False))
     log(f"wrote {NX * NZ} tiles, {size / 1e6:.1f} MB, plus {(ground.size + horizon.size) * 2 / 1e6:.1f} MB of terrain")
 

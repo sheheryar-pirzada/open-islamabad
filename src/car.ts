@@ -57,10 +57,11 @@ export class Car {
     this.model.group.visible = false
   }
 
-  place(x: number, z: number, yaw: number) {
+  /** Set down on the road, which at a flyover is the one below unless `y` is up on it. */
+  place(x: number, z: number, yaw: number, y = -Infinity) {
     this.physics.ensure(new THREE.Vector3(x, 0, z))
     // Lie flat on the slope, so the car does not drop onto one corner.
-    const h = (dx: number, dz: number) => this.map.ground(x + dx, z + dz)
+    const h = (dx: number, dz: number) => this.map.deck(x + dx, z + dz, y) ?? this.map.street(x + dx, z + dz)
     const normal = new THREE.Vector3(h(-1, 0) - h(1, 0), 2, h(0, -1) - h(0, 1)).normalize()
     const q = new THREE.Quaternion().setFromUnitVectors(THREE.Object3D.DEFAULT_UP, normal)
       .multiply(new THREE.Quaternion().setFromAxisAngle(THREE.Object3D.DEFAULT_UP, yaw))

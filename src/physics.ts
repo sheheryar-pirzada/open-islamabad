@@ -102,11 +102,10 @@ export class Physics {
     return hit && { distance: hit.timeOfImpact, normal: new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z) }
   }
 
-  /** Height of the highest solid thing at (x, z). */
-  top(x: number, z: number): number {
-    const ground = this.map.ground(x, z)
-    const hit = this.ray(new THREE.Vector3(x, ground + 400, z), new THREE.Vector3(0, -1, 0), 420)
-    return hit ? ground + 400 - hit.distance : ground
+  /** Height of the highest solid thing at (x, z), or the highest below `from`. */
+  top(x: number, z: number, from = this.map.ground(x, z) + 400): number {
+    const hit = this.ray(new THREE.Vector3(x, from, z), new THREE.Vector3(0, -1, 0), 420)
+    return hit ? from - hit.distance : this.map.ground(x, z, from)
   }
 
   /** Make a model solid for good, as drawn or as the simpler shape in `userData.solid`.

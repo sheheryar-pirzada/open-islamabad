@@ -160,7 +160,7 @@ function* draw(canvas: HTMLCanvasElement, centre: THREE.Vector2, tiles: Set<Tile
     g.clip()
     const visible: typeof lines = []
     for (let i = 0; i < lines.length; i++) {
-      if (!lines[i].under && near(lines[i].points)) visible.push(lines[i])
+      if (!lines[i].under && !lines[i].raised && near(lines[i].points)) visible.push(lines[i])
       if (i % 200 === 0) yield
     }
     const cut = new Set(visible.filter((line) => line.cut).map((line) => line.points))

@@ -105,6 +105,14 @@ export class Buses {
         this.lift[i] = lane.lift
       }
     }
+    // On a flyover they run between the carriageways.
+    for (const flyover of world.flyovers) {
+      for (let i = 0; i < n; i++) {
+        if (!flyover.within(this.x[i], this.z[i])) continue
+        const [right, along] = flyover.local(this.x[i], this.z[i])
+        ;[this.x[i], this.z[i]] = flyover.at(right + flyover.shift(along), along)
+      }
+    }
     this.limit = this.limits()
     for (let i = 0; i < n; i++) {
       const squares = new Set([[-6, -6], [6, -6], [-6, 6], [6, 6]].map(([dx, dz]) => square(this.x[i] + dx, this.z[i] + dz)))
@@ -303,7 +311,7 @@ export class Buses {
 
   /** Height of the road some way round. */
   private height(along: number, x: number, z: number, exact: boolean): number {
-    const street = exact ? this.world.ground(x, z) : this.world.bed(x, z)
+    const street = exact ? this.world.ground(x, z) : this.world.deck(x, z) ?? this.world.bed(x, z)
     const lift = this.sample(this.lift, along)
     if (!lift) return street
     // Next to where the lift ends there is no height to mix in, so take the nearer point's.

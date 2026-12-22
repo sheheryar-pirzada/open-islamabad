@@ -209,7 +209,7 @@ export class Traffic {
     const angle = Math.random() * Math.PI * 2
     const out = least + (FURTHEST - least) * Math.sqrt(Math.random())
     const [x, z] = [player.x + Math.sin(angle) * out, player.z + Math.cos(angle) * out]
-    const road = this.city.nearestRoad(x, z, (a, b) => this.allowed(a, b))
+    const road = this.city.nearestRoad(x, z, (a, b) => this.allowed(a, b), true)
     if (!road || road.segment.width < 5 || !this.usable(road.segment)) return
     if (Math.hypot(road.x - player.x, road.z - player.z) < least * 0.8) return
     if (this.taxis.some((other) => other.active && Math.hypot(other.position.x - road.x, other.position.z - road.z) < 14)) return
@@ -222,7 +222,8 @@ export class Traffic {
     taxi.lane = Math.random() < 0.6 ? -1 : 1
     taxi.hurry = 0.8 + Math.random() * 0.35
     const at = this.spot(taxi, taxi.legs[0], taxi.along)
-    taxi.position.set(at.x, this.world.ground(at.x, at.z), at.z)
+    const top = segment.raised ? Infinity : -Infinity
+    taxi.position.set(at.x, this.world.deck(at.x, at.z, top) ?? this.world.street(at.x, at.z), at.z)
     taxi.yaw = heading(taxi.legs[0])
     taxi.speed = PACE[segment.kind] * 0.6
     taxi.steer = taxi.waiting = 0
@@ -233,7 +234,7 @@ export class Traffic {
   /** Whether a stretch is clear of buildings, which now and then stand on a mapped road. */
   private usable(segment: Segment): boolean {
     if (segment.kind === 1 && segment.width === BUSWAY) return false
-    if (segment.under) return true
+    if (segment.under || segment.raised) return true
     let open = this.open.get(segment)
     if (open === undefined) {
       const { ax, az, bx, bz } = segment
@@ -294,6 +295,8 @@ export class Traffic {
       if (next === segment || next.kind > 2 || next.width < 5) continue
       const { distance, t } = closest(next, x, z)
       if (distance > 1.2) continue
+      // One passing overhead does not meet this one.
+      if (next.raised !== segment.raised && (this.world.deck(x, z) ?? 0) - this.world.street(x, z) > 0.5) continue
       const length = Math.hypot(next.bx - next.ax, next.bz - next.az)
       for (const way of this.isOneWay(next) ? [1] : [1, -1]) {
         const from = (way > 0 ? t : 1 - t) * length

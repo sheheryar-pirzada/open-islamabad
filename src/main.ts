@@ -20,6 +20,7 @@ import { Player } from './player.ts'
 import { HAZE, Light, makeHorizon, makeSky, type Grounds } from './scenery.ts'
 import { City } from './tiles.ts'
 import { Traffic } from './traffic.ts'
+import { makeDeck } from './deck.ts'
 import { makeTunnel } from './tunnel.ts'
 import { World } from './world.ts'
 
@@ -50,10 +51,10 @@ async function start() {
     roofed: (x, z) => modelled.some((it) => it.roofed(x, z)),
   }
   const buses = await Buses.load(world, physics, stations)
-  const dressing = new Dressing(world, city, kit.shapes, kit.material, (x, z) => grounds.contains(x, z) || buses.passes(x, z))
+  const dressing = new Dressing(world, city, kit.shapes, kit.material, (x, z) => grounds.contains(x, z) || buses.passes(x, z) || world.flyovers.some((it) => it.within(x, z, 0.5)))
   physics.dressing = detail.dressing = dressing
   const grass = new Grass(world)
-  const tunnels = new THREE.Group().add(...world.underpasses.map((underpass) => makeTunnel(world, city, underpass)))
+  const tunnels = new THREE.Group().add(...world.underpasses.map((underpass) => makeTunnel(world, city, underpass)), ...world.flyovers.map((flyover) => makeDeck(world, flyover)))
   for (const model of [...landmarks.children, ...tunnels.children]) physics.addModel(model)
   for (const { steps } of modelled) physics.addBarrier(steps.centre, steps.half, steps.angle)
   const traffic = await Traffic.create(world, city, physics, (x, z) => !grounds.contains(x, z))

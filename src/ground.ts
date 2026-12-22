@@ -249,7 +249,7 @@ export class Grass {
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, groundUniforms, this.uniforms)
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', `#include <common>\n${GRASS_PARS}\n${trenchShader(world.underpasses, 2.7)}`)
+        .replace('#include <common>', `#include <common>\n${GRASS_PARS}\n${trenchShader(world.underpasses, 2.7, world.flyovers)}`)
         .replace('#include <begin_vertex>', GRASS_VERTEX)
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying vec3 blade;')

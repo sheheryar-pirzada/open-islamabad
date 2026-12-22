@@ -240,7 +240,7 @@ export class Dressing {
     grow: (kind: number, x: number, z: number, scale: number) => void, next: () => number) {
     for (const line of tile.data!.lines) {
       const { kind, width, points: p } = line
-      if (kind > 2 || width < 6 || line.under) continue
+      if (kind > 2 || width < 6 || line.under || (line.raised && kind)) continue
       const main = kind < 2
       const lit = main && !tile.hilly(line)
       const row = (Math.abs(p[0] * 31 + p[1] * 17) % 10) / 10 // each road has its own sort of tree
@@ -255,7 +255,7 @@ export class Dressing {
         const [ux, uz] = [dx / length, dz / length]
         for (; tree < length; tree += main ? 12 : 17) {
           const [x, z] = [ax + ux * tree, az + uz * tree]
-          if (!plotAt(x, z)) continue
+          if (line.raised || !plotAt(x, z)) continue
           for (const side of [-1, 1]) {
             if (next() > (main ? 0.8 : 0.4)) continue
             const off = side * (width / 2 + (main ? 3.4 : 2.6) + next())
@@ -267,9 +267,9 @@ export class Dressing {
         for (; light < length; light += 34) {
           // On the left, which is the kerb side in Pakistan, or else the right. Neither will do where other roads run alongside.
           for (const side of [1, -1]) {
-            const off = side * (width / 2 + 1)
+            const off = side * (width / 2 + (line.raised ? 0.45 : 1)) // on a flyover, in its wall
             const [x, z] = [ax + ux * light + uz * off, az + uz * light - ux * off]
-            if (read(x, z).built || this.avoid(x, z) || this.onRoad(x, z)) continue
+            if (!line.raised && (read(x, z).built || this.avoid(x, z) || this.onRoad(x, z))) continue
             const plot = plotAt(x, z)
             if (!plot) break
             plot.parts[9].add(x, this.world.ground(x, z), z, Math.atan2(-uz * side, ux * side), 1, 1, 1, WHITE)
@@ -292,7 +292,7 @@ export class Dressing {
     const { world, city } = this
     for (const line of tile.data!.lines) {
       const { kind, width, points: p } = line
-      if (kind > 2 || line.under || !kerbed(kind, width, tile.hilly(line))) continue
+      if (kind > 2 || line.under || line.raised || !kerbed(kind, width, tile.hilly(line))) continue
       const places = PARTS.indexOf(kind < 2 ? 'kerb' : 'edging')
       for (const side of [-1, 1]) {
         const off = side * (width / 2 + 0.09)

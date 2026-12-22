@@ -31,8 +31,8 @@ const WATER = 8 // the last of these area kinds
 export const AREA_COLOURS = ['#979a80', '#9b9a96', '#97938d', '#818d60', '#6f8450', '#617549', '#b9b09a', '#839a6b', '#5d7f8e']
 
 interface Ring { points: Int16Array }
-/** A line that is `under` passes below a bridge, so it is not drawn. One that is `cut` ends square, where that begins. */
-export interface Line { kind: number; width: number; points: Int16Array; under: boolean; cut: boolean; hilly?: boolean }
+/** A line that is `under` passes below a bridge, so it is not drawn. Nor is one `raised` on a flyover, which has a model. One that is `cut` ends square, where that begins. */
+export interface Line { kind: number; width: number; points: Int16Array; under: boolean; cut: boolean; raised: boolean; hilly?: boolean }
 interface Area { kind: number; rings: Int16Array[] }
 export interface Outline extends Ring { height: number }
 
@@ -60,7 +60,7 @@ function parse(buffer: ArrayBuffer): TileData {
   for (let i = 0; i < lineCount; i++) {
     const kind = s[p++]
     const width = s[p++] / 10
-    lines.push({ kind: kind & 7, width, under: !!(kind & 8), cut: !!(kind & 16), points: take(s[p++]) })
+    lines.push({ kind: kind & 7, width, under: !!(kind & 8), cut: !!(kind & 16), raised: !!(kind & 32), points: take(s[p++]) })
   }
   const areas: Area[] = []
   for (let i = 0; i < areaCount; i++) {
@@ -83,7 +83,7 @@ function makeBox(): THREE.BufferGeometry {
 export const CELL = 125
 
 /** A stretch of road, path, railway or stream, in world metres. */
-export interface Segment { kind: number; width: number; under: boolean; ax: number; az: number; bx: number; bz: number }
+export interface Segment { kind: number; width: number; under: boolean; raised: boolean; ax: number; az: number; bx: number; bz: number }
 export interface RoadPoint { x: number; z: number; distance: number; segment: Segment }
 export interface Cell { tile: Tile; boxes: number[]; outlines: number[]; segments: Segment[] }
 interface Box { x: number; z: number; w: number; d: number; angle: number; base: number; top: number }
@@ -309,7 +309,7 @@ export class Tile {
       for (const layer of [0, 1]) {
         for (const line of data.lines) {
           const { kind, width, points } = line
-          if (kind > 2 || line.under) continue
+          if (kind > 2 || line.under || line.raised) continue
           const hilly = this.hilly(line)
           if (early !== (kind === 2 && !hilly)) continue
           const strip = roadside(kind, width, hilly)[layer]
@@ -342,7 +342,7 @@ export class Tile {
     areas.filter(({ kind }) => kind === WATER).forEach(fill)
     const thinnest = 0.7 / scale // keep narrow streets visible from far away
     for (const line of data.lines) {
-      if (line.under) continue
+      if (line.under || line.raised) continue
       g.lineCap = line.cut ? 'butt' : 'round'
       g.beginPath()
       trace(line.points)
@@ -418,10 +418,10 @@ export class Tile {
       const [cx, cz] = middle(this.outline(o).ring)
       cells[at(cz) * n + at(cx)].outlines.push(o)
     })
-    for (const { kind, width, under, points: p } of lines) {
+    for (const { kind, width, under, raised, points: p } of lines) {
       for (let i = 0; i + 3 < p.length; i += 2) {
         const [ax, az, bx, bz] = [p[i] / 10, p[i + 1] / 10, p[i + 2] / 10, p[i + 3] / 10]
-        const segment = { kind, width, under, ax: ax + this.x, az: az + this.z, bx: bx + this.x, bz: bz + this.z }
+        const segment = { kind, width, under, raised, ax: ax + this.x, az: az + this.z, bx: bx + this.x, bz: bz + this.z }
         for (let v = at(Math.min(az, bz)); v <= at(Math.max(az, bz)); v++) {
           for (let u = at(Math.min(ax, bx)); u <= at(Math.max(ax, bx)); u++) cells[v * n + u].segments.push(segment)
         }
@@ -707,13 +707,14 @@ export class City {
     return false
   }
 
-  /** The closest point on a road that cars use, within about 500 m. Alleys and driveways count as further off. */
-  nearestRoad(x: number, z: number, allowed: (x: number, z: number) => boolean): RoadPoint | null {
+  /** The closest point on a road that cars use, within about 500 m. Alleys and driveways count as further off.
+   * Flyovers are left out unless `raised`, as those below cannot reach them. */
+  nearestRoad(x: number, z: number, allowed: (x: number, z: number) => boolean, raised = false): RoadPoint | null {
     let best = null as RoadPoint | null
     for (const rings of [1, 4]) {
       for (const { segments } of this.around(x, z, rings)) {
         for (const segment of segments) {
-          if (segment.kind > 2 || segment.under) continue
+          if (segment.kind > 2 || segment.under || (segment.raised && !raised)) continue
           const p = nearest(x, z, segment.ax, segment.az, segment.bx, segment.bz)
           if (segment.width < 5) p.distance += 40
           if (p.distance < (best?.distance ?? Infinity) && allowed(p.x, p.z)) best = { ...p, segment }
@@ -747,7 +748,7 @@ export class City {
     // A wide road can reach into a cell that its middle never enters.
     const cells = new Set([[-7, -7], [7, -7], [-7, 7], [7, 7]].map(([dx, dz]) => this.cellAt(x + dx, z + dz)))
     for (const cell of cells) {
-      if (cell?.segments.some((s) => s.kind < 4 && !s.under &&
+      if (cell?.segments.some((s) => s.kind < 4 && !s.under && !s.raised &&
         nearest(x, z, s.ax, s.az, s.bx, s.bz).distance < s.width / 2 - (s.kind < 3 ? 0.05 : -0.3))) return true
     }
     return false

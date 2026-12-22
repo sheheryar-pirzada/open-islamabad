@@ -100,10 +100,10 @@ export class Player {
       this.updatePosition()
       return
     }
-    if (mode === 'walk') this.walker.start(this.openSpot(x, z), yaw)
+    if (mode === 'walk') this.walker.start(this.openSpot(x, z, y), yaw)
     else if (mode === 'drive') {
       this.physics.ensure(new THREE.Vector3(x, y, z))
-      this.car.place(x, z, yaw)
+      this.car.place(x, z, yaw, y)
     } else this.glider.start(new THREE.Vector3(x, Math.max(y, this.world.ground(x, z) + 8), z), yaw, 12)
     this.enter(mode, yaw)
     this.yaw = yaw
@@ -203,11 +203,11 @@ export class Player {
 
   private groundUnder(p: THREE.Vector3): number {
     this.physics.ensure(p)
-    return Math.max(this.world.ground(p.x, p.z, p.y), Math.min(this.physics.top(p.x, p.z), p.y + 1))
+    return Math.max(this.world.ground(p.x, p.z, p.y), this.physics.top(p.x, p.z, p.y + 1))
   }
 
-  /** The nearest place to stand that is outdoors and dry. */
-  private openSpot(x: number, z: number): THREE.Vector3 {
+  /** The nearest place to stand that is outdoors and dry. Above and below a bridge, `y` tells which. */
+  private openSpot(x: number, z: number, y?: number): THREE.Vector3 {
     let spot = new THREE.Vector3(x, 0, z)
     for (let n = 0; n < 500; n++) {
       const r = 0.6 * n ** 1.25
@@ -217,7 +217,7 @@ export class Player {
       break
     }
     this.physics.ensure(spot)
-    spot.y = this.physics.top(spot.x, spot.z) + 0.02
+    spot.y = (y === undefined ? this.physics.top(spot.x, spot.z) : this.groundUnder(spot.setY(y))) + 0.02
     return spot
   }
 
@@ -231,7 +231,7 @@ export class Player {
       this.walker.start(new THREE.Vector3(x, this.groundUnder(new THREE.Vector3(x, car.position.y, z)) + 0.02, z), car.yaw)
       return
     }
-    this.walker.start(this.openSpot(car.position.x, car.position.z), car.yaw)
+    this.walker.start(this.openSpot(car.position.x, car.position.z, car.position.y), car.yaw)
   }
 
   /** Put the car on the left of the nearest road, pointing the way the player faces. */
