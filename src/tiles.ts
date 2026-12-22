@@ -1,5 +1,6 @@
 /** The city, in square tiles whose detail depends on distance from the camera. */
 import * as THREE from 'three'
+import { detailUniforms, GROUND_FRAGMENT, GROUND_PARS } from './detail.ts'
 import { fetchBuffer, World } from './world.ts'
 
 /** Segments per tile side at each terrain detail level, and the distance it is used up to. */
@@ -21,15 +22,16 @@ const MIN_SIZE = 0.0022
 const OUTLINES_WITHIN = 11000
 const SHADOWS_WITHIN = 2500
 
-const LINE_COLOURS = ['#4b4f53', '#5a5e61', '#6d7072', '#a39e92', '#57504a', '#5d7f8e']
-const AREA_COLOURS = ['#a5a49d', '#9b9a96', '#97938d', '#8c9a78', '#74895f', '#5f7651', '#b9b09a', '#839a6b', '#5d7f8e']
+export const LINE_COLOURS = ['#4b4f53', '#5a5e61', '#6d7072', '#a39e92', '#57504a', '#5d7f8e']
+const WATER = 8 // the last of these area kinds
+export const AREA_COLOURS = ['#a5a49d', '#9b9a96', '#97938d', '#8c9a78', '#74895f', '#5f7651', '#b9b09a', '#839a6b', '#5d7f8e']
 
 interface Ring { points: Int16Array }
 interface Line { kind: number; width: number; points: Int16Array }
 interface Area { kind: number; rings: Int16Array[] }
-interface Outline extends Ring { height: number }
+export interface Outline extends Ring { height: number }
 
-interface TileData {
+export interface TileData {
   /** x, z, width, depth, angle, height for each box, largest first. */
   boxes: Int16Array
   boxCount: number
@@ -76,6 +78,15 @@ function makeBox(): THREE.BufferGeometry {
   return box
 }
 
+/** Side of a cell, in metres. Physics and road lookups work one cell at a time. */
+export const CELL = 125
+
+/** A stretch of road, path, railway or stream, in world metres. */
+export interface Segment { kind: number; width: number; ax: number; az: number; bx: number; bz: number }
+export interface RoadPoint { x: number; z: number; distance: number; segment: Segment }
+export interface Cell { tile: Tile; boxes: number[]; outlines: number[]; segments: Segment[] }
+interface Box { x: number; z: number; w: number; d: number; angle: number; base: number; top: number }
+
 const BOX = makeBox()
 const WALLS = new THREE.MeshLambertMaterial({ vertexColors: true })
 
@@ -113,7 +124,7 @@ export function groundColour(out: THREE.Color, height: number, slope: number): T
   return out.copy(DRY).lerp(GREEN, hill).lerp(ROCK, THREE.MathUtils.smoothstep(slope, 0.75, 1.2) * 0.6)
 }
 
-class Tile {
+export class Tile {
   x: number
   z: number
   centreHeight: number
@@ -130,6 +141,8 @@ class Tile {
   outlineSizes = new Float32Array(0)
   outlineEnds = new Uint32Array(0)
   file: string
+  private cells: Cell[] | null = null
+  private water: { x0: number; z0: number; x1: number; z1: number; rings: Int16Array[] }[] = []
   private world: World
 
   constructor(world: World, ix: number, iz: number) {
@@ -142,14 +155,16 @@ class Tile {
     this.group.position.set(this.x, 0, this.z)
     const material = new THREE.MeshLambertMaterial({ vertexColors: true })
     material.onBeforeCompile = (shader) => {
-      // Paint sits over the natural ground colour. It is premultiplied.
+      // Paint sits over the natural ground colour, and close-up detail over that.
+      Object.assign(shader.uniforms, detailUniforms)
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 groundAt;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          groundAt = ( modelMatrix * vec4( position, 1.0 ) ).xz;`)
       shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\n${GROUND_PARS}`)
         .replace('#include <map_fragment>', '')
-        .replace('#include <color_fragment>', `diffuseColor.rgb *= vColor.rgb;
-          #ifdef USE_MAP
-            vec4 paint = texture2D( map, vMapUv );
-            diffuseColor.rgb = diffuseColor.rgb * ( 1.0 - paint.a ) + paint.rgb;
-          #endif`)
+        .replace('#include <color_fragment>', GROUND_FRAGMENT)
     }
     this.terrain = new THREE.Mesh(new THREE.BufferGeometry(), material)
     this.terrain.receiveShadow = true
@@ -270,6 +285,91 @@ class Tile {
     this.paintLevel = level
   }
 
+  /** Building `i` from the list of boxes, relative to the tile centre. */
+  box(i: number): Box {
+    const { boxes } = this.data!
+    const k = i * 6
+    const [x, z, w, d] = [boxes[k] / 10, boxes[k + 1] / 10, boxes[k + 2] / 10, boxes[k + 3] / 10]
+    const base = this.footing(x, z, Math.max(w, d) / 2)
+    const top = this.world.ground(this.x + x, this.z + z) + boxes[k + 5] / 10
+    return { x, z, w, d, angle: boxes[k + 4] / 10000, base, top }
+  }
+
+  /** Building `o` from the list of outlines, relative to the tile centre. */
+  outline(o: number): { ring: THREE.Vector2[]; area: number; base: number; top: number } {
+    const { points, height } = this.data!.outlines[o]
+    let ring: THREE.Vector2[] = []
+    for (let i = 0; i < points.length; i += 2) ring.push(new THREE.Vector2(points[i] / 10, points[i + 1] / 10))
+    const area = THREE.ShapeUtils.area(ring)
+    if (area < 0) ring = ring.reverse()
+    const [cx, cz] = middle(ring)
+    const radius = Math.max(...ring.map((p) => Math.max(Math.abs(p.x - cx), Math.abs(p.y - cz))))
+    return {
+      ring,
+      area: Math.abs(area),
+      base: this.footing(cx, cz, radius),
+      top: this.world.ground(this.x + cx, this.z + cz) + height,
+    }
+  }
+
+  /** What stands in cell (i, j) of this tile. Sorted out the first time it is needed. */
+  cell(i: number, j: number): Cell {
+    const n = this.world.info.tile / CELL
+    this.cells ??= this.sortIntoCells(n)
+    return this.cells[j * n + i]
+  }
+
+  private sortIntoCells(n: number): Cell[] {
+    const { boxes, boxCount, outlines, lines, areas } = this.data!
+    const cells = Array.from({ length: n * n }, (): Cell => ({ tile: this, boxes: [], outlines: [], segments: [] }))
+    const half = this.world.info.tile / 2
+    const at = (metres: number) => THREE.MathUtils.clamp(Math.floor((metres + half) / CELL), 0, n - 1)
+    for (let i = 0; i < boxCount; i++) cells[at(boxes[i * 6 + 1] / 10) * n + at(boxes[i * 6] / 10)].boxes.push(i)
+    outlines.forEach((_, o) => {
+      const [cx, cz] = middle(this.outline(o).ring)
+      cells[at(cz) * n + at(cx)].outlines.push(o)
+    })
+    for (const { kind, width, points: p } of lines) {
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        const [ax, az, bx, bz] = [p[i] / 10, p[i + 1] / 10, p[i + 2] / 10, p[i + 3] / 10]
+        const segment = { kind, width, ax: ax + this.x, az: az + this.z, bx: bx + this.x, bz: bz + this.z }
+        for (let v = at(Math.min(az, bz)); v <= at(Math.max(az, bz)); v++) {
+          for (let u = at(Math.min(ax, bx)); u <= at(Math.max(ax, bx)); u++) cells[v * n + u].segments.push(segment)
+        }
+      }
+    }
+    for (const { kind, rings } of areas) {
+      if (kind !== WATER) continue
+      const bounds = { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity, rings }
+      for (let i = 0; i < rings[0].length; i += 2) {
+        bounds.x0 = Math.min(bounds.x0, rings[0][i])
+        bounds.x1 = Math.max(bounds.x1, rings[0][i])
+        bounds.z0 = Math.min(bounds.z0, rings[0][i + 1])
+        bounds.z1 = Math.max(bounds.z1, rings[0][i + 1])
+      }
+      this.water.push(bounds)
+    }
+    return cells
+  }
+
+  /** Whether a world position is inside a mapped lake or pond. */
+  wet(x: number, z: number): boolean {
+    this.cell(0, 0) // makes sure the water list is ready
+    const px = (x - this.x) * 10
+    const pz = (z - this.z) * 10
+    return this.water.some((w) => {
+      if (px < w.x0 || px > w.x1 || pz < w.z0 || pz > w.z1) return false
+      let inside = false
+      for (const r of w.rings) {
+        for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+          if (r[i + 1] > pz !== r[j + 1] > pz &&
+            px < ((r[j] - r[i]) * (pz - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]) inside = !inside
+        }
+      }
+      return inside
+    })
+  }
+
   buildBoxes() {
     const { boxes, boxCount } = this.data!
     if (!boxCount) return
@@ -280,16 +380,13 @@ class Tile {
     let low = Infinity
     let high = -Infinity
     for (let i = 0; i < boxCount; i++) {
-      const [x, z, w, d, angle, h] = boxes.subarray(i * 6, i * 6 + 6)
-      const cos = Math.cos(angle / 10000)
-      const sin = Math.sin(angle / 10000)
-      const base = this.footing(x / 10, z / 10, Math.max(w, d) / 20)
-      const top = this.world.ground(this.x + x / 10, this.z + z / 10) + h / 10
-      const [sx, sy, sz] = [w / 10, top - base, d / 10]
-      matrix.set(cos * sx, 0, sin * sz, x / 10, 0, sy, 0, base, -sin * sx, 0, cos * sz, z / 10, 0, 0, 0, 1)
+      const { x, z, w, d, angle, base, top } = this.box(i)
+      const cos = Math.cos(angle)
+      const sin = Math.sin(angle)
+      matrix.set(cos * w, 0, sin * d, x, 0, top - base, 0, base, -sin * w, 0, cos * d, z, 0, 0, 0, 1)
       mesh.setMatrixAt(i, matrix)
-      mesh.setColorAt(i, colour.setScalar(shade(x, z)))
-      this.boxSizes[i] = Math.sqrt(sx * sz) + h / 10
+      mesh.setColorAt(i, colour.setScalar(shade(boxes[i * 6], boxes[i * 6 + 1])))
+      this.boxSizes[i] = Math.sqrt(w * d) + boxes[i * 6 + 5] / 10
       low = Math.min(low, base)
       high = Math.max(high, top)
     }
@@ -319,16 +416,8 @@ class Tile {
     const colour: number[] = []
     const index: number[] = []
     outlines.forEach(({ points, height }, o) => {
-      let ring: THREE.Vector2[] = []
-      for (let i = 0; i < points.length; i += 2) ring.push(new THREE.Vector2(points[i] / 10, points[i + 1] / 10))
-      const area = THREE.ShapeUtils.area(ring)
-      if (area < 0) ring = ring.reverse()
+      const { ring, area, base, top } = this.outline(o)
       const n = ring.length
-      const cx = ring.reduce((s, p) => s + p.x, 0) / n
-      const cz = ring.reduce((s, p) => s + p.y, 0) / n
-      const radius = Math.max(...ring.map((p) => Math.max(Math.abs(p.x - cx), Math.abs(p.y - cz))))
-      const base = this.footing(cx, cz, radius)
-      const top = this.world.ground(this.x + cx, this.z + cz) + height
       const s = shade(points[0], points[1])
       for (let i = 0; i < n; i++) {
         const a = ring[i]
@@ -351,7 +440,7 @@ class Tile {
         colour.push(s, s, s)
       }
       for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(ring, [])) index.push(v + a, v + c, v + b)
-      this.outlineSizes[o] = Math.sqrt(Math.abs(area)) + height
+      this.outlineSizes[o] = Math.sqrt(area) + height
       this.outlineEnds[o] = index.length
     })
     const geometry = new THREE.BufferGeometry()
@@ -389,6 +478,12 @@ class Tile {
   }
 }
 
+function middle(ring: THREE.Vector2[]): [number, number] {
+  let [x, z] = [0, 0]
+  for (const p of ring) [x, z] = [x + p.x, z + p.y]
+  return [x / ring.length, z / ring.length]
+}
+
 /** A light grey that varies a little from one building to the next. */
 function shade(x: number, z: number): number {
   const r = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1
@@ -406,6 +501,13 @@ function countAbove(sorted: Float32Array, limit: number): number {
   return lo
 }
 
+function nearest(x: number, z: number, ax: number, az: number, bx: number, bz: number) {
+  const [dx, dz] = [bx - ax, bz - az]
+  const t = THREE.MathUtils.clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1)
+  const [px, pz] = [ax + dx * t, az + dz * t]
+  return { x: px, z: pz, distance: Math.hypot(x - px, z - pz) }
+}
+
 const levelFor = (levels: { within: number }[], distance: number, current: number) =>
   // Hold on to the current level a little longer, so tiles on a boundary do not flicker.
   levels.findIndex((l, i) => distance < l.within * (i === current ? 1.12 : 1))
@@ -417,17 +519,105 @@ export class City {
   failed: Error | null = null
   private anisotropy: number
   private inFlight = 0
+  private world: World
+  private grid: Tile[] = [] // never reordered, unlike `tiles`
 
   constructor(world: World, anisotropy: number) {
     this.anisotropy = anisotropy
+    this.world = world
     for (let ix = 0; ix < world.info.nx; ix++) {
       for (let iz = 0; iz < world.info.nz; iz++) {
         const tile = new Tile(world, ix, iz)
         tile.buildTerrain(TERRAIN.length - 1)
         this.tiles.push(tile)
+        this.grid.push(tile)
         this.group.add(tile.group)
       }
     }
+  }
+
+  get tileSize(): number {
+    return this.world.info.tile
+  }
+
+  tileAt(x: number, z: number): Tile | null {
+    const { tile, x0, z0, nx, nz } = this.world.info
+    const ix = Math.floor((x - x0) / tile)
+    const iz = Math.floor((z - z0) / tile)
+    return ix >= 0 && ix < nx && iz >= 0 && iz < nz ? this.grid[ix * nz + iz] : null
+  }
+
+  /** The cell holding a world position, or null if its tile has not loaded. */
+  cellAt(x: number, z: number): Cell | null {
+    const tile = this.tileAt(x, z)
+    if (!tile?.data) return null
+    const half = this.world.info.tile / 2
+    return tile.cell(Math.floor((x - tile.x + half) / CELL), Math.floor((z - tile.z + half) / CELL))
+  }
+
+  /** The cells within `rings` of a position. */
+  private *around(x: number, z: number, rings: number): Generator<Cell> {
+    for (let v = -rings; v <= rings; v++) {
+      for (let u = -rings; u <= rings; u++) {
+        const cell = this.cellAt(x + u * CELL, z + v * CELL)
+        if (cell) yield cell
+      }
+    }
+  }
+
+  /** Whether a building covers a position, or comes within `margin` metres of it. */
+  built(x: number, z: number, margin: number): boolean {
+    for (const { tile, boxes, outlines } of this.around(x, z, 2)) {
+      const [px, pz] = [x - tile.x, z - tile.z]
+      const b = tile.data!.boxes
+      for (const i of boxes) {
+        const [dx, dz] = [px - b[i * 6] / 10, pz - b[i * 6 + 1] / 10]
+        const [cos, sin] = [Math.cos(b[i * 6 + 4] / 10000), Math.sin(b[i * 6 + 4] / 10000)]
+        if (Math.abs(dx * cos - dz * sin) < b[i * 6 + 2] / 20 + margin &&
+          Math.abs(dx * sin + dz * cos) < b[i * 6 + 3] / 20 + margin) return true
+      }
+      for (const o of outlines) {
+        const p = tile.data!.outlines[o].points
+        let inside = false
+        for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+          const [ax, az, bx, bz] = [p[i] / 10, p[i + 1] / 10, p[j] / 10, p[j + 1] / 10]
+          if (nearest(px, pz, ax, az, bx, bz).distance < margin) return true
+          if (az > pz !== bz > pz && px < ((bx - ax) * (pz - az)) / (bz - az) + ax) inside = !inside
+        }
+        if (inside) return true
+      }
+    }
+    return false
+  }
+
+  /** The closest point on a road that cars use, within about 500 m. Alleys and driveways count as further off. */
+  nearestRoad(x: number, z: number, allowed: (x: number, z: number) => boolean): RoadPoint | null {
+    let best = null as RoadPoint | null
+    for (const rings of [1, 4]) {
+      for (const { segments } of this.around(x, z, rings)) {
+        for (const segment of segments) {
+          if (segment.kind > 2) continue
+          const p = nearest(x, z, segment.ax, segment.az, segment.bx, segment.bz)
+          if (segment.width < 5) p.distance += 40
+          if (p.distance < (best?.distance ?? Infinity) && allowed(p.x, p.z)) best = { ...p, segment }
+        }
+      }
+      if (best) break
+    }
+    return best
+  }
+
+  /** Whether a position is in open water, and not on a bridge or a causeway. */
+  wet(x: number, z: number): boolean {
+    const tile = this.tileAt(x, z)
+    if (!tile?.data || !tile.wet(x, z)) return false
+    return !this.onRoad(x, z, 3)
+  }
+
+  /** Whether a road, or a path if `kinds` allows, runs through a position. */
+  onRoad(x: number, z: number, kinds: number): boolean {
+    return !!this.cellAt(x, z)?.segments.some((s) =>
+      s.kind <= kinds && nearest(x, z, s.ax, s.az, s.bx, s.bz).distance < s.width / 2 + 1.5)
   }
 
   /** Bring tiles to the right detail, nearest first, spending at most `budget` ms. Returns true when all are done. */

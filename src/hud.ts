@@ -1,6 +1,7 @@
-/** Place names, the current sector, and buttons that fly to well-known places. */
+/** Place names, the current sector, and buttons for getting around. */
 import * as THREE from 'three'
 import type { Drone } from './drone.ts'
+import { MODES, type Mode, type Player } from './player.ts'
 import type { World } from './world.ts'
 
 /** name, latitude, longitude, viewing distance, height, compass bearing to view from */
@@ -15,6 +16,14 @@ const DESTINATIONS: [string, number, number, number, number, number][] = [
   ['Rawal Lake', 33.7015, 73.1255, 3200, 900, 200],
 ]
 
+const NAMES: Record<Mode, string> = { walk: 'Walk', drive: 'Drive', glide: 'Paraglide', drone: 'Drone' }
+const HELP: Record<Mode, string> = {
+  walk: 'WASD to walk · Shift run · Space jump · Click to look with the mouse, Esc to release',
+  drive: 'W / S go and brake · A / D steer · Space handbrake · F get out · R back to the road',
+  glide: 'A / D turn · W faster · S slower · Space come down · Circle under the kites, or fly along the hills, to climb',
+  drone: 'Drag to look · WASD to fly · E / Q up and down · Shift faster',
+}
+
 const $ = (id: string) => document.getElementById(id)!
 
 interface Label { element: HTMLElement; position: THREE.Vector3; landmark: boolean }
@@ -22,20 +31,22 @@ interface Label { element: HTMLElement; position: THREE.Vector3; landmark: boole
 export class Hud {
   private labels: Label[] = []
   private world: World
-  private drone: Drone
+  private camera: THREE.PerspectiveCamera
+  private player: Player
   private shown = true
   private named: World['info']['places']
 
-  constructor(world: World, drone: Drone) {
+  constructor(world: World, drone: Drone, player: Player) {
     this.world = world
-    this.drone = drone
+    this.camera = drone.camera
+    this.player = player
     for (const [name, lat, lon, distance, height, from] of DESTINATIONS) {
       const [x, z] = world.fromLatLon(lat, lon)
       const button = document.createElement('button')
       button.textContent = name
       button.onclick = () => {
         button.blur()
-        drone.flyTo(drone.viewOf(x, z, distance, height, from))
+        player.visit(drone.viewOf(x, z, distance, height, from))
       }
       $('destinations').append(button)
       this.add(name, x, z, 60, true)
@@ -45,9 +56,34 @@ export class Hud {
       if (sector.test(name)) this.add(name.replace(' ', '-'), x, z, 40, false)
     }
     this.named = world.info.places.filter(([, kind]) => !['city', 'locality', 'square'].includes(kind))
+    for (const [key, mode] of Object.entries(MODES)) {
+      const button = document.createElement('button')
+      const hint = document.createElement('kbd')
+      hint.textContent = key.slice(-1)
+      button.dataset.mode = mode
+      button.append(hint, NAMES[mode])
+      button.onclick = () => {
+        button.blur()
+        player.go(mode)
+      }
+      $('modes').append(button)
+    }
+    $('action').onclick = () => {
+      $('action').blur()
+      player.act()
+    }
+    player.onMode = (mode) => this.showMode(mode)
+    this.showMode(player.mode)
     addEventListener('keydown', (e) => {
       if (e.code === 'KeyL' && !e.repeat) this.shown = !this.shown
     })
+  }
+
+  private showMode(mode: Mode) {
+    for (const button of $('modes').querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.mode === mode))
+    }
+    $('help').textContent = `${HELP[mode]} · L labels`
   }
 
   private add(name: string, x: number, z: number, lift: number, landmark: boolean) {
@@ -59,8 +95,12 @@ export class Hud {
   }
 
   update() {
-    const { camera } = this.drone
-    const altitude = this.drone.altitude()
+    const { camera } = this
+    const { altitude, action } = this.player
+    if ($('action').dataset.does !== action) {
+      $('action').dataset.does = action
+      $('action').textContent = action && `${action} (F)`
+    }
     const p = new THREE.Vector3()
     for (const { element, position, landmark } of this.labels) {
       const distance = camera.position.distanceTo(position)
@@ -78,7 +118,7 @@ export class Hud {
 
   /** Slower-changing text; no need to do this every frame. */
   updateText() {
-    const { x, z } = this.drone.camera.position
+    const { x, z } = this.player.position
     let best = ''
     let nearest = 2200
     for (const [name, , px, pz] of this.named) {
@@ -86,7 +126,18 @@ export class Hud {
       if (d < nearest) [best, nearest] = [name, d]
     }
     $('place').textContent = best || (this.world.ground(x, z) > 700 ? 'Margalla Hills' : 'Islamabad')
-    $('altitude').textContent = `${Math.round(this.drone.altitude())} m above the ground`
+    $('altitude').textContent = this.status()
+  }
+
+  private status(): string {
+    const { mode, car, glider, altitude, position } = this.player
+    const kmh = (speed: number) => `${Math.round(Math.abs(speed) * 3.6)} km/h`
+    if (mode === 'drive') return kmh(car.speed)
+    if (mode === 'walk') return `${Math.round(this.world.ground(position.x, position.z))} m above the sea`
+    const height = `${Math.round(altitude)} m above the ground`
+    if (mode === 'drone') return height
+    const climb = Math.abs(glider.climb) < 0.3 ? 'level' : `${glider.climb > 0 ? '▲' : '▼'} ${Math.abs(glider.climb).toFixed(1)} m/s`
+    return `${height} · ${kmh(glider.speed)} · ${climb}`
   }
 }
 

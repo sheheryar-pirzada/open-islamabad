@@ -1,5 +1,6 @@
 /** Sky, light, distant hills, and placeholder shapes for two landmarks. */
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { groundColour } from './tiles.ts'
 import type { World } from './world.ts'
 
@@ -49,7 +50,7 @@ export class Light {
 
   /** Keep the shadowed area ahead of the camera, and larger when flying higher. */
   follow(camera: THREE.PerspectiveCamera, ground: number) {
-    const reach = THREE.MathUtils.clamp((camera.position.y - ground) * 2.2, 250, 2200)
+    const reach = THREE.MathUtils.clamp((camera.position.y - ground) * 2.2, 110, 2200)
     const forward = camera.getWorldDirection(new THREE.Vector3()).setY(0)
     if (forward.lengthSq() > 0) forward.normalize()
     const step = (reach * 2) / 32 // move in steps, so shadow edges do not shimmer
@@ -58,10 +59,11 @@ export class Light {
     this.sun.target.position.copy(target)
     this.sun.position.copy(target).addScaledVector(SUN, 5000)
     const cam = this.sun.shadow.camera
-    const size = Math.round(reach / 50) * 50
+    const size = Math.ceil(reach / 50) * 50
     if (cam.right !== size) {
       cam.left = cam.bottom = -size
       cam.right = cam.top = size
+      this.sun.shadow.normalBias = Math.min(size / 250, 1)
       cam.near = 1000
       cam.far = 9000
       cam.updateProjectionMatrix()
@@ -113,8 +115,17 @@ function part(geometry: THREE.BufferGeometry, x: number, y: number, z: number, m
   return mesh
 }
 
+/** The mosque's raised platform. Nobody drives here, and nobody lands inside the hall. */
+export interface Courtyard {
+  centre: THREE.Vector3
+  half: THREE.Vector3
+  angle: number
+  contains(x: number, z: number): boolean
+  inHall(x: number, z: number): boolean
+}
+
 /** Stand-in until the Blender model in stage 3: podium, folded tent roof, four minarets. */
-function faisalMosque(world: World): THREE.Group | null {
+function faisalMosque(world: World): { group: THREE.Group; courtyard: Courtyard } | null {
   const site = world.info.landmarks['Faisal Mosque']
   if (!site) return null
   const [a, b, c] = site.rect
@@ -149,7 +160,53 @@ function faisalMosque(world: World): THREE.Group | null {
       group.add(part(new THREE.ConeGeometry(3.4, 20, 4).rotateY(Math.PI / 4), hall + x * (r + 5), floor + 72, z * (r + 5)))
     }
   }
-  return group
+  // Two flights of steps up to the courtyard, either side of the building that
+  // stands at the end away from the hall.
+  const [rise, run] = [0.3, 0.55]
+  const cos = Math.cos(group.rotation.y)
+  const sin = Math.sin(group.rotation.y)
+  const steps: THREE.BufferGeometry[] = []
+  let out = 0
+  for (let top = floor - rise; steps.length < 90; top -= rise) {
+    const x = -length / 2 - out
+    const ground = world.ground(group.position.x + x * cos, group.position.z - x * sin) - base
+    if (top < ground) break
+    steps.push(new THREE.BoxGeometry(run, 4, 32).translate(x - run / 2, top - 2, 0))
+    out += run
+  }
+  for (const side of steps.length ? [-1, 1] : []) {
+    const flight = part(mergeGeometries(steps), 0, 0, side * 38)
+    // Underfoot it is a plain ramp, which is steadier to walk on than separate steps.
+    const low = floor - steps.length * rise
+    const [near, far] = [-length / 2, -length / 2 - out]
+    const ramp = new THREE.BufferGeometry()
+    ramp.setAttribute('position', new THREE.Float32BufferAttribute([
+      near, floor, -16, far - run, low - rise, -16, near, floor, 16, far - run, low - rise, 16,
+      near, low - 4, -16, far - run, low - 4, -16, near, low - 4, 16, far - run, low - 4, 16,
+    ], 3))
+    ramp.setIndex([0, 1, 2, 2, 1, 3, 0, 4, 1, 1, 4, 5, 2, 3, 6, 3, 7, 6])
+    flight.userData.solid = ramp
+    group.add(flight)
+  }
+  const local = (x: number, z: number) => {
+    const [dx, dz] = [x - group.position.x, z - group.position.z]
+    return [dx * cos - dz * sin, dx * sin + dz * cos]
+  }
+  const half = new THREE.Vector3((length + out) / 2 + 1, 40, width / 2 + 1)
+  const courtyard: Courtyard = {
+    centre: new THREE.Vector3(group.position.x - (out / 2) * cos, base, group.position.z + (out / 2) * sin),
+    half,
+    angle: group.rotation.y,
+    contains(x, z) {
+      const [u, v] = local(x, z)
+      return Math.abs(u + out / 2) < half.x + 3 && Math.abs(v) < half.z + 3
+    },
+    inHall(x, z) {
+      const [u, v] = local(x, z)
+      return Math.abs(u - hall) < r + 9 && Math.abs(v) < r + 9
+    },
+  }
+  return { group, courtyard }
 }
 
 /** Stand-in for the Pakistan Monument: four large and three small petals. */
@@ -176,10 +233,10 @@ function monument(world: World): THREE.Group {
   return group
 }
 
-export function makeLandmarks(world: World): THREE.Group {
+export function makeLandmarks(world: World): { group: THREE.Group; courtyard: Courtyard | null } {
   const group = new THREE.Group()
   const mosque = faisalMosque(world)
-  if (mosque) group.add(mosque)
+  if (mosque) group.add(mosque.group)
   group.add(monument(world))
-  return group
+  return { group, courtyard: mosque?.courtyard ?? null }
 }

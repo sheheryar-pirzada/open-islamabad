@@ -13,12 +13,17 @@ p { margin: 0; }
 #where { position: fixed; left: 20px; top: 16px; text-shadow: 0 1px 6px #0008; pointer-events: none; }
 #place { display: block; font-size: 24px; line-height: 1.2; }
 #destinations { position: fixed; right: 16px; top: 16px; display: flex; flex-direction: column; gap: 6px; }
-#destinations button {
+#destinations button, #modes button, #action {
   font: inherit; color: #fff; background: #1f2a30b8; border: 0; border-radius: 6px;
   padding: 7px 12px; text-align: left; cursor: pointer;
 }
-#destinations button:hover { background: #1f2a30f0; }
-#destinations button:focus-visible { outline: 2px solid #ffe9b8; }
+#destinations button:hover, #modes button:hover, #action:hover { background: #1f2a30f0; }
+button:focus-visible { outline: 2px solid #ffe9b8; }
+#modes { position: fixed; left: 50%; bottom: 62px; transform: translateX(-50%); display: flex; gap: 6px; }
+#modes button[aria-pressed="true"] { background: #ffe9b8; color: #1f2a30; }
+#modes kbd { font: inherit; font-size: 11px; opacity: .65; margin-right: 6px; }
+#action { position: fixed; left: 50%; bottom: 112px; transform: translateX(-50%); }
+#action:empty { display: none; }
 #help { position: fixed; left: 20px; bottom: 34px; text-shadow: 0 1px 4px #000a; pointer-events: none; }
 #credits { position: fixed; left: 20px; right: 20px; bottom: 8px; font-size: 10px; text-shadow: 0 1px 3px #000c; }
 #credits a { color: inherit; }
@@ -28,7 +33,8 @@ p { margin: 0; }
 }
 #status:empty { display: none; }
 @media (max-width: 700px) {
-  #destinations { left: 0; right: 0; top: auto; bottom: 76px; flex-direction: row; overflow-x: auto; padding: 0 16px; }
+  #destinations { left: 0; right: 0; top: auto; bottom: 100px; flex-direction: row; overflow-x: auto; padding: 0 16px; }
   #destinations button { white-space: nowrap; }
-  #help { display: none; }
+  #modes kbd, #help { display: none; }
+  #action { bottom: 150px; }
 }

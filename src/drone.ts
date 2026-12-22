@@ -1,11 +1,12 @@
-/** A free-flying camera. Mouse and keyboard, or touch: left half moves, right half looks. */
+/** A free-flying camera. */
 import * as THREE from 'three'
+import type { Input } from './input.ts'
 import type { World } from './world.ts'
 
 const CLEARANCE = 3
 const UP = new THREE.Vector3(0, 1, 0)
 
-interface View { position: THREE.Vector3; yaw: number; pitch: number }
+export interface View { position: THREE.Vector3; yaw: number; pitch: number }
 
 export class Drone {
   camera: THREE.PerspectiveCamera
@@ -13,46 +14,12 @@ export class Drone {
   pitch = -0.25
   private world: World
   private velocity = new THREE.Vector3()
-  private keys = new Set<string>()
-  private pointers = new Map<number, { moves: boolean; x0: number; y0: number; x: number; y: number }>()
   private trip: { from: View; to: View; t: number; seconds: number; arc: number } | null = null
 
-  constructor(world: World, camera: THREE.PerspectiveCamera, view: HTMLElement) {
+  constructor(world: World, camera: THREE.PerspectiveCamera) {
     this.world = world
     this.camera = camera
     camera.rotation.order = 'YXZ'
-    addEventListener('keydown', (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return
-      this.keys.add(e.code)
-      if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault()
-    })
-    addEventListener('keyup', (e) => this.keys.delete(e.code))
-    addEventListener('blur', () => this.keys.clear())
-    view.addEventListener('pointerdown', (e) => {
-      view.setPointerCapture(e.pointerId)
-      const moves = e.pointerType === 'touch' && e.clientX < innerWidth / 2
-      this.pointers.set(e.pointerId, { moves, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY })
-      this.trip = null
-    })
-    view.addEventListener('pointermove', (e) => {
-      const p = this.pointers.get(e.pointerId)
-      if (!p) return
-      if (!p.moves) {
-        this.yaw += (e.clientX - p.x) * 0.0032
-        this.pitch = THREE.MathUtils.clamp(this.pitch + (e.clientY - p.y) * 0.0032, -1.55, 1.2)
-      }
-      p.x = e.clientX
-      p.y = e.clientY
-    })
-    const release = (e: PointerEvent) => this.pointers.delete(e.pointerId)
-    view.addEventListener('pointerup', release)
-    view.addEventListener('pointercancel', release)
-    view.addEventListener('wheel', (e) => {
-      e.preventDefault()
-      this.trip = null
-      const forward = camera.getWorldDirection(new THREE.Vector3())
-      this.velocity.addScaledVector(forward, -THREE.MathUtils.clamp(e.deltaY, -60, 60) * 0.02 * this.speed())
-    }, { passive: false })
   }
 
   altitude(): number {
@@ -77,6 +44,7 @@ export class Drone {
     this.camera.position.copy(view.position)
     this.yaw = view.yaw
     this.pitch = view.pitch
+    this.velocity.set(0, 0, 0)
     this.trip = null
   }
 
@@ -94,19 +62,16 @@ export class Drone {
     }
   }
 
-  update(dt: number) {
-    const { camera, keys } = this
-    const input = new THREE.Vector3(
-      Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft')),
-      Number(keys.has('KeyE') || keys.has('Space')) - Number(keys.has('KeyQ') || keys.has('KeyC')),
-      Number(keys.has('KeyS') || keys.has('ArrowDown')) - Number(keys.has('KeyW') || keys.has('ArrowUp')),
-    )
-    for (const p of this.pointers.values()) {
-      if (!p.moves) continue
-      input.x += THREE.MathUtils.clamp((p.x - p.x0) / 70, -1, 1)
-      input.z += THREE.MathUtils.clamp((p.y - p.y0) / 70, -1, 1)
+  update(dt: number, controls: Input, look: { yaw: number; pitch: number; wheel: number }) {
+    const { camera } = this
+    const { x, y } = controls.move()
+    const input = new THREE.Vector3(x, Number(controls.held('KeyE', 'Space')) - Number(controls.held('KeyQ', 'KeyC')), -y)
+    if (input.lengthSq() > 0 || look.yaw || look.pitch || look.wheel) this.trip = null
+    this.yaw += look.yaw
+    this.pitch = THREE.MathUtils.clamp(this.pitch + look.pitch, -1.55, 1.2)
+    if (look.wheel) {
+      this.velocity.addScaledVector(camera.getWorldDirection(new THREE.Vector3()), -look.wheel * 0.02 * this.speed())
     }
-    if (input.lengthSq() > 0) this.trip = null
 
     if (this.trip) {
       const trip = this.trip
@@ -119,7 +84,7 @@ export class Drone {
       if (trip.t === 1) this.trip = null
     } else {
       if (input.lengthSq() > 1) input.normalize()
-      const boost = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 3 : 1
+      const boost = controls.held('ShiftLeft', 'ShiftRight') ? 3 : 1
       const vertical = input.y
       input.y = 0
       input.applyEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ')).addScaledVector(UP, vertical)
@@ -135,6 +100,7 @@ export class Drone {
     camera.rotation.set(this.pitch, this.yaw, 0)
     // Close up, show nearby things; high up, spend the depth range on the distance.
     camera.near = THREE.MathUtils.clamp(this.altitude() * 0.04, 0.4, 40)
+    camera.fov += (60 - camera.fov) * (1 - Math.exp(-dt * 4))
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
   }

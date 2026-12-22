@@ -1,7 +1,12 @@
 import * as THREE from 'three'
 import './style.css'
+import { Detail } from './detail.ts'
 import { Drone } from './drone.ts'
+import { Kites } from './glider.ts'
 import { Hud, setStatus } from './hud.ts'
+import { Input } from './input.ts'
+import { Physics } from './physics.ts'
+import { Player } from './player.ts'
 import { HAZE, Light, makeHorizon, makeLandmarks, makeSky } from './scenery.ts'
 import { City } from './tiles.ts'
 import { World } from './world.ts'
@@ -16,12 +21,20 @@ async function start() {
   const scene = new THREE.Scene()
   scene.fog = new THREE.FogExp2(HAZE, 0.000038)
   const camera = new THREE.PerspectiveCamera(60, 1, 1, 70000)
-  const drone = new Drone(world, camera, canvas)
-  const city = new City(world, Math.min(8, renderer.capabilities.getMaxAnisotropy()))
+  const drone = new Drone(world, camera)
+  const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
+  const city = new City(world, anisotropy)
+  const detail = new Detail(city, anisotropy)
   const sky = makeSky()
   const light = new Light()
-  scene.add(sky, light.group, city.group, makeHorizon(world), makeLandmarks(world))
-  const hud = new Hud(world, drone)
+  const { group: landmarks, courtyard } = makeLandmarks(world)
+  const physics = await Physics.create(world, city)
+  for (const landmark of landmarks.children) physics.addModel(landmark)
+  if (courtyard) physics.addBarrier(courtyard.centre, courtyard.half, courtyard.angle)
+  const player = new Player(world, city, physics, new Input(canvas), camera, drone, courtyard)
+  const kites = new Kites(world)
+  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, player.group, kites.mesh)
+  const hud = new Hud(world, drone, player)
 
   // Start above Blue Area, looking up the avenue to the mosque and the hills.
   // ?at=x,z,height,yaw,pitch opens a particular view instead.
@@ -45,13 +58,21 @@ async function start() {
   let last = performance.now()
   let textDue = 0
   let ready = false
-  const state = { settled: false, frames: 0, renderer, drone, city }
+  const was = new THREE.Vector3()
+  const ahead = new THREE.Vector3()
+  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail }
   if (import.meta.env.DEV) Object.assign(window, { game: state })
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(Math.max(now - last, 0) / 1000, 0.1)
     last = now
-    drone.update(dt)
+    was.copy(player.position)
+    player.update(dt)
+    kites.update(player.position, now / 1000)
     state.settled = city.update(camera.position, ready ? 5 : 30)
+    // Lead the player by a couple of seconds, unless they have just jumped somewhere.
+    ahead.subVectors(player.position, was).multiplyScalar(2 / Math.max(dt, 0.001))
+    if (ahead.length() > 90) ahead.setLength(ahead.length() > 2000 ? 0 : 90)
+    detail.update(ahead.add(player.position), player.altitude, dt, 3)
     if (!ready && city.loaded >= 40) {
       ready = true
       setStatus('')
