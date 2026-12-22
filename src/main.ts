@@ -5,6 +5,7 @@ import { Atmosphere, TIME_CHOICES } from './atmosphere.ts'
 import { Soundscape } from './audio.ts'
 import { Benches } from './benches.ts'
 import { Buses, loadRoute } from './buses.ts'
+import { Campus } from './campus.ts'
 import { Centaurus } from './centaurus.ts'
 import { Chat } from './chat.ts'
 import { Crew } from './crew.ts'
@@ -74,10 +75,11 @@ async function start() {
   const sky = makeSky()
   const light = new Light()
   const red = loadRoute()
-  const [physics, kit, mosque, monument, centaurus, stations, school] = await Promise.all([
+  const [physics, kit, mosque, monument, centaurus, stations, school, campus] = await Promise.all([
     Physics.create(world, city), loadKit(), Mosque.load(world, anisotropy), Monument.load(world, anisotropy), Centaurus.load(world, anisotropy),
-    MetroStation.load(world, anisotropy, red), School.load(world, anisotropy)])
-  const modelled = [mosque, monument, centaurus, ...stations, school]
+    MetroStation.load(world, anisotropy, red), School.load(world, anisotropy), Campus.load(world, anisotropy)])
+  const modelled = [mosque, monument, centaurus, ...stations, school, campus]
+  const planted = [...school.trees, ...campus.trees]
   const landmarks = new THREE.Group().add(...modelled.map(({ group }) => group))
   const grounds: Grounds = {
     contains: (x, z) => modelled.some((it) => it.contains(x, z)),
@@ -85,8 +87,8 @@ async function start() {
   }
   const buses = await Buses.load(world, physics, stations, await red)
   const plots = modelled.map((it) => it.plot)
-  crew?.tell({ type: 'grounds', plots, lanes: buses.lanes, planted: school.trees })
-  const planting = new Planting(world, city, keptClear(world, plots, buses.lanes), school.trees)
+  crew?.tell({ type: 'grounds', plots, lanes: buses.lanes, planted })
+  const planting = new Planting(world, city, keptClear(world, plots, buses.lanes), planted)
   const dressing = new Dressing(world, city, kit.shapes, kit.material, kit.lamp, planting, crew)
   physics.dressing = detail.dressing = dressing
   const grass = new Grass(world)
@@ -94,7 +96,7 @@ async function start() {
   for (const model of [...landmarks.children, ...tunnels.children]) physics.addModel(model)
   for (const { steps } of modelled) physics.addBarrier(steps.centre, steps.half, steps.angle)
   const traffic = await Traffic.create(world, city, physics, (x, z) => !grounds.contains(x, z))
-  const people = await Pedestrians.load(world, city, physics, dressing, grounds, { mosque, monument, centaurus, stations })
+  const people = await Pedestrians.load(world, city, physics, dressing, grounds, { mosque, monument, centaurus, stations, campus })
   const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds, traffic.shapes)
   welcome.attach({
     wear: (look) => player.wear(look),

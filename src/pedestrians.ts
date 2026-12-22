@@ -28,7 +28,7 @@ interface Way { to: Stop; length: number; heights: number[] }
 
 interface Place {
   mark: Landmark
-  kind: 'mosque' | 'monument' | 'centaurus' | 'metro'
+  kind: 'mosque' | 'monument' | 'centaurus' | 'metro' | 'campus'
   /** Metres right and forward of its middle, and how far up to look down from. */
   area: [number, number, number, number]
   above: number
@@ -113,13 +113,13 @@ export class Pedestrians {
   private frame = 0
 
   static async load(world: World, city: City, physics: Physics, dressing: Dressing, grounds: Grounds,
-    marks: { mosque: Landmark; monument: Landmark; centaurus: Landmark; stations: (Landmark & { platform: [number, number] })[] }): Promise<Pedestrians> {
+    marks: { mosque: Landmark; monument: Landmark; centaurus: Landmark; campus: Landmark; stations: (Landmark & { platform: [number, number] })[] }): Promise<Pedestrians> {
     const most = matchMedia('(pointer: coarse)').matches ? 50 : 220
     return new Pedestrians(world, city, physics, dressing, grounds, await Crowd.load(most), most, marks)
   }
 
   private constructor(world: World, city: City, physics: Physics, dressing: Dressing, grounds: Grounds, crowd: Crowd, most: number,
-    { mosque, monument, centaurus, stations }: Parameters<typeof Pedestrians.load>[5]) {
+    { mosque, monument, centaurus, stations, campus }: Parameters<typeof Pedestrians.load>[5]) {
     this.world = world
     this.city = city
     this.physics = physics
@@ -133,6 +133,7 @@ export class Pedestrians {
       place(mosque, 'mosque', [-84, 82, -68, 214], 2.4, 2.6, 0.26, 0.4, 16),
       place(monument, 'monument', [-30, 30, -36, 104], 3, 6.6, 0.14, 0.45, 18),
       place(centaurus, 'centaurus', [-96, 94, 41, 51], 3, 4, 0.16, 0.35, 12),
+      place(campus, 'campus', [-150, -40, -75, 0], 3, 6, 0.24, 0.35, 14),
       ...stations.map((it) => place(it, 'metro', [it.platform[0], it.platform[1], -3.2, 3.2], 2.6, 1, 0.12, 0.85, 45)),
     ]
     for (let i = 0; i < most; i++) {
@@ -487,6 +488,7 @@ export class Pedestrians {
     const { x, z } = it.position
     if (it.place?.kind === 'metro') return chance(0.72) ? 'metro' : woman ? 'anyone' : 'student'
     if (it.place?.kind === 'mosque' || it.place?.kind === 'monument') return chance(0.28) ? 'visitor' : 'anyone'
+    if (it.place?.kind === 'campus') return chance(0.85) ? 'student' : 'anyone'
     if (it.place?.kind === 'centaurus') return chance(0.34) ? 'shop' : chance(0.4) ? 'student' : 'anyone'
     if (this.world.ground(x, z) > 680) return chance(0.62) ? 'hiker' : 'visitor'
     if (this.city.tileAt(x, z)?.commercial(x, z)) {

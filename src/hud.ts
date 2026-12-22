@@ -16,6 +16,7 @@ export const DESTINATIONS: [string, number, number, number, number, number][] = 
   ['Pakistan Monument', 33.69341, 73.06828, 230, 80, 200],
   ['Constitution Avenue', 33.7295, 73.0965, 1100, 330, 185],
   ['Saidpur Village', 33.7425, 73.0675, 600, 200, 170],
+  ['COMSATS University', 33.64955, 73.15505, 300, 95, 325],
   ['Rawal Lake', 33.7015, 73.1255, 3200, 900, 200],
 ]
 
@@ -42,6 +43,7 @@ export const DEST_ICONS: Record<string, string> = {
   'Pakistan Monument': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M12 19c-1.2-4.5-4.8-6.2-6.5-5.2C7 16.2 9.2 18.2 12 19Z"/><path d="M12 19c1.2-4.5 4.8-6.2 6.5-5.2C17 16.2 14.8 18.2 12 19Z"/><path d="M12 19c-2.2-5.8-1.4-10.2 0-12 1.4 1.8 2.2 6.2 0 12Z"/></svg>',
   'Constitution Avenue': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="M5 20V9h14v11"/><path d="M8 20v-7h3v7M13 20v-7h3v7"/><path d="M5 9 12 5l7 4"/></svg>',
   'Saidpur Village': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="m4 20 4.5-7 3.2 4.2L15 12l5 8"/><path d="M7 20v-3.5h2.6V20"/><path d="M14.2 20v-3h2.4v3"/></svg>',
+  'COMSATS University': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="M4 20v-8h4M20 20v-8h-4"/><path d="M8 20V6h8v14"/><circle cx="12" cy="9.5" r="1.6"/><path d="M10.5 20v-4.5h3V20"/></svg>',
   'Rawal Lake': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16c1.8 0 1.8-1.8 3.6-1.8S8.4 16 10.2 16s1.8-1.8 3.6-1.8 1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8"/><path d="M3 20c1.8 0 1.8-1.8 3.6-1.8S8.4 20 10.2 20s1.8-1.8 3.6-1.8 1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8"/><path d="M4 13c2.2-3.6 5-5.5 8-5.5S17.8 9.4 20 13"/></svg>',
 }
 

@@ -81,6 +81,7 @@ CHECKED_HEIGHTS = {"Saudi Pak Tower": 80}  # important towers with no height in 
 MODELLED = {  # and how far round each to clear, in metres
     "The Centaurus Mall": 13, "PIMS Metro Bus Station": 3, "Metro Bus Terminal 7th Avenue": 3,
     "Metro Bus Terminal Stock Exchange": 3, "Islamabad Model College for Boys F-7/3": 0,
+    "COMSATS University Islamabad": 0,
 }
 
 UNDERPASS = "7th Avenue Underpass"  # the one below Jinnah Avenue
@@ -642,6 +643,9 @@ def main():
         log(f"{UNDERPASS}: under {len(underpass['covers'])} bridges, {hit.sum()} buildings cleared")
         polys, heights = clear_lanes(polys, heights)
 
+        # A drain is too narrow to see beside the drives of a modelled place, and painted it would cover them.
+        modelled = shapely.union_all([landmarks[name] for name in MODELLED if name in landmarks])
+        lines = [it for it in lines if it[:2] != (WATERWAY, WATERWAYS["drain"]) or not it[2].intersects(modelled)]
         line_job = pool.apply_async(pack_features, (lines, False))
         area_job = pool.apply_async(pack_features, (areas, True))
         boxes, shapes = pack_buildings(polys, heights)

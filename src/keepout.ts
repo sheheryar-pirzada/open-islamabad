@@ -1,14 +1,26 @@
 /** Where nothing is planted: the grounds of landmarks, the bus lanes and flyovers. All plain data, so the worker can have it. */
 import type { World } from './world.ts'
 
+export type Ring = [right: number, forward: number][]
 export type Shape = { kind: 'mosque' | 'monument' | 'centaurus' | 'school' } | { kind: 'station'; middle: number; half: number; deep: number }
+  | { kind: 'campus'; edge: Ring }
 /** The grounds of a landmark: where they are, the way it faces as a direction one metre long, and their shape. */
 export interface Plot { x: number; z: number; facing: [x: number, z: number]; shape: Shape }
 /** The way the buses go round, and which points of it are near each square of ground. */
 export interface Lanes { x: Float64Array; z: Float64Array; near: Map<number, number[]> }
 
 /** The wall round the school, in metres right and forward. */
-const SCHOOL = [[-46, -39], [-51, 119], [-32, 134], [-3, 133], [35, 123], [83, 105], [98, 73], [115, 32], [119, -8], [149, -18], [160, -49]]
+const SCHOOL: Ring = [[-46, -39], [-51, 119], [-32, 134], [-3, 133], [35, 123], [83, 105], [98, 73], [115, 32], [119, -8], [149, -18], [160, -49]]
+
+export function inside(ring: Ring, right: number, forward: number): boolean {
+  let found = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, ay] = ring[i]
+    const [bx, by] = ring[j]
+    if (ay > forward !== by > forward && right < ((bx - ax) * (forward - ay)) / (by - ay) + ax) found = !found
+  }
+  return found
+}
 
 /** Whether a place, in metres right and forward, is in the grounds. */
 export function covers(shape: Shape, right: number, forward: number): boolean {
@@ -22,14 +34,10 @@ export function covers(shape: Shape, right: number, forward: number): boolean {
     case 'centaurus':
       // The steps come further out on the left, where the ground is lower.
       return right > -99 && right < 98 && forward > -41.5 && forward < (right > 0 ? 47.5 : 51.5)
-    case 'school': {
-      let inside = false
-      SCHOOL.forEach(([ax, ay], i) => {
-        const [bx, by] = SCHOOL[(i + 1) % SCHOOL.length]
-        if (ay > forward !== by > forward && right < ((bx - ax) * (forward - ay)) / (by - ay) + ax) inside = !inside
-      })
-      return inside
-    }
+    case 'school':
+      return inside(SCHOOL, right, forward)
+    case 'campus':
+      return inside(shape.edge, right, forward)
     case 'station':
       return Math.abs(right - shape.middle) < shape.half && Math.abs(forward) < shape.deep
   }

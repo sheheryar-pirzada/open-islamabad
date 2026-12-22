@@ -1,8 +1,8 @@
 # Open Islamabad
 
-**[Play it in your browser](https://open-islamabad.pages.dev)** (a first visit downloads about 42 MB)
+**[Play it in your browser](https://open-islamabad.pages.dev)** (a first visit downloads about 46 MB)
 
-Explore Islamabad in the browser: on foot, at the wheel, in a taxi, on the Metro Bus, under a paraglider or as a drone. The streets, buildings and hills are laid out from open map data. Faisal Mosque, the Pakistan Monument, the Centaurus and the Metro stations are modelled by hand.
+Explore Islamabad in the browser: on foot, at the wheel, in a taxi, on the Metro Bus, under a paraglider or as a drone. The streets, buildings and hills are laid out from open map data. Faisal Mosque, the Pakistan Monument, the Centaurus, COMSATS University and the Metro stations are modelled by hand.
 
 Made with Three.js, TypeScript, Vite, Rapier and Blender.
 
@@ -44,7 +44,7 @@ Footsteps, rain, trees and crickets are recordings, softened and cut up by `npm 
 
 The code and the models are under the [MIT licence](LICENSE). The data they are made from keeps its own terms:
 
-- **Map:** © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the ODbL. This covers `public/routes/red-line.json` and the map you generate.
+- **Map:** © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the ODbL. This covers `public/routes/red-line.json`, `art/comsats-plan.json`, `public/models/comsats.json` and the map you generate.
 - **Buildings:** also Microsoft building footprints, under the ODbL.
 - **Terrain:** Copernicus DEM, © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.
 - **Weather:** [Open-Meteo](https://open-meteo.com/), CC BY 4.0.
