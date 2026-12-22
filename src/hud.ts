@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import type { Drone } from './drone.ts'
 import { MODES, type Mode, type Player } from './player.ts'
+import { QUARTER, SECTOR, sectorAt } from './sectors.ts'
 import type { Prefs } from './store.ts'
 import type { World } from './world.ts'
 
@@ -11,6 +12,7 @@ const DESTINATIONS: [string, number, number, number, number, number][] = [
   ['Daman-e-Koh', 33.7389, 73.0567, 700, 260, 335],
   ['Blue Area', 33.7135, 73.0605, 1100, 330, 235],
   ['The Centaurus', 33.7079, 73.0495, 520, 170, 200],
+  ['IMCB F-7/3', 33.72755, 73.05915, 210, 75, 185],
   ['Pakistan Monument', 33.69341, 73.06828, 230, 80, 200],
   ['Constitution Avenue', 33.7295, 73.0965, 1100, 330, 185],
   ['Saidpur Village', 33.7425, 73.0675, 600, 200, 170],
@@ -32,6 +34,7 @@ const DEST_ICONS: Record<string, string> = {
   'Daman-e-Koh': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19h18"/><path d="m3.5 19 6-10 3 4.5L16 8l4.5 11"/><path d="M14.2 11.2h3.2v2.2h-3.2z"/></svg>',
   'Blue Area': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="M5 20V10h4v10"/><path d="M10 20V4h5v16"/><path d="M16 20V8h4v12"/><path d="M7 13h.01M12.5 8h.01M12.5 12h.01M18 12h.01"/></svg>',
   'The Centaurus': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M8 20V7c0-2 1.6-3.5 4-3.5S16 5 16 7v13"/><path d="M8 10h8M8 14h8"/><path d="M12 3.5V20"/></svg>',
+  'IMCB F-7/3': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="M5 20v-9l7-4 7 4v9"/><path d="M10 20v-4h4v4"/><path d="M8 13.5h.01M16 13.5h.01M12 12h.01"/><path d="M12 7V3l3 1-3 1"/></svg>',
   'Pakistan Monument': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M12 19c-1.2-4.5-4.8-6.2-6.5-5.2C7 16.2 9.2 18.2 12 19Z"/><path d="M12 19c1.2-4.5 4.8-6.2 6.5-5.2C17 16.2 14.8 18.2 12 19Z"/><path d="M12 19c-2.2-5.8-1.4-10.2 0-12 1.4 1.8 2.2 6.2 0 12Z"/></svg>',
   'Constitution Avenue': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="M5 20V9h14v11"/><path d="M8 20v-7h3v7M13 20v-7h3v7"/><path d="M5 9 12 5l7 4"/></svg>',
   'Saidpur Village': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="m4 20 4.5-7 3.2 4.2L15 12l5 8"/><path d="M7 20v-3.5h2.6V20"/><path d="M14.2 20v-3h2.4v3"/></svg>',
@@ -54,7 +57,7 @@ const ICONS = {
   level: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16"/><path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/></svg>',
 } as const
 
-interface Label { element: HTMLElement; position: THREE.Vector3; landmark: boolean }
+interface Label { element: HTMLElement; position: THREE.Vector3; landmark: boolean; reach: number }
 
 function chip(icon: string, text: string) {
   const item = document.createElement('span')
@@ -97,10 +100,16 @@ export class Hud {
       $('destinations').querySelector('.hud-panel-body')!.append(button)
       this.add(name, x, z, 60, true)
     }
-    const sector = /^[D-I][- ]\d+$/
-    for (const [name, , x, z] of world.info.places) {
-      if (sector.test(name)) this.add(name.replace(' ', '-'), x, z, 40, false)
+    const labelled = new Set<string>()
+    const mark = (name: string, x: number, z: number) => {
+      if (labelled.has(name) || !(SECTOR.test(name) || QUARTER.test(name))) return
+      labelled.add(name)
+      this.add(name, x, z, 40, false, QUARTER.test(name) ? 2500 : 9000)
     }
+    // The outlines place a quarter best, and the points a whole sector.
+    for (const [name, [x, z]] of world.info.sectors) if (QUARTER.test(name)) mark(name, x, z)
+    for (const [name, , x, z] of world.info.places) mark(name.replace(' ', '-'), x, z)
+    for (const [name, [x, z]] of world.info.sectors) mark(name, x, z)
     this.named = world.info.places.filter(([, kind]) => !['city', 'locality', 'square'].includes(kind))
     for (const mode of Object.values(MODES)) {
       const button = document.createElement('button')
@@ -137,7 +146,7 @@ export class Hud {
     }
     const fab = $('modes').querySelector('.hud-fab')
     if (fab) fab.innerHTML = MODE_ICONS[mode]
-    $('help').textContent = `${HELP[mode]} · L labels`
+    $('help').textContent = `${HELP[mode]} · L labels · M sound`
   }
 
   private bindSheets() {
@@ -195,12 +204,12 @@ export class Hud {
     document.fonts?.ready.then(remeasure)
   }
 
-  private add(name: string, x: number, z: number, lift: number, landmark: boolean) {
+  private add(name: string, x: number, z: number, lift: number, landmark: boolean, reach = 14000) {
     const element = document.createElement('span')
     element.textContent = name
     if (landmark) element.className = 'landmark'
     $('labels').append(element)
-    this.labels.push({ element, position: new THREE.Vector3(x, this.world.ground(x, z) + lift, z), landmark })
+    this.labels.push({ element, position: new THREE.Vector3(x, this.world.ground(x, z) + lift, z), landmark, reach })
   }
 
   update() {
@@ -211,9 +220,8 @@ export class Hud {
       $('action').textContent = action && `${action} (F)`
     }
     const p = new THREE.Vector3()
-    for (const { element, position, landmark } of this.labels) {
+    for (const { element, position, landmark, reach } of this.labels) {
       const distance = camera.position.distanceTo(position)
-      const reach = landmark ? 14000 : 9000
       p.copy(position).project(camera)
       const visible = this.shown && p.z < 1 && Math.abs(p.x) < 1.1 && Math.abs(p.y) < 1.1 &&
         distance < reach && (landmark || altitude > 60)
@@ -228,8 +236,8 @@ export class Hud {
   /** Slower-changing text; no need to do this every frame. */
   updateText() {
     const { x, z } = this.player.position
-    let best = ''
-    let nearest = 2200
+    let best = sectorAt(this.world.info.sectors, x, z)
+    let nearest = best ? 0 : 2200
     for (const [name, , px, pz] of this.named) {
       const d = Math.hypot(px - x, pz - z)
       if (d < nearest) [best, nearest] = [name, d]

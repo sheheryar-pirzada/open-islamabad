@@ -9,7 +9,7 @@
 World axes: x = east, y = up, z = south, in metres from ORIGIN.
 
 public/map/
-  map.json     grid sizes, place names, landmark positions
+  map.json     grid sizes, place names, sector outlines, landmark positions
   height.bin   uint16 ground height, decimetres above sea level, CELL metres apart
   horizon.bin  the same, coarser and wider, for the distant hills
   t_X_Z.bin    one TILE x TILE square. Coordinates are int16 decimetres from the
@@ -80,7 +80,7 @@ CHECKED_HEIGHTS = {"Saudi Pak Tower": 80}  # important towers with no height in 
 
 MODELLED = {  # and how far round each to clear, in metres
     "The Centaurus Mall": 13, "PIMS Metro Bus Station": 3, "Metro Bus Terminal 7th Avenue": 3,
-    "Metro Bus Terminal Stock Exchange": 3,
+    "Metro Bus Terminal Stock Exchange": 3, "Islamabad Model College for Boys F-7/3": 0,
 }
 
 UNDERPASS = "7th Avenue Underpass"  # the one below Jinnah Avenue
@@ -89,6 +89,8 @@ FLYOVER = "Jinnah Avenue Bridge"  # part of its name
 SLOPE = 150  # metres of solid ramp at each end
 RAISED = 32  # added to the kind of a line on a flyover
 UNDER, CUT = 8, 16  # added to the kind of a line: below a bridge, and ending square where that begins
+
+SECTOR = re.compile(r"([B-I])[- ]?(\d{1,2})(?:/(\d))?")  # F-7, or a quarter of it: F-7/2
 
 _start = time.time()
 
@@ -208,10 +210,42 @@ def lanes_of(t, usual):
     return lanes
 
 
+def sector_name(text):
+    m = SECTOR.fullmatch((text or "").strip())
+    return m and f"{m[1]}-{m[2]}" + (f"/{m[3]}" if m[3] else "")
+
+
+def pack_sectors(outlines, places):
+    """[name, [x, z] for its label, rings] of every sector and quarter with a known outline."""
+    shapes = {name: shapely.union_all([shapely.make_valid(p) for p in polys]) for name, polys in outlines.items()}
+    quarters = defaultdict(list)
+    for name in shapes:
+        if "/" in name:
+            quarters[name.split("/")[0]].append(name)
+    # Quarters are drawn round their houses. A hull takes in the markaz and the green belts between them.
+    for sector, names in quarters.items():
+        if sector not in shapes and len(names) > 2:
+            shapes[sector] = shapely.union_all([shapes[n] for n in names]).convex_hull
+    # Where some quarters are only points, the nearest point says more than the outline of the whole sector.
+    for name in {sector_name(p[0]) for p in places} - {None}:
+        if "/" in name and name not in shapes:
+            shapes.pop(name.split("/")[0], None)
+    out = []
+    for name, shape in sorted(shapes.items()):
+        parts = [p for p in shapely.get_parts(shape.simplify(2)) if p.geom_type == "Polygon" and p.area > 1000]
+        parts = [p for p in parts if abs(p.centroid.x) < -X0 and abs(p.centroid.y) < -Z0]
+        if parts:
+            at = max(parts, key=lambda p: p.area).representative_point()
+            rings = [np.rint(shapely.get_coordinates(p.exterior)[:-1]).astype(int).tolist() for p in parts]
+            out.append([name, [round(at.x), round(at.y)], rings])
+    return out
+
+
 def read_osm(path):
     usual = usual_lanes(path)
     lines, areas, buildings, places, landmarks, avenue = [], [], [], [], {}, []
     sunk, bridges, deck = [], [], []  # where they are in `lines`
+    outlines = defaultdict(list)  # of sectors and their quarters, by name
     for o in osmium.FileProcessor(str(path)).with_locations().with_areas():
         t = o.tags
         if o.is_node():
@@ -246,7 +280,11 @@ def read_osm(path):
         elif o.is_area():
             cls = next((AREAS[k, t[k]] for k in ("natural", "leisure", "landuse") if k in t and (k, t[k]) in AREAS), None)
             building = t.get("building", "no") not in ("no", "construction")
-            if cls is None and not building:
+            sector = None
+            if not building and ("place" in t or t.get("boundary") == "administrative" or t.get("landuse") == "residential"):
+                sector = sector_name(t.get("name:en")) or sector_name(t.get("name"))
+            name = t.get("name:en") or t.get("name")
+            if cls is None and not building and not sector and name not in MODELLED:
                 continue
             for outer in o.outer_rings():
                 shell = project([(n.lon, n.lat) for n in outer])
@@ -255,13 +293,14 @@ def read_osm(path):
                 holes = [project([(n.lon, n.lat) for n in r]) for r in o.inner_rings(outer)]
                 poly = shapely.Polygon(shell, [h for h in holes if len(h) > 3])
                 if building:
-                    name = t.get("name:en") or t.get("name")
                     buildings.append((poly, CHECKED_HEIGHTS.get(name) or tagged_height(t)))
-                    if name == "Faisal Mosque" or name in MODELLED:
-                        landmarks[name] = poly
+                if name in MODELLED or (building and name == "Faisal Mosque"):  # a building, or the grounds of several
+                    landmarks[name] = poly
                 if cls is not None:
                     areas.append((cls, poly))
-    return lines, areas, buildings, places, landmarks, shapely.union_all(avenue).buffer(150), sunk, bridges, deck
+                if sector:
+                    outlines[sector].append(poly)
+    return lines, areas, buildings, places, landmarks, shapely.union_all(avenue).buffer(150), sunk, bridges, deck, outlines
 
 
 def cut_underpass(lines, sunk, bridges):
@@ -542,7 +581,7 @@ def main():
         terrain_job = pool.apply_async(build_terrain)
         osm_path = clip_osm()
         ms_jobs = pool.map_async(read_ms, sorted(DATA.glob("ms-buildings-Pakistan-*.csv.gz")), chunksize=1)
-        lines, areas, osm, places, landmarks, blue_area, sunk, bridges, deck = read_osm(osm_path)
+        lines, areas, osm, places, landmarks, blue_area, sunk, bridges, deck, outlines = read_osm(osm_path)
         log(f"OSM: {len(lines)} lines, {len(areas)} areas, {len(osm)} buildings")
         ground, horizon = terrain_job.get()
         ms = ms_jobs.get()
@@ -623,6 +662,7 @@ def main():
         "horizon": {"cell": HCELL, "halfX": HX, "halfZ": HZ},
         "origin": [LAT0, LON0], "metresPerDegree": [M_LAT, M_LON],
         "landmarks": marks, "underpasses": [underpass], "flyovers": [flyover], "places": out_places,
+        "sectors": pack_sectors(outlines, places),
     }, ensure_ascii=False))
     log(f"wrote {NX * NZ} tiles, {size / 1e6:.1f} MB, plus {(ground.size + horizon.size) * 2 / 1e6:.1f} MB of terrain")
 

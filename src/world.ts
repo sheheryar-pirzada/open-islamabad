@@ -17,6 +17,8 @@ export interface MapInfo {
   underpasses: UnderpassInfo[]
   flyovers: FlyoverInfo[]
   places: [name: string, kind: string, x: number, z: number][]
+  /** Outlines of the sectors (F-7) and their quarters (F-7/2), with a point inside for the label. */
+  sectors: [name: string, label: [x: number, z: number], rings: [x: number, z: number][][]][]
 }
 
 const BASE = `${import.meta.env.BASE_URL}map/`
@@ -49,6 +51,7 @@ export class World {
     this.rows = (info.nz * info.tile) / info.cell + 1
     if (!info.underpasses) throw new Error('The map is older than the underpass. Run "npm run map" again.')
     if (!info.flyovers) throw new Error('The map is older than the flyover. Run "npm run map" again.')
+    if (!info.sectors) throw new Error('The map is older than the sector outlines. Run "npm run map" again.')
     this.flyovers = info.flyovers.map((it) => new Flyover(this, it))
     this.underpasses = info.underpasses.map((it) => new Underpass(this, it))
   }
