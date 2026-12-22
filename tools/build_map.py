@@ -1,0 +1,418 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["osmium", "numpy", "scipy", "shapely>=2.1", "rasterio"]
+# ///
+"""Turn the raw map data into the files the game loads (public/map).
+
+    uv run tools/build_map.py
+
+World axes: x = east, y = up, z = south, in metres from ORIGIN.
+
+public/map/
+  map.json     grid sizes, place names, landmark positions
+  height.bin   uint16 ground height, decimetres above sea level, CELL metres apart
+  horizon.bin  the same, coarser and wider, for the distant hills
+  t_X_Z.bin    one TILE x TILE square. Coordinates are int16 decimetres from the
+               tile centre. uint32 counts [boxes, polygons, lines, areas], then int16s:
+                 box      x z width depth angle*10000 height
+                 polygon  height n  (x z)*n
+                 line     class width n  (x z)*n
+                 area     class rings  (n (x z)*n)*rings
+"""
+import gzip
+import json
+import math
+import re
+import time
+from collections import defaultdict
+from multiprocessing import Pool
+from pathlib import Path
+
+import numpy as np
+import osmium
+import rasterio
+import shapely
+from scipy import ndimage
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA, OUT = ROOT / "data", ROOT / "public" / "map"
+
+LAT0, LON0 = 33.70, 73.06
+_p = math.radians(LAT0)
+M_LAT = 111132.92 - 559.82 * math.cos(2 * _p) + 1.175 * math.cos(4 * _p)
+M_LON = 111412.84 * math.cos(_p) - 93.5 * math.cos(3 * _p)
+
+TILE = 2000
+NX, NZ = 24, 22
+X0, Z0 = -NX * TILE / 2, -NZ * TILE / 2
+CELL = 31.25
+HCELL = 250.0
+HX, HZ = 45000.0, 33000.0  # half extents of the horizon grid
+
+WEST, EAST = LON0 + X0 / M_LON, LON0 - X0 / M_LON
+NORTH, SOUTH = LAT0 - Z0 / M_LAT, LAT0 + Z0 / M_LAT
+
+ROADS = {  # class, width in metres (one carriageway)
+    "motorway": (0, 12), "trunk": (0, 11), "primary": (0, 10.5),
+    "motorway_link": (1, 6), "trunk_link": (1, 6), "primary_link": (1, 6),
+    "secondary": (1, 9.5), "secondary_link": (1, 6), "tertiary": (1, 8), "tertiary_link": (1, 5.5),
+    "busway": (1, 7), "unclassified": (2, 6), "residential": (2, 6), "living_street": (2, 5),
+    "service": (2, 4), "road": (2, 6), "pedestrian": (3, 4), "track": (3, 3), "footway": (3, 2),
+    "path": (3, 1.5), "steps": (3, 2), "cycleway": (3, 2.5),
+}
+RAIL, WATERWAY = 4, 5
+WATERWAYS = {"river": 14, "canal": 8, "stream": 4, "drain": 3}
+AREAS = {
+    ("landuse", "residential"): 0, ("landuse", "commercial"): 1, ("landuse", "retail"): 1,
+    ("landuse", "industrial"): 2, ("landuse", "grass"): 3, ("landuse", "cemetery"): 3,
+    ("landuse", "farmland"): 3, ("landuse", "meadow"): 3, ("landuse", "orchard"): 5,
+    ("landuse", "recreation_ground"): 3, ("natural", "grassland"): 3, ("natural", "scrub"): 5,
+    ("natural", "sand"): 6, ("leisure", "park"): 4, ("leisure", "garden"): 4,
+    ("leisure", "golf_course"): 4, ("landuse", "forest"): 5, ("natural", "wood"): 5,
+    ("leisure", "pitch"): 7, ("natural", "water"): 8, ("landuse", "reservoir"): 8,
+}
+COMMERCIAL_AREA = 1
+MONUMENT = (33.69341, 73.06828)  # centre of the petals as mapped in OSM
+CHECKED_HEIGHTS = {"Saudi Pak Tower": 80}  # important towers with no height in OSM
+
+_start = time.time()
+
+
+def log(*args):
+    print(f"[{time.time() - _start:5.1f}s]", *args, flush=True)
+
+
+def project(lonlat):
+    a = np.asarray(lonlat, dtype=float)
+    return np.column_stack([(a[:, 0] - LON0) * M_LON, (LAT0 - a[:, 1]) * M_LAT])
+
+
+# --- terrain ---------------------------------------------------------------
+
+def read_dem():
+    tiles = []
+    for east in ("072", "073"):
+        with rasterio.open(DATA / f"Copernicus_DSM_COG_10_N33_00_E{east}_00_DEM.tif") as src:
+            tiles.append(src.read(1))
+            if east == "072":
+                t = src.transform
+    dem = np.hstack(tiles)
+
+    def sample(x, z):
+        lon, lat = LON0 + x / M_LON, LAT0 - z / M_LAT
+        return ndimage.map_coordinates(dem, [(lat - t.f) / t.e - 0.5, (lon - t.c) / t.a - 0.5], order=1, mode="nearest")
+    return sample
+
+
+def smoothstep(a, b, v):
+    v = np.clip((v - a) / (b - a), 0, 1)
+    return v * v * (3 - 2 * v)
+
+
+def build_terrain():
+    sample = read_dem()
+    gx, gz = np.meshgrid(X0 + np.arange(NX * TILE / CELL + 1) * CELL, Z0 + np.arange(NZ * TILE / CELL + 1) * CELL)
+    surface = sample(gx, gz)
+    # The source measures rooftops and treetops. On flat land, strip those bumps
+    # to recover the ground; on the hills, keep the measured shape.
+    opened = ndimage.gaussian_filter(ndimage.grey_opening(surface, size=5), 1.5)
+    dz, dx = np.gradient(ndimage.gaussian_filter(surface, 4), CELL)
+    hilly = smoothstep(0.06, 0.18, np.hypot(dx, dz))
+    ground = opened * (1 - hilly) + ndimage.gaussian_filter(surface, 0.5) * hilly
+    hx, hz = np.meshgrid(np.arange(-HX, HX + 1, HCELL), np.arange(-HZ, HZ + 1, HCELL))
+    horizon = sample(hx, hz)
+    return ground, horizon
+
+
+# --- OpenStreetMap ---------------------------------------------------------
+
+def clip_osm():
+    out = DATA / "islamabad.osm.pbf"
+    src = DATA / "pakistan-latest.osm.pbf"
+    if out.exists() and out.stat().st_mtime > src.stat().st_mtime:
+        return out
+    ways = set()
+    with osmium.BackReferenceWriter(str(out), ref_src=str(src), overwrite=True) as w:
+        for o in osmium.FileProcessor(str(src)).with_locations():
+            if o.is_node():
+                if len(o.tags) and WEST < o.location.lon < EAST and SOUTH < o.location.lat < NORTH:
+                    w.add(o)
+            elif o.is_way():
+                if any(n.location.valid() and WEST < n.lon < EAST and SOUTH < n.lat < NORTH for n in o.nodes):
+                    ways.add(o.id)
+                    w.add(o)
+            elif o.tags.get("type") == "multipolygon" and any(m.type == "w" and m.ref in ways for m in o.members):
+                w.add(o)
+    return out
+
+
+def number(text):
+    m = re.match(r"\s*(\d+(\.\d+)?)", text or "")
+    return float(m[1]) if m else None
+
+
+def tagged_height(t):
+    h = number(t.get("height"))
+    levels = number(t.get("building:levels"))
+    if h is None and levels:
+        h = levels * 3.4 + 1
+    if h is None and t.get("building") in ("roof", "carport", "hut", "shed", "garage"):
+        h = 3.2
+    return h if h and 1 < h < 400 else math.nan
+
+
+def read_osm(path):
+    lines, areas, buildings, places, landmarks, avenue = [], [], [], [], {}, []
+    for o in osmium.FileProcessor(str(path)).with_locations().with_areas():
+        t = o.tags
+        if o.is_node():
+            if "place" in t:
+                name = t.get("name:en") or t.get("name")
+                if name and name.isascii():
+                    places.append((name, t["place"], o.location.lon, o.location.lat))
+        elif o.is_way():
+            style = ROADS.get(t.get("highway"))
+            if style and t.get("area") != "yes":
+                lanes = number(t.get("lanes"))
+                width = max(style[1], lanes * 3.4) if lanes and lanes < 8 and style[0] < 2 else style[1]
+                style = (style[0], width)
+            elif t.get("railway") == "rail":
+                style = (RAIL, 3)
+            elif t.get("waterway") in WATERWAYS:
+                style = (WATERWAY, WATERWAYS[t["waterway"]])
+            else:
+                continue
+            if t.get("tunnel") == "yes":
+                continue
+            pts = [(n.lon, n.lat) for n in o.nodes if n.location.valid()]
+            if len(pts) > 1:
+                lines.append((*style, shapely.LineString(project(pts))))
+                if "Jinnah Avenue" in (t.get("name:en") or t.get("name") or ""):
+                    avenue.append(lines[-1][-1])
+        elif o.is_area():
+            cls = next((AREAS[k, t[k]] for k in ("natural", "leisure", "landuse") if k in t and (k, t[k]) in AREAS), None)
+            building = t.get("building", "no") not in ("no", "construction")
+            if cls is None and not building:
+                continue
+            for outer in o.outer_rings():
+                shell = project([(n.lon, n.lat) for n in outer])
+                if len(shell) < 4:
+                    continue
+                holes = [project([(n.lon, n.lat) for n in r]) for r in o.inner_rings(outer)]
+                poly = shapely.Polygon(shell, [h for h in holes if len(h) > 3])
+                if building:
+                    name = t.get("name:en") or t.get("name")
+                    buildings.append((poly, CHECKED_HEIGHTS.get(name) or tagged_height(t)))
+                    if name == "Faisal Mosque":
+                        landmarks[name] = poly
+                if cls is not None:
+                    areas.append((cls, poly))
+    return lines, areas, buildings, places, landmarks, shapely.union_all(avenue).buffer(150)
+
+
+# --- Microsoft footprints ----------------------------------------------------
+
+def read_ms(path):
+    coords, sizes = [], []
+    with gzip.open(path, "rt") as f:
+        for line in f:
+            ring = json.loads(line)["geometry"]["coordinates"][0]
+            lon, lat = ring[0]
+            if WEST < lon < EAST and SOUTH < lat < NORTH and len(ring) > 3:
+                coords += ring
+                sizes.append(len(ring))
+    return (project(coords) if coords else np.empty((0, 2))), np.array(sizes, dtype=int)
+
+
+# --- heights -----------------------------------------------------------------
+
+def estimate_heights(polys, tagged, commercial, blue_area):
+    """Tagged height where OSM has one. Otherwise a plausible guess from size and place.
+
+    The elevation data cannot supply these: at 30 m it barely registers even the
+    tallest towers (checked against tagged buildings, correlation about 0.1).
+    """
+    c = shapely.centroid(polys)
+    area = shapely.area(polys)
+    rng = np.random.default_rng(1)
+    r = rng.random(len(polys))
+    floors = np.select([area < 35, area < 90, area < 450], [1, 1 + (r > .45), 2 + (r > .75)], 2 + (r > .5) + (r > .85))
+
+    def inside(shape):
+        hit = np.zeros(len(polys), bool)
+        hit[shapely.STRtree(c).query(shape, predicate="contains")] = True
+        return hit
+    floors = np.where(inside(shapely.union_all(commercial)) & (area > 90), floors + 1 + (r * 2.5).astype(int), floors)
+    floors = np.where(inside(blue_area) & (area > 250), 4 + (r * r * 9).astype(int), floors)
+    h = floors * 3.3 + 0.8 + rng.random(len(polys)) * 0.8
+    return np.where(np.isnan(tagged), h, tagged)
+
+
+# --- tiles -------------------------------------------------------------------
+
+def dm(a):
+    return np.clip(np.rint(np.asarray(a) * 10), -32768, 32767).astype("<i2")
+
+
+def tile_of(x, z):
+    return np.floor((x - X0) / TILE).astype(int), np.floor((z - Z0) / TILE).astype(int)
+
+
+def pack_buildings(polys, heights):
+    """Rectangular buildings become boxes. Large irregular ones keep their outline."""
+    box = shapely.oriented_envelope(polys)
+    fill = shapely.area(polys) / np.maximum(shapely.area(box), 1e-6)
+    area = shapely.area(polys)
+    outline = ((area > 140) & (fill < .8)) | ((area > 1500) & (fill < .93))
+    ring = shapely.get_coordinates(shapely.get_exterior_ring(box)).reshape(-1, 5, 2)
+    a, b = ring[:, 1] - ring[:, 0], ring[:, 2] - ring[:, 1]
+    w, d = np.hypot(*a.T), np.hypot(*b.T)
+    centre = ring[:, :4].mean(axis=1)
+    angle = np.arctan2(-a[:, 1], a[:, 0])
+    angle = (angle + math.pi / 2) % math.pi - math.pi / 2
+    shrink = np.where(outline, 1, np.sqrt(np.clip(fill, .6, 1)))  # keep the true floor area
+    size = np.sqrt(area) + heights
+    ix, iz = tile_of(*centre.T)
+    inside = (ix >= 0) & (ix < NX) & (iz >= 0) & (iz < NZ)
+    boxes, shapes = defaultdict(list), defaultdict(list)
+    cx, cz = X0 + (ix + .5) * TILE, Z0 + (iz + .5) * TILE
+    flat = np.column_stack([dm(centre[:, 0] - cx), dm(centre[:, 1] - cz), dm(w * shrink), dm(d * shrink),
+                            np.rint(angle * 10000).astype("<i2"), dm(heights)])
+    order = np.argsort(-size)  # biggest first: distant tiles draw only the start of the list
+    sel = order[(inside & ~outline)[order]]
+    key = ix[sel] * NZ + iz[sel]
+    by_tile = np.argsort(key, kind="stable")
+    keys, starts = np.unique(key[by_tile], return_index=True)
+    for k, idx in zip(keys, np.split(sel[by_tile], starts[1:])):
+        boxes[divmod(int(k), NZ)] = flat[idx]
+    simple = shapely.simplify(polys, .4)
+    for i in order[(inside & outline)[order]]:
+        p = shapely.get_coordinates(shapely.get_exterior_ring(simple[i]))[:-1]
+        if len(p) > 2:
+            shapes[int(ix[i]), int(iz[i])].append(
+                np.concatenate([[dm(heights[i]), len(p)], dm(p - [cx[i], cz[i]]).ravel()]))
+    return boxes, shapes
+
+
+def pack_features(items, polygons):
+    """Cut lines or areas to each tile they touch, with a margin so edges join up."""
+    out = defaultdict(list)
+    geoms = np.array([i[-1] for i in items])
+    if polygons:
+        geoms = shapely.make_valid(geoms)
+    geoms = shapely.simplify(geoms, 1.0 if polygons else .3)
+    tree = shapely.STRtree(geoms)
+    for ix in range(NX):
+        for iz in range(NZ):
+            x, z = X0 + ix * TILE, Z0 + iz * TILE
+            m = 20
+            hits = np.sort(tree.query(shapely.box(x - m, z - m, x + TILE + m, z + TILE + m)))
+            if not len(hits):
+                continue
+            centre = [x + TILE / 2, z + TILE / 2]
+            for i, g in zip(hits, shapely.clip_by_rect(geoms[hits], x - m, z - m, x + TILE + m, z + TILE + m)):
+                for part in shapely.get_parts(g):
+                    if polygons and part.geom_type == "Polygon" and part.area > 20:
+                        rings = [part.exterior, *part.interiors]
+                        data = [[items[i][0], len(rings)]]
+                        for r in rings:
+                            p = shapely.get_coordinates(r)[:-1]
+                            data += [[len(p)], dm(p - centre).ravel()]
+                        out[ix, iz].append((items[i][0], np.concatenate(data)))
+                    elif not polygons and part.geom_type == "LineString":
+                        p = shapely.get_coordinates(part)
+                        out[ix, iz].append((-items[i][0], np.concatenate(
+                            [[items[i][0], round(items[i][1] * 10), len(p)], dm(p - centre).ravel()])))
+    # Draw order: areas by class, then lines from paths up to main roads.
+    return {k: [d for _, d in sorted(v, key=lambda e: e[0])] for k, v in out.items()}
+
+
+def write_tiles(boxes, shapes, lines, areas):
+    total = 0
+    for ix in range(NX):
+        for iz in range(NZ):
+            k = ix, iz
+            b, s, l, a = boxes.get(k, []), shapes.get(k, []), lines.get(k, []), areas.get(k, [])
+            parts = [np.ravel(b), *s, *l, *a]
+            body = np.concatenate(parts).astype("<i2").tobytes()
+            data = np.array([len(b), len(s), len(l), len(a)], "<u4").tobytes() + body
+            (OUT / f"t_{ix}_{iz}.bin").write_bytes(data)
+            total += len(data)
+    return total
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    with Pool() as pool:
+        terrain_job = pool.apply_async(build_terrain)
+        osm_path = clip_osm()
+        ms_jobs = pool.map_async(read_ms, sorted(DATA.glob("ms-buildings-Pakistan-*.csv.gz")), chunksize=1)
+        lines, areas, osm, places, landmarks, blue_area = read_osm(osm_path)
+        log(f"OSM: {len(lines)} lines, {len(areas)} areas, {len(osm)} buildings")
+        ground, horizon = terrain_job.get()
+        ms = ms_jobs.get()
+        log(f"terrain {ground.shape}, {ground.min():.0f} to {ground.max():.0f} m")
+
+        (OUT / "height.bin").write_bytes(np.rint(ground * 10).astype("<u2").tobytes())
+        (OUT / "horizon.bin").write_bytes(np.rint(horizon * 10).astype("<u2").tobytes())
+
+        coords, sizes = np.vstack([m[0] for m in ms]), np.concatenate([m[1] for m in ms])
+        rings = shapely.linearrings(coords, indices=np.repeat(np.arange(len(sizes)), sizes))
+        ms_polys = shapely.make_valid(shapely.polygons(rings))
+        ms_polys = ms_polys[(shapely.get_type_id(ms_polys) == 3) & (shapely.area(ms_polys) > 12)]
+        osm_polys = np.array([b[0] for b in osm])
+        ok = shapely.is_valid(osm_polys) & (shapely.area(osm_polys) > 6)
+        osm_polys, tagged = osm_polys[ok], np.array([b[1] for b in osm])[ok]
+        # OSM is hand-drawn, so where both have a building, keep OSM's.
+        i, j = shapely.STRtree(osm_polys).query(ms_polys, predicate="intersects")
+        overlap = shapely.area(shapely.intersection(ms_polys[i], osm_polys[j]))
+        keep = np.ones(len(ms_polys), bool)
+        keep[i[overlap > .2 * shapely.area(ms_polys[i])]] = False
+        duplicates = (~keep).sum()
+        # Flyovers and metro stations get detected as buildings, so drop those lying on main roads.
+        roads = np.array([g.buffer(width / 2 - 1) for kind, width, g in lines if kind <= 1])
+        i, j = shapely.STRtree(roads).query(ms_polys, predicate="intersects")
+        on_road = np.bincount(i, shapely.area(shapely.intersection(ms_polys[i], roads[j])), len(ms_polys))
+        on_road = on_road > .25 * shapely.area(ms_polys)
+        ms_polys = ms_polys[keep & ~on_road]
+        log(f"buildings: {len(osm_polys)} OSM + {len(ms_polys)} Microsoft "
+            f"(dropped {duplicates} duplicates, {on_road.sum()} on roads)")
+
+        polys = np.concatenate([osm_polys, ms_polys])
+        tagged = np.concatenate([tagged, np.full(len(ms_polys), np.nan)])
+        # These two have placeholder models in the game.
+        monument = shapely.Point(project([MONUMENT[::-1]])[0])
+        hit = shapely.distance(shapely.centroid(polys), monument) < 75
+        if "Faisal Mosque" in landmarks:
+            hit |= shapely.intersects(polys, landmarks["Faisal Mosque"].centroid.buffer(30))
+        polys, tagged = polys[~hit], tagged[~hit]
+        shops = [shapely.make_valid(p) for c, p in areas if c == COMMERCIAL_AREA]
+        heights = estimate_heights(polys, tagged, shops, blue_area)
+
+        line_job = pool.apply_async(pack_features, (lines, False))
+        area_job = pool.apply_async(pack_features, (areas, True))
+        boxes, shapes = pack_buildings(polys, heights)
+        log(f"{sum(map(len, boxes.values()))} boxes, {sum(map(len, shapes.values()))} outlines")
+        size = write_tiles(boxes, shapes, line_job.get(), area_job.get())
+
+    marks = {}
+    for name, poly in landmarks.items():
+        r = shapely.get_coordinates(shapely.oriented_envelope(poly))
+        marks[name] = {"centre": [round(v, 1) for v in poly.centroid.coords[0]], "rect": np.round(r[:4], 1).tolist()}
+    marks["Pakistan Monument"] = {"centre": np.round(monument.coords[0], 1).tolist(), "rect": []}
+    out_places = []
+    for name, kind, lon, lat in places:
+        x, z = project([(lon, lat)])[0]
+        if abs(x) < -X0 and abs(z) < -Z0:
+            out_places.append([name, kind, round(x), round(z)])
+    (OUT / "map.json").write_text(json.dumps({
+        "tile": TILE, "nx": NX, "nz": NZ, "x0": X0, "z0": Z0, "cell": CELL,
+        "horizon": {"cell": HCELL, "halfX": HX, "halfZ": HZ},
+        "origin": [LAT0, LON0], "metresPerDegree": [M_LAT, M_LON],
+        "landmarks": marks, "places": out_places,
+    }, ensure_ascii=False))
+    log(f"wrote {NX * NZ} tiles, {size / 1e6:.1f} MB, plus {(ground.size + horizon.size) * 2 / 1e6:.1f} MB of terrain")
+
+
+if __name__ == "__main__":
+    main()

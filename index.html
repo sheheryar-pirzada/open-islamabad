@@ -3,11 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>islamabad</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Islamabad</title>
   </head>
   <body>
-    <div id="app"></div>
+    <canvas id="view"></canvas>
+    <div id="labels" aria-hidden="true"></div>
+    <div id="where"><strong id="place"></strong><span id="altitude"></span></div>
+    <nav id="destinations" aria-label="Fly to"></nav>
+    <p id="help">Drag to look &middot; WASD to fly &middot; E / Q up and down &middot; Shift faster &middot; L labels</p>
+    <p id="credits">
+      &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>,
+      Microsoft building footprints (ODbL) &middot; Terrain: Copernicus DEM &copy; DLR e.V. 2010&ndash;2014 and
+      &copy; Airbus Defence and Space GmbH 2014&ndash;2018, provided under COPERNICUS by the European Union and ESA; all rights reserved
+    </p>
+    <p id="status" role="status">Loading the city&hellip;</p>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

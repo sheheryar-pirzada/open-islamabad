@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "data": "uv run tools/fetch_data.py",
+    "map": "uv run tools/build_map.py"
   },
   "devDependencies": {
     "@gltf-transform/cli": "^4.5.1",
