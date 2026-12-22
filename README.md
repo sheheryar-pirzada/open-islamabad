@@ -36,6 +36,10 @@ The map is not kept in Git, so the game does not start until `npm run map` has b
 
 They are built by scripts, so Blender is only needed to change them. Each has its own command, such as `npm run mosque` or `npm run taxi`: see `package.json`. The commands expect Blender in the macOS Applications folder.
 
+## Sounds
+
+Footsteps, rain, trees and crickets are recordings, softened and cut up by `npm run sounds`. The wind, the road, the engine and the music are made as you play.
+
 ## Licence
 
 The code and the models are under the [MIT licence](LICENSE). The data they are made from keeps its own terms:
@@ -45,5 +49,6 @@ The code and the models are under the [MIT licence](LICENSE). The data they are 
 - **Terrain:** Copernicus DEM, © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.
 - **Weather:** [Open-Meteo](https://open-meteo.com/), CC BY 4.0.
 - **People:** bodies, hair and some of the clothes are from [MakeHuman](http://www.makehumancommunity.org), CC0.
+- **Sounds:** from [OpenGameArt](https://opengameart.org), all CC0: footsteps by Fantozzi, qubodup, Corsica_S and TinyWorlds, and field recordings by yorgen of Australwaves.
 
 If you publish the game, keep the credits at the foot of the screen.

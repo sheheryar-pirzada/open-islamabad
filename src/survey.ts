@@ -191,6 +191,11 @@ export class Parcel {
     return lookOf(x, z, (w * d) / 100, h / 10, this.within(COMMERCIAL, this.x + x / 10, this.z + z / 10))
   }
 
+  /** The kind of mapped area at a world position, or -1. Small ones such as pitches count before what they lie in. */
+  areaAt(x: number, z: number): number {
+    return [7, 1, 4, 5, 3, 6, 2, 0].find((kind) => this.within(kind, x, z)) ?? -1
+  }
+
   /** Whether a world position is among shops and offices. */
   commercial(x: number, z: number): boolean {
     return this.within(COMMERCIAL, x, z)
@@ -230,7 +235,7 @@ export function middle(ring: THREE.Vector2[]): [number, number] {
   return [x / ring.length, z / ring.length]
 }
 
-function nearest(x: number, z: number, ax: number, az: number, bx: number, bz: number) {
+export function nearest(x: number, z: number, ax: number, az: number, bx: number, bz: number) {
   const [dx, dz] = [bx - ax, bz - az]
   const t = THREE.MathUtils.clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1)
   const [px, pz] = [ax + dx * t, az + dz * t]

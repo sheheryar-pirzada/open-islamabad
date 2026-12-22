@@ -223,7 +223,7 @@ async function start() {
     last = now
     was.copy(player.position)
     player.update(dt)
-    sound.update(dt, player.listen(dt), air.wet, air.wind)
+    sound.update(dt, player.listen(dt), { rain: air.wet, breeze: air.wind, hour: air.hour })
     kites.update(player.position, now / 1000)
     state.settled = city.update(camera.position, ready ? 5 : 30)
     blow(dt, air.wind)

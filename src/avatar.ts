@@ -144,6 +144,9 @@ const { clamp, damp } = THREE.MathUtils
 /** The clips for getting about, slowest first: metres a second, and metres a stride. They match GAITS in tools/person_motion.py. */
 const PACES: [clip: string, speed: number, stride: number][] = [['idle', 0, 0], ['stroll', 1.1, 1.1 * 1.14], ['walk', 2, 2 * 0.86], ['jog', 4, 4 * 0.7], ['run', 7, 7 * 0.6]]
 
+/** How many seconds before a foot lands to say so: the time a recorded step takes to come down, and a little for the speakers. */
+const HERALD = 0.06
+
 interface Limb { upper: THREE.Bone; fore: THREE.Bone; hand: THREE.Bone }
 
 export class Person {
@@ -159,6 +162,9 @@ export class Person {
   /** The middle of the hips above the feet, as modelled. */
   private hips = new THREE.Vector3()
   private stride = 0 // how far through one, from 0 to 1
+  /** Which foot is about to land in this frame: -1 for the left, 1 for the right, or neither. */
+  tread: -1 | 0 | 1 = 0
+  private foot = 0
   private speed = 0
   private aloft = 0
   private clock = 0
@@ -341,6 +347,14 @@ export class Person {
     // From standing the steps grow, but do not come any faster.
     const length = short ? short + (far - short) * share : far * Math.max(share, 0.25)
     this.stride = (this.stride + (dt * this.speed) / length) % 1
+    // The left foot lands as a stride begins and the right one halfway. Slowing down may put a landing off, but it is not told twice.
+    const halves = (this.stride + (HERALD * this.speed) / length) * 2
+    const foot = Math.floor(halves) % 2
+    this.tread = 0
+    if (foot !== this.foot && halves % 1 < 0.5) {
+      this.foot = foot
+      this.tread = foot ? 1 : -1
+    }
     const ground = 1 - this.aloft
     const at = (name: string) => (name === 'idle' ? this.clock / 6 : this.stride)
     this.play({ [slow]: [(1 - share) * ground, at(slow)], [fast]: [share * ground, at(fast)], air: [this.aloft, this.clock / 1.33] })

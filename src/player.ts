@@ -14,6 +14,7 @@ import type { Bus } from './buses.ts'
 import type { Obstacle, Taxi } from './traffic.ts'
 import type { World } from './world.ts'
 import type { Hear } from './audio.ts'
+import { leafy, underfoot, type Footing } from './footing.ts'
 
 export type Mode = 'walk' | 'drive' | 'glide' | 'drone' | 'ride'
 /** What there is to choose from. Driving is in either car, and a ride is in someone else's taxi, or on the metro. */
@@ -78,6 +79,8 @@ export class Player {
   /** Waiting for the car to stop before getting out. */
   gettingOut = false
   private heard = new THREE.Vector3()
+  private leafy = 0
+  private leavesDue = 0
   private listening = false
 
   constructor(world: World, city: City, physics: Physics, input: Input, camera: THREE.PerspectiveCamera,
@@ -254,22 +257,39 @@ export class Player {
       const speed = Math.hypot(this.walker.velocity.x, this.walker.velocity.z)
       return {
         mode: 'walk', speed, altitude: this.altitude, grounded: this.walker.grounded,
-        moving: speed > 0.35, running: speed > 4.4,
+        moving: speed > 0.35, running: speed > 4.4, tread: this.walker.person.tread, footing: () => this.footing(), leaves: this.leaves(dt),
       }
     }
     if (this.mode === 'drive') {
       const speed = Math.abs(this.car.speed)
-      return { mode: 'drive', speed, altitude: this.altitude, grounded: true, moving: speed > 0.4, running: false }
+      return { mode: 'drive', speed, altitude: this.altitude, grounded: true, moving: speed > 0.4, running: false, tread: 0, leaves: 0 }
     }
     if (this.mode === 'ride') {
       const { speed } = this.carriage
-      return { mode: 'ride', speed, altitude: this.altitude, grounded: true, moving: speed > 0.4, running: false }
+      return { mode: 'ride', speed, altitude: this.altitude, grounded: true, moving: speed > 0.4, running: false, tread: 0, leaves: 0 }
     }
     if (this.mode === 'glide') {
-      return { mode: 'glide', speed: this.glider.speed, altitude: this.altitude, grounded: false, moving: true, running: false }
+      return { mode: 'glide', speed: this.glider.speed, altitude: this.altitude, grounded: false, moving: true, running: false, tread: 0, leaves: this.leaves(dt) }
     }
     const speed = Math.max(this.drone.pace(), moved)
-    return { mode: 'drone', speed, altitude: this.altitude, grounded: false, moving: speed > 1, running: false }
+    return { mode: 'drone', speed, altitude: this.altitude, grounded: false, moving: speed > 1, running: false, tread: 0, leaves: this.leaves(dt) }
+  }
+
+  /** What is under their feet. Floors, bridges and the grounds of landmarks are all paved. */
+  private footing(): Footing {
+    const { x, y, z } = this.walker.position
+    if (this.grounds.contains(x, z) || Math.abs(y - this.world.bed(x, z)) > 1.5 || y - this.world.ground(x, z, y) > 0.3) return 'hard'
+    return underfoot(this.city, this.world, x, z, this.physics.dressing?.patches(x, z) ?? [])
+  }
+
+  /** How many trees are about, looked at again every second. */
+  private leaves(dt: number): number {
+    this.leavesDue -= dt
+    if (this.leavesDue <= 0) {
+      this.leavesDue = 1
+      this.leafy = leafy(this.city, this.world, this.position.x, this.position.z)
+    }
+    return this.leafy
   }
 
   /** Where the player is looking, for saving a visit. */

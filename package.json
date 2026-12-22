@@ -21,7 +21,8 @@
     "bus": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_bus.py && gltf-transform weld public/models/metro-bus.glb public/models/metro-bus.glb && gltf-transform quantize public/models/metro-bus.glb public/models/metro-bus.glb",
     "person": "uv run tools/fetch_person.py && /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_person.py && node tools/pack_person.mjs && npm run crowd",
     "crowd": "node tools/build_crowd.mjs",
-    "route": "uv run tools/build_route.py"
+    "route": "uv run tools/build_route.py",
+    "sounds": "uv run tools/build_sounds.py"
   },
   "devDependencies": {
     "@gltf-transform/cli": "^4.5.1",

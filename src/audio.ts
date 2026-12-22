@@ -1,4 +1,5 @@
-/** Wind, rain, traffic, footsteps and a calm music bed, mixed from the way the player is moving. */
+/** Footsteps, trees, rain, crickets, the road and a calm music bed, mixed from the way the player is moving. */
+import type { Footing } from './footing.ts'
 import type { Mode } from './player.ts'
 
 export interface Hear {
@@ -9,63 +10,85 @@ export interface Hear {
   grounded: boolean
   moving: boolean
   running: boolean
+  /** Which foot is about to land: -1 for the left, 1 for the right, or neither. */
+  tread: -1 | 0 | 1
+  /** What it will land on. Only asked when it does. */
+  footing?: () => Footing
+  /** How many trees are about, from 0 to 1. */
+  leaves: number
 }
 
+export interface Sky {
+  /** From 0 to 1. */
+  rain: number
+  /** Metres a second. */
+  breeze: number
+  /** From 0 to 24. */
+  hour: number
+}
+
+const VOLUME = 0.72
 const FADE = 0.38
-const STEP_WALK = 0.78
-const STEP_RUN = 1.28
+/** Where the steps are in steps.wav, and how long each is. They match STEPS and SLOT in tools/build_sounds.py. */
+const STEPS: Record<Footing, [first: number, count: number]> = { hard: [0, 10], grass: [10, 10], gravel: [20, 12] }
+const SLOT = 0.5
+/** Seconds a recording goes on before coming round, and where in it to begin. They match LOOP and SPARE there. */
+const [LOOP, SPARE] = [24, 0.25]
+const QUICKEST = 0.18 // seconds between steps, at least
+/** Metres a second at which the gears change. */
+const GEARS = [0, 5, 10, 16, 24, 40]
+
+/** The pads, lowest note first: D, B minor, G and A, all sharing notes with the next. */
 const CHORDS: number[][] = [
-  [146.83, 220.0, 261.63, 329.63],
-  [130.81, 196.0, 246.94, 329.63],
-  [116.54, 174.61, 220.0, 293.66],
-  [110.0, 164.81, 220.0, 261.63],
+  [146.83, 220.0, 329.63, 369.99],
+  [123.47, 220.0, 293.66, 369.99],
+  [98.0, 196.0, 293.66, 369.99],
+  [110.0, 220.0, 293.66, 329.63],
 ]
-const SCALE = [220.0, 246.94, 261.63, 293.66, 329.63, 349.23, 392.0, 440.0]
+const CHORD = 11 // seconds
+const SCALE = [220.0, 246.94, 293.66, 329.63, 369.99, 440.0, 493.88, 587.33]
+/** Chords before the music stops for a while, and how long it leaves to the birds. */
+const [PLAYS, RESTS] = [10, 40]
 
 function clamp(value: number, low: number, high: number) {
   return Math.min(high, Math.max(low, value))
 }
 
-function noise(ctx: AudioContext, seconds: number, pink: boolean) {
-  const n = Math.floor(ctx.sampleRate * seconds)
-  const buffer = ctx.createBuffer(1, n, ctx.sampleRate)
-  const data = buffer.getChannelData(0)
-  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0
-  for (let i = 0; i < n; i++) {
-    const white = Math.random() * 2 - 1
-    if (!pink) {
-      data[i] = white
-      continue
-    }
-    b0 = 0.99886 * b0 + white * 0.0555179
-    b1 = 0.99332 * b1 + white * 0.0750759
-    b2 = 0.969 * b2 + white * 0.153852
-    b3 = 0.8665 * b3 + white * 0.3104856
-    b4 = 0.55 * b4 + white * 0.5329522
-    b5 = -0.7616 * b5 - white * 0.016898
-    data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11
-    b6 = white * 0.115926
-  }
-  return buffer
-}
+const between = (low: number, high: number) => low + Math.random() * (high - low)
 
-function impulse(ctx: AudioContext) {
-  const seconds = 2.6
+/** Pink noise, different in each ear. */
+function noise(ctx: AudioContext, seconds: number) {
   const n = Math.floor(ctx.sampleRate * seconds)
   const buffer = ctx.createBuffer(2, n, ctx.sampleRate)
   for (let c = 0; c < 2; c++) {
     const data = buffer.getChannelData(c)
-    for (let i = 0; i < n; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 2.3
+    let b0 = 0, b1 = 0, b2 = 0
+    for (let i = 0; i < n; i++) {
+      const white = Math.random() * 2 - 1
+      b0 = 0.99765 * b0 + white * 0.099046
+      b1 = 0.963 * b1 + white * 0.2965164
+      b2 = 0.57 * b2 + white * 1.0526913
+      data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.11
+    }
   }
   return buffer
 }
 
-function loop(ctx: AudioContext, buffer: AudioBuffer) {
-  const source = ctx.createBufferSource()
-  source.buffer = buffer
-  source.loop = true
-  source.start()
-  return source
+/** A large, soft room, which loses its brightness first. */
+function impulse(ctx: AudioContext) {
+  const seconds = 3.2
+  const n = Math.floor(ctx.sampleRate * seconds)
+  const buffer = ctx.createBuffer(2, n, ctx.sampleRate)
+  for (let c = 0; c < 2; c++) {
+    const data = buffer.getChannelData(c)
+    let low = 0
+    for (let i = 0; i < n; i++) {
+      const t = i / n
+      low += (Math.random() * 2 - 1 - low) * (0.35 * (1 - t) ** 2 + 0.03)
+      data[i] = low * Math.min(1, t * 60) * Math.exp(-5 * t) * (1 - t)
+    }
+  }
+  return buffer
 }
 
 function gain(ctx: AudioContext, value = 0) {
@@ -86,10 +109,15 @@ function fade(param: AudioParam, value: number, now: number, seconds = FADE) {
   param.setTargetAtTime(value, now, seconds / 3)
 }
 
-/** A looping noise bed with its own filter and gain. */
+/** Something that goes on and on, with its own filter and gain. */
 interface Bed {
   gain: GainNode
   filter: BiquadFilterNode
+}
+
+interface Engine extends Bed {
+  /** Each with how many times the speed of the engine it turns. */
+  parts: [OscillatorNode, number][]
 }
 
 export class Soundscape {
@@ -99,19 +127,23 @@ export class Soundscape {
   private master: GainNode | null = null
   private music: GainNode | null = null
   private wind: Bed | null = null
-  private traffic: Bed | null = null
+  private road: Bed | null = null
+  private engine: Engine | null = null
+  /** Recordings, which come a little after the rest. */
   private rain: Bed | null = null
-  private engine: { gain: GainNode; filter: BiquadFilterNode; osc: OscillatorNode; rumble: OscillatorNode } | null = null
-  private stride: GainNode | null = null
-  private cloth: Bed | null = null
-  private walkStep: AudioBuffer | null = null
-  private runStep: AudioBuffer | null = null
-  private pads: { osc: OscillatorNode; detune: OscillatorNode; gain: GainNode }[] = []
+  private trees: Bed | null = null
+  private night: Bed | null = null
+  private steps: AudioBuffer | null = null
+  private lately: number[] = []
+  private lastStep = 0
+  private aloft = 0
+  private gust = 1
+  private nextGust = 0
   private chord = 0
   private nextChord = 0
   private nextNote = 0
-  private nextPass = 0
-  private travelled = 0
+  private note = 4
+  private phrase = 0
   private started = false
   private button: HTMLButtonElement | null = null
 
@@ -146,7 +178,7 @@ export class Soundscape {
     this.onMute(muted)
     this.paint()
     if (!this.ctx || !this.master) return
-    fade(this.master.gain, muted ? 0 : 0.72, this.ctx.currentTime, 0.25)
+    fade(this.master.gain, muted ? 0 : VOLUME, this.ctx.currentTime, 0.25)
     if (muted) return
     void this.ctx.resume()
   }
@@ -159,78 +191,122 @@ export class Soundscape {
     this.started = true
     const ctx = this.ctx = new AudioContext()
     const master = this.master = gain(ctx, 0)
+    // Only there to catch the loudest moments. Any more and the music would dip at every step.
     const compress = ctx.createDynamicsCompressor()
-    compress.threshold.value = -18
+    compress.threshold.value = -12
     compress.knee.value = 12
-    compress.ratio.value = 3
-    compress.attack.value = 0.01
-    compress.release.value = 0.18
+    compress.ratio.value = 2.5
+    compress.attack.value = 0.02
+    compress.release.value = 0.3
     master.connect(compress).connect(ctx.destination)
-    fade(master.gain, this.muted ? 0 : 0.72, ctx.currentTime, 1.4)
+    fade(master.gain, this.muted ? 0 : VOLUME, ctx.currentTime, 1.4)
 
-    const pink = noise(ctx, 3.2, true)
-    const white = noise(ctx, 2.4, false)
-    this.wind = this.bed(ctx, pink, master, 'bandpass', 700, 0.55)
-    this.traffic = this.bed(ctx, pink, master, 'lowpass', 280, 0.6)
-    this.rain = this.bed(ctx, white, master, 'bandpass', 2600, 0.3)
-    this.cloth = this.bed(ctx, white, master, 'highpass', 1800, 0.5)
-    this.stride = gain(ctx, 0)
-    this.stride.connect(master)
-    this.walkStep = this.step(ctx, false)
-    this.runStep = this.step(ctx, true)
+    const pink = noise(ctx, 9)
+    this.wind = this.bed(ctx, pink, master, 300)
+    this.road = this.bed(ctx, pink, master, 180)
     this.engine = this.motor(ctx, master)
     this.music = this.score(ctx, master)
-    this.nextChord = ctx.currentTime + 0.2
-    this.nextNote = ctx.currentTime + 2.4
-    this.nextPass = ctx.currentTime + 1.2
+    this.nextChord = ctx.currentTime + 0.4
+    this.nextNote = ctx.currentTime + 5
     void ctx.resume()
+    void this.fetch(ctx, master)
   }
 
-  /** `rain` goes from 0 to 1, and `breeze` is the wind in metres a second. */
-  update(dt: number, hear: Hear, rain = 0, breeze = 0) {
-    const ctx = this.ctx
-    if (!ctx || !this.wind || !this.traffic || !this.rain || !this.engine || !this.stride || !this.cloth || !this.music) return
+  /** The recordings. Without them it is only quieter. */
+  private async fetch(ctx: AudioContext, master: GainNode) {
+    const get = async (name: string) => {
+      const res = await fetch(`${import.meta.env.BASE_URL}sounds/${name}`)
+      if (!res.ok) throw new Error(`${name}: ${res.status}`)
+      return ctx.decodeAudioData(await res.arrayBuffer())
+    }
+    const bed = (name: string, freq: number) => get(name).then((buffer) => this.bed(ctx, buffer, master, freq, true))
+    const problem = (error: unknown) => console.warn('A sound is missing:', error)
+    await Promise.all([
+      get('steps.wav').then((it) => { this.steps = it }).catch(problem),
+      bed('trees.mp3', 5000).then((it) => { this.trees = it }).catch(problem),
+      bed('rain.mp3', 6000).then((it) => { this.rain = it }).catch(problem),
+      bed('night.mp3', 4500).then((it) => { this.night = it }).catch(problem),
+    ])
+  }
+
+  update(dt: number, hear: Hear, { rain, breeze, hour }: Sky) {
+    const { ctx, wind, road, engine, music } = this
+    if (!ctx || !wind || !road || !engine || !music) return
     const now = ctx.currentTime
     const flying = hear.mode === 'glide' || hear.mode === 'drone'
     const driving = hear.mode === 'drive' || hear.mode === 'ride'
     const walking = hear.mode === 'walk'
     const pace = hear.speed
 
-    const wind = flying
-      ? clamp(0.08 + pace / 90 + hear.altitude / 5000, 0.08, 0.34)
-      : walking ? clamp(pace / 80, 0, 0.04) : driving ? clamp(pace / 220, 0, 0.05) : 0
-    fade(this.wind.gain.gain, clamp(wind + clamp((breeze - 4) / 90, 0, 0.12), 0, 0.36), now)
-    fade(this.rain.gain.gain, rain * (driving ? 0.075 : 0.1), now, 1.2)
-    fade(this.wind.filter.frequency, flying ? 480 + pace * 28 + hear.altitude * 0.08 : 900, now, 0.5)
+    // The air comes and goes, and never whistles.
+    if (now >= this.nextGust) {
+      this.gust = between(0.65, 1.15)
+      this.nextGust = now + between(2, 5)
+    }
+    const air = flying ? clamp(0.1 + pace / 110 + hear.altitude / 5000, 0.1, 0.34) : driving ? clamp(pace / 300, 0, 0.06) : clamp((breeze - 2) / 80, 0, 0.1)
+    fade(wind.gain.gain, air * this.gust, now, 2.4)
+    fade(wind.filter.frequency, (flying ? clamp(240 + pace * 9, 240, 620) : 260) * (0.8 + 0.2 * this.gust), now, 2.4)
 
-    const traffic = driving ? clamp(0.07 + pace / 90, 0.07, 0.22) : walking ? 0.035 : flying ? 0.012 : 0.02
-    fade(this.traffic.gain.gain, traffic, now, 0.55)
-    fade(this.traffic.filter.frequency, driving ? 220 + pace * 8 : 180, now, 0.6)
+    // What is around them fades with height, and is shut out by the windows of a car.
+    const near = flying ? clamp(1 - hear.altitude / 220, 0, 1) * 0.6 : driving ? 0 : 1
+    const dark = hour > 12 ? clamp((hour - 18.3) / 1.4, 0, 1) : clamp((6 - hour) / 1.2, 0, 1)
+    if (this.trees) fade(this.trees.gain.gain, near * (0.08 + 0.34 * hear.leaves) * clamp(0.75 + breeze / 14, 0.75, 1.3) * (1 - 0.4 * dark), now, 2)
+    if (this.night) fade(this.night.gain.gain, near * dark * (1 - rain) * (0.05 + 0.13 * hear.leaves), now, 2.5)
+    if (this.rain) {
+      fade(this.rain.gain.gain, rain * (driving ? 0.5 : flying ? 0.35 : 0.6), now, 1.6)
+      fade(this.rain.filter.frequency, driving ? 700 : 6000, now, 0.8)
+    }
 
-    const engine = driving ? clamp(0.035 + pace / 140, 0.04, 0.16) : 0
-    fade(this.engine.gain.gain, engine, now)
-    fade(this.engine.filter.frequency, 280 + pace * 18, now, 0.25)
-    this.engine.osc.frequency.setTargetAtTime(52 + pace * 2.6, now, 0.12)
-    this.engine.rumble.frequency.setTargetAtTime(28 + pace * 1.1, now, 0.12)
+    const wheels = driving ? Math.min(pace, 60) : 0
+    fade(road.gain.gain, driving ? clamp(0.05 + wheels / 130, 0.05, 0.22) : walking ? 0.035 : 0.012, now, 0.7)
+    fade(road.filter.frequency, driving ? 150 + wheels * 7 : 170, now, 0.8)
 
-    fade(this.stride.gain, walking && hear.moving && hear.grounded ? 1 : 0, now, 0.18)
-    fade(this.cloth.gain.gain, walking && hear.running && hear.grounded ? 0.045 : 0, now, 0.22)
+    let gear = 1
+    while (gear < GEARS.length - 1 && wheels > GEARS[gear]) gear++
+    const effort = clamp((wheels - GEARS[gear - 1]) / (GEARS[gear] - GEARS[gear - 1]), 0, 1)
+    const turning = wheels < 0.3 ? 42 : (gear === 1 ? 46 : 58) + 34 * effort
+    fade(engine.gain.gain, driving ? clamp(0.045 + wheels / 500, 0.045, 0.09) * (hear.mode === 'ride' ? 0.7 : 1) : 0, now, 0.5)
+    fade(engine.filter.frequency, 210 + wheels * 5, now, 0.5)
+    for (const [part, times] of engine.parts) fade(part.frequency, turning * times, now, 0.55)
 
-    const music = flying ? 0.13 : driving ? 0.15 : 0.2
-    fade(this.music.gain, music, now, 0.8)
-
-    if (walking && hear.moving && hear.grounded) {
-      this.travelled += pace * dt
-      const stride = hear.running ? STEP_RUN : STEP_WALK
-      if (this.travelled >= stride) {
-        this.travelled %= stride
-        this.foot(hear.running)
-      }
-    } else this.travelled = hear.running ? STEP_RUN * 0.4 : STEP_WALK * 0.35
-
+    fade(music.gain, flying ? 0.17 : driving ? 0.14 : 0.15, now, 1.5)
     if (now >= this.nextChord) this.shiftChord(now)
     if (now >= this.nextNote) this.melody(now)
-    if (driving && pace > 4 && now >= this.nextPass) this.pass(now, pace)
+
+    // Coming down from a jump, with both feet at once.
+    const down = walking && hear.grounded
+    if (down && this.aloft > 0.3 && hear.footing) {
+      const footing = hear.footing()
+      this.foot(footing, -1, 0.62, 0.86)
+      this.foot(footing, 1, 0.5, 0.92, 0.03)
+      this.lastStep = now
+    }
+    this.aloft = walking && !hear.grounded ? this.aloft + dt : 0
+    if (hear.tread && hear.moving && walking && this.aloft < 0.12 && now - this.lastStep > QUICKEST && hear.footing) {
+      this.lastStep = now
+      // Faster feet are only a little louder, and quicker to leave the ground.
+      this.foot(hear.footing(), hear.tread, 0.36 + 0.022 * Math.min(pace, 7), 0.97 + 0.012 * pace)
+    }
+  }
+
+  /** One footstep, to its own side. It is never the same as the last few. */
+  private foot(footing: Footing, side: number, loud: number, rate: number, after = 0) {
+    const { ctx, master, steps } = this
+    if (!ctx || !master || !steps) return
+    const [first, count] = STEPS[footing]
+    let pick: number
+    do pick = first + Math.floor(Math.random() * count)
+    while (this.lately.includes(pick))
+    this.lately = [pick, ...this.lately].slice(0, 5)
+    const source = ctx.createBufferSource()
+    source.buffer = steps
+    source.playbackRate.value = rate * between(0.95, 1.05)
+    const tone = filter(ctx, 'lowpass', between(2600, 4200), 0.5)
+    const level = gain(ctx, loud * between(0.82, 1.08))
+    const pan = ctx.createStereoPanner()
+    pan.pan.value = side * between(0.14, 0.26)
+    source.connect(tone).connect(level).connect(pan).connect(master)
+    source.start(ctx.currentTime + after, pick * SLOT, SLOT)
   }
 
   private paint() {
@@ -243,133 +319,98 @@ export class Soundscape {
       : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3.2L12 18.5V5.5L7.2 10H4Z"/><path d="M15.2 9.2a4 4 0 0 1 0 5.6"/><path d="M17.6 7a7 7 0 0 1 0 10"/></svg>'
   }
 
-  private bed(ctx: AudioContext, buffer: AudioBuffer, dest: AudioNode, type: BiquadFilterType, freq: number, q: number): Bed {
-    const source = loop(ctx, buffer)
-    const tone = filter(ctx, type, freq, q)
+  private bed(ctx: AudioContext, buffer: AudioBuffer, dest: AudioNode, freq: number, recorded = false): Bed {
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.loop = true
+    if (recorded) {
+      source.loopStart = SPARE
+      source.loopEnd = SPARE + LOOP
+    }
+    source.start(0, recorded ? between(SPARE, SPARE + LOOP) : 0)
+    const tone = filter(ctx, 'lowpass', freq, 0.5)
     const level = gain(ctx, 0)
     source.connect(tone).connect(level).connect(dest)
     return { gain: level, filter: tone }
   }
 
-  private motor(ctx: AudioContext, dest: AudioNode) {
-    const osc = ctx.createOscillator()
-    const rumble = ctx.createOscillator()
-    osc.type = 'sawtooth'
-    rumble.type = 'triangle'
-    osc.frequency.value = 52
-    rumble.frequency.value = 28
-    const mix = gain(ctx, 0.55)
-    const low = gain(ctx, 0.7)
-    const tone = filter(ctx, 'lowpass', 320, 0.8)
+  /** A hum rather than a buzz, as it is from inside. */
+  private motor(ctx: AudioContext, dest: AudioNode): Engine {
+    const tone = filter(ctx, 'lowpass', 240, 0.5)
     const level = gain(ctx, 0)
-    osc.connect(mix)
-    rumble.connect(low).connect(mix)
-    mix.connect(tone).connect(level).connect(dest)
-    osc.start()
-    rumble.start()
-    return { gain: level, filter: tone, osc, rumble }
+    tone.connect(level).connect(dest)
+    const parts = ([['triangle', 1, 0.8], ['sine', 2, 0.4], ['sine', 2.01, 0.25], ['sine', 3, 0.12]] as const).map(([type, times, loud]): [OscillatorNode, number] => {
+      const osc = ctx.createOscillator()
+      osc.type = type
+      osc.frequency.value = 42 * times
+      osc.connect(gain(ctx, loud)).connect(tone)
+      osc.start()
+      return [osc, times]
+    })
+    return { gain: level, filter: tone, parts }
   }
 
   private score(ctx: AudioContext, dest: AudioNode) {
     const music = gain(ctx, 0)
-    const dry = gain(ctx, 0.72)
-    const wet = gain(ctx, 0.38)
+    const wet = gain(ctx, 0.9)
     const reverb = ctx.createConvolver()
     reverb.buffer = impulse(ctx)
-    const air = filter(ctx, 'lowpass', 1800, 0.5)
-    music.connect(dry).connect(air).connect(dest)
+    const air = filter(ctx, 'lowpass', 2200, 0.5)
+    music.connect(gain(ctx, 0.7)).connect(air).connect(dest)
     music.connect(reverb).connect(wet).connect(air)
-    for (let i = 0; i < 4; i++) {
-      const osc = ctx.createOscillator()
-      const detune = ctx.createOscillator()
-      osc.type = 'sine'
-      detune.type = 'triangle'
-      osc.frequency.value = CHORDS[0][i]
-      detune.frequency.value = CHORDS[0][i]
-      detune.detune.value = 7
-      const voice = gain(ctx, 0.045)
-      const tone = filter(ctx, 'lowpass', 900, 0.6)
-      osc.connect(voice)
-      detune.connect(voice)
-      voice.connect(tone).connect(music)
-      osc.start()
-      detune.start()
-      this.pads.push({ osc, detune, gain: voice })
-    }
     return music
   }
 
-  private step(ctx: AudioContext, run: boolean) {
-    const dur = run ? 0.12 : 0.15
-    const n = Math.floor(ctx.sampleRate * dur)
-    const buffer = ctx.createBuffer(1, n, ctx.sampleRate)
-    const data = buffer.getChannelData(0)
-    for (let i = 0; i < n; i++) {
-      const t = i / ctx.sampleRate
-      const thump = Math.sin(2 * Math.PI * (run ? 92 : 74) * t) * Math.exp(-t * 40)
-      const grit = (Math.random() * 2 - 1) * Math.exp(-t * (run ? 52 : 36))
-      data[i] = thump * (run ? 0.62 : 0.48) + grit * (run ? 0.34 : 0.2)
-    }
-    return buffer
-  }
-
-  private foot(run: boolean) {
-    const ctx = this.ctx
-    const buffer = run ? this.runStep : this.walkStep
-    if (!ctx || !buffer || !this.stride) return
-    const source = ctx.createBufferSource()
-    source.buffer = buffer
-    source.playbackRate.value = 0.92 + Math.random() * 0.16
-    const level = gain(ctx, (run ? 0.22 : 0.14) * (0.86 + Math.random() * 0.22))
-    source.connect(level).connect(this.stride)
-    source.start()
-  }
-
+  /** Each chord swells and dies away under the next, and none of them slides. */
   private shiftChord(now: number) {
-    this.chord = (this.chord + 1) % CHORDS.length
-    const notes = CHORDS[this.chord]
-    this.pads.forEach((pad, i) => {
-      pad.osc.frequency.setTargetAtTime(notes[i], now, 1.6)
-      pad.detune.frequency.setTargetAtTime(notes[i], now, 1.6)
+    const { ctx, music } = this
+    if (!ctx || !music) return
+    const notes = CHORDS[this.chord % CHORDS.length]
+    this.chord++
+    const rest = this.chord % PLAYS === 0
+    this.nextChord = now + CHORD + (rest ? RESTS : 0)
+    const tone = filter(ctx, 'lowpass', 650, 0.4)
+    const swell = gain(ctx, 0)
+    tone.connect(swell).connect(music)
+    swell.gain.setValueAtTime(0, now)
+    swell.gain.linearRampToValueAtTime(1, now + 4.5)
+    swell.gain.setValueAtTime(1, now + CHORD - 1)
+    swell.gain.linearRampToValueAtTime(0, now + CHORD + 5)
+    notes.forEach((freq, i) => {
+      for (const cents of [-3, 3]) {
+        const osc = ctx.createOscillator()
+        osc.type = 'sine'
+        osc.frequency.value = freq
+        osc.detune.value = cents
+        osc.connect(gain(ctx, [0.07, 0.05, 0.035, 0.025][i])).connect(tone)
+        osc.start(now)
+        osc.stop(now + CHORD + 5.1)
+      }
     })
-    this.nextChord = now + 8.5
+    if (rest) this.nextNote = this.nextChord + 5
   }
 
+  /** A few notes on a soft piano, wandering up and down the scale, and then a pause. */
   private melody(now: number) {
-    const ctx = this.ctx
-    if (!ctx || !this.music) return
-    const osc = ctx.createOscillator()
-    osc.type = 'sine'
-    osc.frequency.value = SCALE[Math.floor(Math.random() * SCALE.length)] * (Math.random() < 0.35 ? 0.5 : 1)
-    const level = gain(ctx, 0)
-    const tone = filter(ctx, 'lowpass', 1400, 0.7)
-    osc.connect(tone).connect(level).connect(this.music)
-    level.gain.setValueAtTime(0, now)
-    level.gain.linearRampToValueAtTime(0.035, now + 0.8)
-    level.gain.linearRampToValueAtTime(0, now + 3.6)
-    osc.start(now)
-    osc.stop(now + 3.8)
-    this.nextNote = now + 3.2 + Math.random() * 3.4
-  }
-
-  private pass(now: number, pace: number) {
-    const ctx = this.ctx
-    if (!ctx || !this.master) return
-    const source = ctx.createBufferSource()
-    source.buffer = noise(ctx, 0.9, true)
-    const tone = filter(ctx, 'bandpass', 420 + pace * 10, 1.4)
-    const level = gain(ctx, 0)
-    const pan = ctx.createStereoPanner()
-    pan.pan.value = Math.random() < 0.5 ? -0.7 : 0.7
-    source.connect(tone).connect(level).connect(pan).connect(this.master)
-    const peak = 0.05 + Math.min(pace, 30) * 0.002
-    level.gain.setValueAtTime(0, now)
-    level.gain.linearRampToValueAtTime(peak, now + 0.18)
-    level.gain.linearRampToValueAtTime(0, now + 0.85)
-    tone.frequency.setValueAtTime(700 + pace * 8, now)
-    tone.frequency.exponentialRampToValueAtTime(180, now + 0.85)
-    source.start(now)
-    source.stop(now + 0.9)
-    this.nextPass = now + 1.4 + Math.random() * 2.6
+    const { ctx, music } = this
+    if (!ctx || !music) return
+    if (!this.phrase) this.phrase = 3 + Math.floor(Math.random() * 3)
+    const step = Math.random() < 0.75 ? 1 : 2
+    const way = this.note <= 1 ? 1 : this.note >= SCALE.length - 2 ? -1 : Math.random() < 0.5 ? 1 : -1
+    this.note += way * step
+    const loud = between(0.1, 0.15)
+    for (const [times, share, seconds] of [[1, 1, 3.4], [2, 0.22, 1.7], [3, 0.06, 0.8]]) {
+      const osc = ctx.createOscillator()
+      osc.frequency.value = SCALE[this.note] * times
+      const level = gain(ctx, 0)
+      osc.connect(level).connect(music)
+      level.gain.setValueAtTime(0, now)
+      level.gain.linearRampToValueAtTime(loud * share, now + 0.025)
+      level.gain.setTargetAtTime(0, now + 0.025, seconds / 4)
+      osc.start(now)
+      osc.stop(now + seconds * 1.6)
+    }
+    this.phrase--
+    this.nextNote = now + (this.phrase ? between(0.8, 1.7) : between(5, 10))
   }
 }
