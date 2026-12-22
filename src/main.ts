@@ -17,6 +17,7 @@ import { store } from './store.ts'
 import { Input } from './input.ts'
 import { blow, loadKit } from './kit.ts'
 import { MetroStation } from './metro.ts'
+import { Minimap } from './minimap.ts'
 import { RIDE } from './models.ts'
 import { Monument } from './monument.ts'
 import { Mosque } from './mosque.ts'
@@ -102,10 +103,12 @@ async function start() {
   const sound = new Soundscape(saved.prefs.muted, (muted) => store.savePrefs({ ...store.load().prefs, muted }))
   sound.mount(document.querySelector('#hud-right')!)
   air.mount(document.querySelector('#hud-right')!)
+  const minimap = new Minimap(world, city, player, traffic, buses, saved.prefs.map, (map) => store.savePrefs({ ...store.load().prefs, map }))
   addEventListener('keydown', (event) => {
     if (event.repeat || document.body.classList.contains('welcoming')) return
     if (event.code === 'KeyM') sound.setMuted(!sound.muted)
     if (event.code === 'KeyT') air.next()
+    if (event.code === 'KeyN') minimap.toggle()
   })
   const hud = new Hud(world, drone, player, saved.prefs, (prefs) => store.savePrefs({ ...store.load().prefs, labels: prefs.labels }))
 
@@ -150,7 +153,7 @@ async function start() {
   const was = new THREE.Vector3()
   const ahead = new THREE.Vector3()
   const chassis = new THREE.Matrix4()
-  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses, people, sound, air, lights, pace, timings }
+  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses, people, sound, air, lights, minimap, pace, timings }
   if (import.meta.env.DEV) Object.assign(window, { game: state })
   renderer.setAnimationLoop((now) => {
     pace.frame((now - last) / 1000, ready && state.settled)
@@ -203,6 +206,7 @@ async function start() {
     lights.end(fog.density, renderer.domElement.height)
     light.follow(camera, world.ground(camera.position.x, camera.position.z, camera.position.y))
     hud.update()
+    minimap.update(dt)
     if (now > textDue) {
       textDue = now + 250
       hud.updateText(air.text)

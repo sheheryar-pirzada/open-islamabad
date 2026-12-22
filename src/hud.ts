@@ -7,7 +7,7 @@ import type { Prefs } from './store.ts'
 import type { World } from './world.ts'
 
 /** name, latitude, longitude, viewing distance, height, compass bearing to view from */
-const DESTINATIONS: [string, number, number, number, number, number][] = [
+export const DESTINATIONS: [string, number, number, number, number, number][] = [
   ['Faisal Mosque', 33.7299, 73.0372, 520, 190, 150],
   ['Daman-e-Koh', 33.7389, 73.0567, 700, 260, 335],
   ['Blue Area', 33.7135, 73.0605, 1100, 330, 235],
@@ -29,7 +29,7 @@ const HELP: Record<Mode, string> = {
 
 const $ = (id: string) => document.getElementById(id)!
 
-const DEST_ICONS: Record<string, string> = {
+export const DEST_ICONS: Record<string, string> = {
   'Faisal Mosque': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="M5 20V9l1.5-2L8 9v11"/><path d="M16 20V9l1.5-2L19 9v11"/><path d="M8 20v-6c0-3.2 1.8-5.5 4-5.5S16 10.8 16 14v6"/><path d="M12 8.5V6"/><path d="M10.5 20v-3.5h3V20"/></svg>',
   'Daman-e-Koh': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19h18"/><path d="m3.5 19 6-10 3 4.5L16 8l4.5 11"/><path d="M14.2 11.2h3.2v2.2h-3.2z"/></svg>',
   'Blue Area': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="M5 20V10h4v10"/><path d="M10 20V4h5v16"/><path d="M16 20V8h4v12"/><path d="M7 13h.01M12.5 8h.01M12.5 12h.01M18 12h.01"/></svg>',
@@ -41,7 +41,7 @@ const DEST_ICONS: Record<string, string> = {
   'Rawal Lake': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16c1.8 0 1.8-1.8 3.6-1.8S8.4 16 10.2 16s1.8-1.8 3.6-1.8 1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8"/><path d="M3 20c1.8 0 1.8-1.8 3.6-1.8S8.4 20 10.2 20s1.8-1.8 3.6-1.8 1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8"/><path d="M4 13c2.2-3.6 5-5.5 8-5.5S17.8 9.4 20 13"/></svg>',
 }
 
-const MODE_ICONS: Record<Mode, string> = {
+export const MODE_ICONS: Record<Mode, string> = {
   walk: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="5" r="2"/><path d="M8 21l2.2-6.2L8 12.5 10.5 9H14l2 3.5 3 1.5"/><path d="m10.2 14.8 3.3 1.4L16 21"/></svg>',
   drive: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16h16v-3.2L17.5 9H6.5L4 12.8V16Z"/><path d="M7 16v2M17 16v2"/><circle cx="7.5" cy="16" r="1.4"/><circle cx="16.5" cy="16" r="1.4"/><path d="M7 12.2h10"/></svg>',
   glide: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.5c4-5.2 15-5.2 19 0"/><path d="M4.5 10 12 14.2 19.5 10"/><circle cx="12" cy="16.6" r="1.5"/><path d="M12 18.1V21"/></svg>',
@@ -148,7 +148,7 @@ export class Hud {
     }
     const fab = $('modes').querySelector('.hud-fab')
     if (fab) fab.innerHTML = MODE_ICONS[mode]
-    $('help').textContent = `${HELP[mode]} · L labels · M sound · T time of day`
+    $('help').textContent = `${HELP[mode]}${mode === 'drone' ? '' : ' · N map'} · L labels · M sound · T time of day`
   }
 
   private bindSheets() {
