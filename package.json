@@ -13,7 +13,8 @@
     "kit": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_kit.py",
     "taxi": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_taxi.py && gltf-transform weld public/models/taxi.glb public/models/taxi.glb && gltf-transform quantize public/models/taxi.glb public/models/taxi.glb",
     "monument": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_monument.py && gltf-transform weld public/models/monument.glb public/models/monument.glb && gltf-transform quantize public/models/monument.glb public/models/monument.glb --quantize-position 16",
-    "centaurus": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_centaurus.py && gltf-transform weld public/models/centaurus.glb public/models/centaurus.glb && gltf-transform quantize public/models/centaurus.glb public/models/centaurus.glb --quantize-position 16"
+    "centaurus": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_centaurus.py && gltf-transform weld public/models/centaurus.glb public/models/centaurus.glb && gltf-transform quantize public/models/centaurus.glb public/models/centaurus.glb --quantize-position 16",
+    "metro": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_metro.py && gltf-transform weld public/models/metro-pims.glb public/models/metro-pims.glb && gltf-transform quantize public/models/metro-pims.glb public/models/metro-pims.glb --quantize-position 16"
   },
   "devDependencies": {
     "@gltf-transform/cli": "^4.5.1",

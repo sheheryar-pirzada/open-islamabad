@@ -1,7 +1,7 @@
 /** A building modelled on its own in Blender, set down on the map. */
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import type { Grounds } from './scenery.ts'
+import { HAZE, SUN, ZENITH, type Grounds } from './scenery.ts'
 
 const THIN = 700 // metres beyond which railings are too fine to draw
 
@@ -35,7 +35,8 @@ export abstract class Landmark implements Grounds {
       finish(material, name)
       const mesh = new THREE.Mesh(part.geometry, material)
       part.matrixWorld.decompose(mesh.position, mesh.quaternion, mesh.scale)
-      mesh.castShadow = mesh.receiveShadow = true
+      mesh.castShadow = !material.transparent
+      mesh.receiveShadow = true
       mesh.userData.solid = null
       if (name === 'iron') {
         const levels = new THREE.LOD()
@@ -73,4 +74,31 @@ function plain(mesh: THREE.Mesh): THREE.BufferGeometry {
   out.setAttribute('position', new THREE.BufferAttribute(points, 3))
   out.setIndex(Array.from(index?.array ?? points.slice(0, position.count).map((_, i) => i)))
   return out
+}
+
+/** Make glass reflect the sky. Each pane, of `across` by `up` in the picture, sits at a slightly different angle. */
+export function mirror(material: THREE.MeshLambertMaterial, across: number, up: number, least: number) {
+  material.customProgramCacheKey = () => 'mirror'
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, {
+      haze: { value: HAZE }, zenith: { value: ZENITH }, sunward: { value: SUN },
+      panes: { value: new THREE.Vector2(across, up) }, least: { value: least },
+    })
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform vec3 haze, zenith, sunward; uniform vec2 panes; uniform float least;`)
+      .replace('#include <opaque_fragment>', `
+        vec2 pane = floor( vMapUv * panes );
+        vec3 tilt = fract( sin( vec3( dot( pane, vec2( 12.99, 78.23 ) ), dot( pane, vec2( 39.35, 11.14 ) ), dot( pane, vec2( 73.16, 52.24 ) ) ) ) * 43758.5 ) - 0.5;
+        float close = 1.0 - smoothstep( 0.1, 0.6, max( fwidth( vMapUv.x ) * panes.x, fwidth( vMapUv.y ) * panes.y ) );
+        vec3 toEye = normalize( vViewPosition ), face = normalize( normal + tilt * 0.035 * close );
+        vec3 seen = inverseTransformDirection( reflect( - toEye, face ), viewMatrix );
+        vec3 sky = mix( haze, zenith, pow( clamp( seen.y, 0.0, 1.0 ), 0.55 ) );
+        sky = mix( sky, vec3( 0.13, 0.15, 0.11 ), smoothstep( 0.02, -0.12, seen.y ) ); // the city below
+        sky += vec3( 1.0, 0.86, 0.62 ) * 1.6 * pow( max( dot( seen, sunward ), 0.0 ), 220.0 );
+        float shine = least + ( 1.0 - least ) * pow( 1.0 - clamp( dot( toEye, face ), 0.0, 1.0 ), 5.0 );
+        outgoingLight = mix( outgoingLight, sky, shine );
+        diffuseColor.a = mix( diffuseColor.a, 1.0, shine );
+        #include <opaque_fragment>`)
+  }
 }

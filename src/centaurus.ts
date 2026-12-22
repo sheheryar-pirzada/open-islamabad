@@ -1,8 +1,7 @@
 /** The Centaurus, made by tools/build_centaurus.py: three towers standing through the wavy roof of the mall. */
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { Landmark } from './landmark.ts'
-import { HAZE, SUN, ZENITH } from './scenery.ts'
+import { Landmark, mirror } from './landmark.ts'
 import type { World } from './world.ts'
 
 const FACING = new THREE.Vector2(0.5277, 0.8494) // the front looks across Jinnah Avenue
@@ -42,31 +41,5 @@ export class Centaurus extends Landmark {
   roofed(x: number, z: number): boolean {
     const [right, forward] = this.local(x, z)
     return right > -98 && right < 96 && Math.abs(forward) < 40.5
-  }
-}
-
-/** Make glass reflect the sky. Each pane, of `across` by `up` in the picture, sits at a slightly different angle. */
-function mirror(material: THREE.MeshLambertMaterial, across: number, up: number, least: number) {
-  material.customProgramCacheKey = () => 'mirror'
-  material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, {
-      haze: { value: HAZE }, zenith: { value: ZENITH }, sunward: { value: SUN },
-      panes: { value: new THREE.Vector2(across, up) }, least: { value: least },
-    })
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>
-        uniform vec3 haze, zenith, sunward; uniform vec2 panes; uniform float least;`)
-      .replace('#include <opaque_fragment>', `
-        vec2 pane = floor( vMapUv * panes );
-        vec3 tilt = fract( sin( vec3( dot( pane, vec2( 12.99, 78.23 ) ), dot( pane, vec2( 39.35, 11.14 ) ), dot( pane, vec2( 73.16, 52.24 ) ) ) ) * 43758.5 ) - 0.5;
-        float close = 1.0 - smoothstep( 0.1, 0.6, max( fwidth( vMapUv.x ) * panes.x, fwidth( vMapUv.y ) * panes.y ) );
-        vec3 toEye = normalize( vViewPosition ), face = normalize( normal + tilt * 0.035 * close );
-        vec3 seen = inverseTransformDirection( reflect( - toEye, face ), viewMatrix );
-        vec3 sky = mix( haze, zenith, pow( clamp( seen.y, 0.0, 1.0 ), 0.55 ) );
-        sky = mix( sky, vec3( 0.13, 0.15, 0.11 ), smoothstep( 0.02, -0.12, seen.y ) ); // the city below
-        sky += vec3( 1.0, 0.86, 0.62 ) * 1.6 * pow( max( dot( seen, sunward ), 0.0 ), 220.0 );
-        float shine = least + ( 1.0 - least ) * pow( 1.0 - clamp( dot( toEye, face ), 0.0, 1.0 ), 5.0 );
-        outgoingLight = mix( outgoingLight, sky, shine );
-        #include <opaque_fragment>`)
   }
 }

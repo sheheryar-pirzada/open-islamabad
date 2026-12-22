@@ -73,7 +73,9 @@ AREAS = {
 }
 COMMERCIAL_AREA = 1
 MONUMENT = (33.69341, 73.06828)  # centre of the petals as mapped in OSM
-CHECKED_HEIGHTS = {"Saudi Pak Tower": 80, "PIMS Metro Bus Station": 7}  # with no height in OSM, and badly guessed
+CHECKED_HEIGHTS = {"Saudi Pak Tower": 80}  # important towers with no height in OSM
+
+MODELLED = {"The Centaurus Mall": 13, "PIMS Metro Bus Station": 3}  # and how far round each to clear, in metres
 
 _start = time.time()
 
@@ -203,7 +205,7 @@ def read_osm(path):
                 if building:
                     name = t.get("name:en") or t.get("name")
                     buildings.append((poly, CHECKED_HEIGHTS.get(name) or tagged_height(t)))
-                    if name in ("Faisal Mosque", "The Centaurus Mall"):
+                    if name == "Faisal Mosque" or name in MODELLED:
                         landmarks[name] = poly
                 if cls is not None:
                     areas.append((cls, poly))
@@ -388,9 +390,10 @@ def main():
         polys, tagged = polys[~hit], tagged[~hit]
         shops = [shapely.make_valid(p) for c, p in areas if c == COMMERCIAL_AREA]
         heights = estimate_heights(polys, tagged, shops, blue_area)
-        if "The Centaurus Mall" in landmarks:  # its towers too, and the sheds against its walls
-            site = landmarks["The Centaurus Mall"].buffer(13)
-            hit = shapely.contains(site, shapely.centroid(polys))
+        for name, reach in MODELLED.items():  # the Centaurus has towers, and sheds against its walls
+            if name not in landmarks:
+                continue
+            hit = shapely.contains(landmarks[name].buffer(reach), shapely.centroid(polys))
             polys, heights = polys[~hit], heights[~hit]
 
         line_job = pool.apply_async(pack_features, (lines, False))
