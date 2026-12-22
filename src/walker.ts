@@ -1,7 +1,7 @@
 /** Exploring on foot. */
 import RAPIER from '@dimforge/rapier3d-compat'
 import * as THREE from 'three'
-import { Person } from './models.ts'
+import { Person } from './avatar.ts'
 import { GROUPS, STEP, type Physics } from './physics.ts'
 import type { City } from './tiles.ts'
 import type { World } from './world.ts'

@@ -1,0 +1,108 @@
+#welcome {
+  width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+  color: #f7faf6; background: linear-gradient(100deg, #0b2f1fb8 0%, #0b2f1f66 55%, #0b2f1fa6 100%);
+  overflow: hidden;
+}
+#welcome[open] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 470px); animation: welcome-in 400ms ease; }
+#welcome::backdrop { background: none; }
+@keyframes welcome-in { from { opacity: 0; } }
+.welcoming .greeting, .welcoming #where, .welcoming #hud-right, .welcoming #help, .welcoming #action, .welcoming #labels, .welcoming #status { visibility: hidden; }
+
+#welcome .stage { position: relative; min-width: 0; min-height: 0; }
+#welcome canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+#welcome canvas:active { cursor: grabbing; }
+#welcome .turn {
+  position: absolute; left: 0; right: 0; bottom: 34px; text-align: center; pointer-events: none;
+  font: 500 14px/1 Barlow, sans-serif; text-shadow: 0 1px 4px #000c;
+}
+
+#welcome .board {
+  display: flex; flex-direction: column; gap: 16px; min-height: 0;
+  margin: 22px 22px 34px 0; padding: 26px 28px 22px;
+  background: linear-gradient(180deg, #14854bf2, #0b6434f5); border: 4px solid #f4f7f2; border-radius: 18px;
+  box-shadow: 0 18px 50px #0007, 0 0 0 1px #0a3d2266;
+}
+#welcome header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding-bottom: 12px; border-bottom: 2px solid #f4f7f24d; }
+#welcome h1 { margin: 0; font: 700 40px/1.1 Oswald, "Arial Narrow", sans-serif; letter-spacing: .03em; }
+#welcome header span { font: 400 25px/1.6 "Noto Nastaliq Urdu", "Geeza Pro", "Noto Naskh Arabic", serif; white-space: nowrap; }
+
+#welcome .name > span, #welcome legend {
+  display: block; padding: 0; margin-bottom: 7px; font: 600 15px/1.2 Barlow, sans-serif; color: #e3f2e7;
+}
+#welcome .name input {
+  width: 100%; padding: 10px 14px; font: 600 20px/1.2 Barlow, sans-serif; color: #0b3d22; background: #f7faf6;
+  border: 0; border-radius: 9px; -webkit-user-select: text; user-select: text;
+}
+#welcome .row { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+#welcome fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+#welcome fieldset > div { display: flex; flex-wrap: wrap; gap: 8px; }
+#welcome .choices { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; margin: 0 -10px; padding: 4px 10px; scrollbar-color: #f4f7f280 transparent; }
+
+#welcome fieldset label { position: relative; display: block; cursor: pointer; }
+#welcome input[type="radio"] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+#welcome .chips label span, #welcome .shuffle {
+  display: block; padding: 9px 14px; font: 600 15px/1.2 Barlow, sans-serif; color: #f7faf6; background: #ffffff1f; border: 1px solid #f4f7f24d; border-radius: 9px;
+}
+#welcome .chips label:hover span, #welcome .shuffle:hover { background: #ffffff38; }
+#welcome .chips input:checked + span { color: #0b5a2f; background: #f7faf6; border-color: #f7faf6; }
+#welcome .swatches label span {
+  display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--colour);
+  border: 2px solid #0a3d2266; font: 600 18px/1 Barlow, sans-serif; color: #888; box-shadow: 0 0 0 0 #f7faf6; transition: box-shadow 140ms ease;
+}
+#welcome .swatches label:hover span { box-shadow: 0 0 0 2px #f7faf699; }
+#welcome .swatches input:checked + span { box-shadow: 0 0 0 3px #f7faf6; }
+#welcome :is(input[type="radio"]:focus-visible + span, button:focus-visible, .name input:focus-visible) { outline: 3px solid #ffd76a; outline-offset: 3px; }
+
+#welcome .tabs { display: flex; gap: 4px; border-bottom: 2px solid #f4f7f24d; }
+#welcome .tabs button {
+  flex: 1; margin-bottom: -2px; padding: 9px 6px; font: 600 18px/1.2 Oswald, "Arial Narrow", sans-serif; color: #d5ebdc; cursor: pointer;
+  background: none; border: 0; border-bottom: 4px solid transparent;
+}
+#welcome .tabs button:hover { color: #fff; }
+#welcome .tabs button[aria-selected="true"] { color: #fff; border-color: #f7faf6; }
+#welcome .shuffle { cursor: pointer; white-space: nowrap; }
+
+#welcome .go {
+  width: 100%; padding: 13px; font: 700 21px/1.2 Oswald, "Arial Narrow", sans-serif; color: #2c2205; background: #f6c945; border: 0; border-radius: 10px; cursor: pointer;
+}
+#welcome .loading:empty { display: none; }
+#welcome .go:hover { background: #ffd968; }
+#welcome .loading { margin-top: 9px; text-align: center; font: 500 14px/1.4 Barlow, sans-serif; color: #e3f2e7; }
+
+.me {
+  width: 54px; height: 54px; display: grid; place-items: center; padding: 0; cursor: pointer; border: 3px solid #f4f7f2e6; border-radius: 50%;
+  background: linear-gradient(180deg, #ffffff4a 0%, #ffffff14 42%, #06351c1f 100%), linear-gradient(180deg, #1a9a5273 0%, #0f7a407d 48%, #0b64348a 100%);
+  box-shadow: inset 0 1px 0 #ffffff99, 0 10px 28px #00000055, 0 0 0 1px #0a3d2244;
+  -webkit-backdrop-filter: blur(22px) saturate(1.45); backdrop-filter: blur(22px) saturate(1.45);
+}
+.me svg { width: 24px; height: 24px; fill: none; stroke: #f4f7f2; stroke-width: 1.8; stroke-linecap: round; }
+.me:hover { filter: brightness(1.12); }
+
+.greeting {
+  position: fixed; left: 50%; top: 18%; translate: -50% 0; max-width: 90vw; z-index: 4; pointer-events: none; text-align: center;
+  font: 700 38px/1.2 Oswald, "Arial Narrow", sans-serif; text-shadow: 0 2px 14px #000a, 0 1px 3px #000a; animation: greeting 5s ease both;
+}
+@keyframes greeting { 0%, 100% { opacity: 0; } 12%, 75% { opacity: 1; } }
+
+@media (max-width: 800px) {
+  #welcome[open] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 36fr) minmax(0, 64fr); }
+  #welcome .board { margin: 0; padding: 16px 18px calc(12px + env(safe-area-inset-bottom)); gap: 11px; border-width: 4px 0 0; border-radius: 18px 18px 0 0; }
+  #welcome header { padding-bottom: 6px; }
+  #welcome h1 { font-size: 27px; }
+  #welcome header span { font-size: 18px; }
+  #welcome .turn { bottom: 10px; }
+  #welcome .name { display: flex; align-items: center; gap: 12px; }
+  #welcome .name > span { margin: 0; white-space: nowrap; }
+  #welcome .name input { padding: 8px 12px; font-size: 18px; }
+  #welcome .bodies legend { display: none; }
+  #welcome .go { padding: 10px; }
+  .greeting { font-size: 28px; }
+}
+@media (max-height: 620px) and (min-width: 801px) {
+  #welcome .board { margin: 8px 8px 8px 0; padding: 14px 20px 10px; gap: 9px; }
+  #welcome h1 { font-size: 26px; }
+  #welcome header span { font-size: 17px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #welcome[open], .greeting { animation: none; }
+}

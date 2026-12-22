@@ -1,9 +1,7 @@
-/** Stand-in shapes for the things that move, until the Blender models. All face -z. */
+/** Stand-in shapes for the car and the wing, until the Blender models. All face -z. */
 import * as THREE from 'three'
 
 const paint = (color: string) => new THREE.MeshLambertMaterial({ color })
-const CLOTH = paint('#e6e2d6')
-const SKIN = paint('#a9785a')
 const DARK = paint('#2d3033')
 const BODY = paint('#c9ccc8')
 const WINDOW = paint('#3b464d')
@@ -14,54 +12,6 @@ function add(to: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE
   mesh.castShadow = true
   to.add(mesh)
   return mesh
-}
-
-export class Person {
-  group = new THREE.Group()
-  private arms: THREE.Group[] = []
-  private legs: THREE.Group[] = []
-
-  /** 1.72 m tall, in shalwar kameez, with the origin at the feet. */
-  constructor() {
-    add(this.group, new THREE.CylinderGeometry(0.17, 0.25, 0.86, 12), CLOTH, 0, 1.02)
-    add(this.group, new THREE.SphereGeometry(0.175, 12, 8).scale(1.15, 0.6, 0.9), CLOTH, 0, 1.42)
-    add(this.group, new THREE.CylinderGeometry(0.055, 0.06, 0.12, 8), SKIN, 0, 1.52)
-    add(this.group, new THREE.SphereGeometry(0.115, 14, 10).scale(0.9, 1.1, 1), SKIN, 0, 1.62)
-    add(this.group, new THREE.SphereGeometry(0.122, 14, 8, 0, Math.PI * 2, 0, 1.5).scale(0.92, 1.05, 1), DARK, 0, 1.635, 0.012)
-    for (const side of [-1, 1]) {
-      const arm = new THREE.Group()
-      arm.position.set(side * 0.225, 1.4, 0)
-      add(arm, new THREE.CapsuleGeometry(0.05, 0.46, 3, 8), CLOTH, 0, -0.26)
-      add(arm, new THREE.SphereGeometry(0.05, 8, 6), SKIN, 0, -0.57)
-      const leg = new THREE.Group()
-      leg.position.set(side * 0.1, 0.85, 0)
-      add(leg, new THREE.CapsuleGeometry(0.085, 0.62, 3, 8), CLOTH, 0, -0.4)
-      add(leg, new THREE.BoxGeometry(0.09, 0.07, 0.25), DARK, 0, -0.815, -0.04)
-      this.arms.push(arm)
-      this.legs.push(leg)
-      this.group.add(arm, leg)
-    }
-  }
-
-  /** `phase` runs through a stride; `effort` is 0 standing, 1 running. */
-  stride(phase: number, effort: number, airborne: boolean) {
-    const swing = airborne ? 0.5 : Math.sin(phase) * (0.15 + 0.65 * effort) * Math.min(effort * 6, 1)
-    this.legs[0].rotation.x = swing
-    this.legs[1].rotation.x = -swing
-    this.arms[0].rotation.x = -swing * 0.8
-    this.arms[1].rotation.x = swing * 0.8
-    this.arms[0].rotation.z = -0.08
-    this.arms[1].rotation.z = 0.08
-    this.group.rotation.x = -0.12 * effort
-  }
-
-  /** Sitting back in a harness, holding the brake lines. `pull` is -1 left to 1 right. */
-  hang(pull: number) {
-    for (const leg of this.legs) leg.rotation.x = 1.25
-    this.arms[0].rotation.set(2.7 + Math.min(pull, 0) * 0.7, 0, -0.2)
-    this.arms[1].rotation.set(2.7 - Math.max(pull, 0) * 0.7, 0, 0.2)
-    this.group.rotation.x = 0.2
-  }
 }
 
 export const WHEELS: [x: number, z: number][] = [[-0.73, -1.22], [0.73, -1.22], [-0.73, 1.2], [0.73, 1.2]]

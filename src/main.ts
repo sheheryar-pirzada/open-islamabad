@@ -22,9 +22,11 @@ import { City } from './tiles.ts'
 import { Traffic } from './traffic.ts'
 import { makeDeck } from './deck.ts'
 import { makeTunnel } from './tunnel.ts'
+import { Welcome } from './welcome.ts'
 import { World } from './world.ts'
 
 async function start() {
+  const welcome = new Welcome()
   const canvas = document.querySelector<HTMLCanvasElement>('#view')!
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
   renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -59,6 +61,18 @@ async function start() {
   for (const { steps } of modelled) physics.addBarrier(steps.centre, steps.half, steps.angle)
   const traffic = await Traffic.create(world, city, physics, (x, z) => !grounds.contains(x, z))
   const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds)
+  welcome.attach({
+    wear: (look) => player.walker.person.wear(look),
+    // Come down to stand before the mosque, unless already out and about.
+    begin: () => {
+      if (player.mode !== 'drone') return
+      const [x, z] = world.info.landmarks['Faisal Mosque'].centre
+      const view = drone.viewOf(x, z, 330, 60, 150)
+      drone.jump(view)
+      camera.rotation.set(view.pitch, view.yaw, 0, 'YXZ')
+      player.go('walk')
+    },
+  })
   const kites = new Kites(world)
   scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, tunnels, player.group, kites.mesh, dressing.group, grass.mesh, traffic.group, buses.group)
   const saved = store.load()
@@ -126,6 +140,7 @@ async function start() {
     grass.update(camera.position)
     if (!ready && city.loaded >= 40) {
       ready = true
+      welcome.arrive()
       setStatus('')
     }
     if (city.failed) setStatus(city.failed.message)
