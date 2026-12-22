@@ -316,6 +316,49 @@ def shrub(level):
     return b
 
 
+def thicket(level):
+    """The scrub that covers the Margalla slopes: several bushes grown into one another, about five metres across."""
+    rng = random.Random(21)
+    b, leaf = Build(), srgb("#6c8440")
+    lobes = [((0, 0, 1.35), (1.75, 1.6, 1.45), "broad", 13), ((1.45, .55, .95), (1.25, 1.15, 1.05), "shrub", 8),
+             ((-1.15, -1.0, .9), (1.3, 1.2, 1.0), "shrub", 8), ((-.5, 1.45, .8), (1.15, 1.1, .9), "shrub", 7)]
+    if level == 2:
+        for (x, y, z), size, _, _ in lobes[:3]:
+            dome(b, (x, y, z), size, leaf, rng)
+        return b
+    for middle, size, cell, n in lobes:
+        points = [p for p in crown_points(rng, n if level == 0 else n // 2, middle, size, .7) if p.z > .15]
+        for p in points:
+            for _ in range(4 if level == 0 else 2):
+                q = p + Vector([rng.gauss(0, .2) for _ in range(3)])
+                b.card(q, (1.05 if level == 0 else 1.75) * rng.uniform(.8, 1.2), cell, depth_shade(q, middle, size, leaf, rng),
+                       Vector(middle) - Vector((0, 0, .5)), rng)
+    return b
+
+
+def dome(b, middle, size, colour, rng, sides=5):
+    """The distant version of a bush, open underneath where it meets the ground."""
+    m, foot = Vector(middle), middle[2] + .5
+    turn = rng.uniform(0, math.tau)
+    rings = []
+    for wide, up in ((.78, .62), (1, -foot / size[2])):
+        ring = []
+        for k in range(sides):
+            a, r = turn + (k + wide) / sides * math.tau, wide * rng.uniform(.86, 1.12)
+            ring.append(m + Vector((r * math.cos(a) * size[0], r * math.sin(a) * size[1], up * size[2])))
+        rings.append(ring)
+    top = m + Vector((0, 0, size[2]))
+
+    def put(*ps):
+        b.face(ps, [colour * (.3 + .5 * max(p.z + .2, 0) / (m.z + size[2])) for p in ps],
+               normals=[((p - m).normalized() + Vector((0, 0, .5))).normalized() for p in ps])
+    for k in range(sides):
+        n = (k + 1) % sides
+        put(top, rings[0][k], rings[0][n])
+        put(rings[0][k], rings[1][k], rings[0][n])
+        put(rings[0][n], rings[1][k], rings[1][n])
+
+
 # --- parts for buildings and streets. Fronts face -y here, which is +z in the game ----
 
 WHITE, STEEL, DARK = srgb("#e8e6df"), srgb("#a9adac"), srgb("#3a3d3f")
@@ -475,7 +518,7 @@ def main():
     links.new(mix.outputs[2], shader.inputs["Base Color"])
     links.new(picture.outputs["Alpha"], shader.inputs["Alpha"])
 
-    plants = {"shade": shade_tree, "eucalyptus": eucalyptus, "pine": chir_pine, "palm": date_palm, "shrub": shrub}
+    plants = {"shade": shade_tree, "eucalyptus": eucalyptus, "pine": chir_pine, "palm": date_palm, "shrub": shrub, "thicket": thicket}
     parts = {"tank": water_tank, "cooler": cooler, "dish": dish, "solar": solar, "stairhead": stair_head,
              "balcony": balcony, "porch": porch, "gate": gate, "wall": wall, "lamp": lamp}
     # Laid out in rows to look at. The game ignores where they stand.

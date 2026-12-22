@@ -119,13 +119,13 @@ const terrainIndex = TERRAIN.map(({ segments: n }) => {
 })
 
 const DRY = new THREE.Color('#a09c8d')
-const GREEN = new THREE.Color('#66775a')
+const GREEN = new THREE.Color('#5c6f3c')
 const ROCK = new THREE.Color('#8d897c')
 
 /** Grey-tan plains, green Margalla slopes, bare rock where it is steepest. */
 export function groundColour(out: THREE.Color, height: number, slope: number): THREE.Color {
   const hill = Math.max(THREE.MathUtils.smoothstep(slope, 0.08, 0.28), THREE.MathUtils.smoothstep(height, 640, 760))
-  return out.copy(DRY).lerp(GREEN, hill).lerp(ROCK, THREE.MathUtils.smoothstep(slope, 0.75, 1.2) * 0.6)
+  return out.copy(DRY).lerp(GREEN, hill).lerp(ROCK, THREE.MathUtils.smoothstep(slope, 0.95, 1.5) * 0.5)
 }
 
 /** The ground, painted with roads and parks, less any trenches cut through it. */

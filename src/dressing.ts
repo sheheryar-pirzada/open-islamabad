@@ -16,17 +16,19 @@ const BLOCK = 4 // cells along a side. Planting is worked out one block at a tim
 const METRES = 2 // for each pixel of the plan used to keep things apart
 const MARGIN = 10 // pixels round the plan
 
-const PLANTS = ['shade', 'eucalyptus', 'pine', 'palm', 'shrub']
-const [SHADE, EUCALYPTUS, PINE, PALM, SHRUB] = [0, 1, 2, 3, 4]
+const PLANTS = ['shade', 'eucalyptus', 'pine', 'palm', 'shrub', 'thicket']
+const [SHADE, EUCALYPTUS, PINE, PALM, SHRUB, THICKET] = [0, 1, 2, 3, 4, 5]
 const PARTS = ['tank', 'cooler', 'dish', 'solar', 'stairhead', 'balcony', 'porch', 'gate', 'wall', 'lamp', 'kerb', 'edging', 'parapet']
 
 const GRID = 7 // metres between places a plant might grow
 /** Chance of a plant at each of those, for each kind of area on the map. */
 const PLANTING = [0.3, 0.09, 0.06, 0.12, 0.36, 0.55, 0, 0, 0]
 const HILLSIDE = 0.58
+/** The scrub on the hills, which is nearly unbroken. Beyond where it is drawn, the ground is coloured to match. */
+const SCRUB = { grid: 4.2, within: 1100, whole: 260, least: 0.25 } // metres, and the share of it left at the far edge
 const ELSEWHERE = 0.07
 
-const TRUNKS = [0.3, 0.25, 0.3, 0.28, 0]
+const TRUNKS = [0.3, 0.25, 0.3, 0.28, 0, 0]
 const TANKS = ['#2f64a8', '#3a72b8', '#e6e6e0', '#24282b', '#2f7d5b'].map((c) => new THREE.Color(c))
 const GATES = ['#6d757d', '#9a6f52', '#4f8272', '#a9adae', '#b8955a', '#f4f0e6'].map((c) => new THREE.Color(c))
 const WHITE = new THREE.Color('#ffffff')
@@ -48,6 +50,7 @@ export class Dressing {
   private avoid: (x: number, z: number) => boolean
   private planted: Planted[]
   private blocks = new Map<string, Plot[]>()
+  private scrubby = new Set<string>() // blocks whose scrub has been worked out
   private plants: Pool[][]
   private parts: Pool[]
   private lamplight = makeLamplight()
@@ -127,7 +130,7 @@ export class Dressing {
       if (best) {
         this.block(...best)
         this.stale = true
-      }
+      } else this.scrubNear(camera)
     }
     if (this.wait > 0 || (!this.stale && camera.distanceTo(this.at) < 10 + height * 0.03 && facing.dot(this.facing) > 0.96)) return
     this.wait = 0.08
@@ -146,7 +149,10 @@ export class Dressing {
     for (const [key, plots] of this.blocks) {
       const [i, j] = key.split(',').map(Number)
       const away = Math.hypot(x0 + (i + 0.5) * size - camera.x, z0 + (j + 0.5) * size - camera.z)
-      if (away > far * 1.6) this.blocks.delete(key)
+      if (away > far * 1.6) {
+        this.blocks.delete(key)
+        this.scrubby.delete(key)
+      }
       if (away > far + size) continue
       for (const plot of plots) {
         const d = Math.max(Math.hypot(plot.x - camera.x, plot.y - camera.y, plot.z - camera.z) - 62, 0)
@@ -159,6 +165,11 @@ export class Dressing {
         const share = Math.min(1, Math.max(0.12, 1.15 - d / 2200))
         plot.plants.forEach((places, k) => {
           if (k === SHRUB && d > 350) return
+          if (k === THICKET) {
+            const [whole, within] = [SCRUB.whole * this.reach, SCRUB.within * this.reach]
+            if (d < within) this.plants[k][level].add(places, Math.ceil(places.count * THREE.MathUtils.mapLinear(Math.max(d, whole), whole, within, 1, SCRUB.least)))
+            return
+          }
           this.plants[k][level].add(places, Math.ceil(places.count * share))
         })
         plot.parts.forEach((places, k) => {
@@ -171,6 +182,70 @@ export class Dressing {
       }
     }
     for (const pool of pools) pool.end()
+  }
+
+  /** Work out the scrub for the nearest block that lacks it. There is a lot, so only close to the player. */
+  private scrubNear(camera: THREE.Vector3) {
+    const { x0, z0 } = this.world.info
+    const size = BLOCK * CELL
+    let best: string | null = null
+    let nearest = SCRUB.within * this.reach + size * 0.75
+    for (const key of this.blocks.keys()) {
+      const [i, j] = key.split(',').map(Number)
+      const d = Math.hypot(x0 + (i + 0.5) * size - camera.x, z0 + (j + 0.5) * size - camera.z)
+      if (this.scrubby.has(key)) {
+        if (d < SCRUB.within * 2.5) continue
+        for (const plot of this.blocks.get(key)!) plot.plants[THICKET] = new Places()
+        this.scrubby.delete(key)
+      } else if (d < nearest) [best, nearest] = [key, d]
+    }
+    if (!best) return
+    this.scrubby.add(best)
+    const [bi, bj] = best.split(',').map(Number)
+    const [left, top] = [x0 + bi * size, z0 + bj * size]
+    const tile = this.city.tileAt(left + size / 2, top + size / 2)
+    if (tile?.data && timed('dressing scrub', () => this.scrub(tile, left, top, this.blocks.get(best)!, chances(bi * 6151 + bj * 49157 + 5)))) this.stale = true
+  }
+
+  /** Cover the slopes of a block in bushes that all but touch. */
+  private scrub(tile: Tile, left: number, top: number, plots: Plot[], next: () => number): boolean {
+    const { world } = this
+    const size = BLOCK * CELL
+    // How hilly and how steep it is, on the same grid as the terrain.
+    const { cell } = world.info
+    const cells = size / cell
+    const slopes = Array.from({ length: cells * cells }, (_, k) => {
+      const [x, z] = [left + ((k % cells) + 0.5) * cell, top + (Math.floor(k / cells) + 0.5) * cell]
+      const slope = Math.hypot(world.bed(x + cell, z) - world.bed(x - cell, z), world.bed(x, z + cell) - world.bed(x, z - cell)) / (2 * cell)
+      const height = world.bed(x, z)
+      // The forest at the foot of the hills is as thick, though it is level.
+      return { slope, hill: hilliness(height, slope), foot: 0.8 * THREE.MathUtils.smoothstep(height, 572, 594) }
+    })
+    if (!slopes.some(({ hill, foot }) => hill > 0.1 || foot > 0.1)) return false
+    for (const plot of plots) plot.plants[THICKET] = new Places()
+    const read = this.drawPlan(tile, left, top)
+    const n = Math.floor(size / SCRUB.grid)
+    const tint = new THREE.Color()
+    for (const k of shuffled(n * n, next)) {
+      const x = left + ((k % n) + next()) * (size / n)
+      const z = top + (Math.floor(k / n) + next()) * (size / n)
+      const [roll, big, tone, warm] = [next(), next(), next(), next()]
+      const { slope, hill, foot } = slopes[Math.min(Math.floor((z - top) / cell), cells - 1) * cells + Math.min(Math.floor((x - left) / cell), cells - 1)]
+      // Thinner at the foot of the hills, and on faces too steep to hold much soil.
+      if (roll > 0.95 * Math.max(hill, foot) * (1 - 0.5 * THREE.MathUtils.smoothstep(slope, 1, 1.5))) continue
+      const { area, open } = read(x, z)
+      if (area !== 5 && roll > 0.95 * hill) continue
+      if (!open || !(area < 0 || area === 3 || area === 5) || this.avoid(x, z)) continue
+      // Only small bushes fit beside roads and trails.
+      const roomy = read(x + 3, z).open && read(x - 3, z).open && read(x, z + 3).open && read(x, z - 3).open
+      const s = roomy ? 0.78 + 0.55 * big * big : 0.32 + 0.16 * big
+      const light = 0.98 + 0.5 * tone
+      tint.setRGB(light * (0.82 + 0.26 * warm), light, light * (0.95 - 0.2 * warm))
+      const plot = plots[Math.min(Math.floor((z - top) / CELL), BLOCK - 1) * BLOCK + Math.min(Math.floor((x - left) / CELL), BLOCK - 1)]
+      plot.plants[THICKET].add(x, world.ground(x, z) - Math.min(slope, 1) * 0.9 * s, z, next() * 6.283, s, s * (0.85 + 0.4 * next()), s, tint)
+    }
+    for (const plot of plots) plot.plants[THICKET].pack()
+    return true
   }
 
   private block(bi: number, bj: number): Plot[] | null {
@@ -213,12 +288,7 @@ export class Dressing {
 
     // Plants scattered over open ground, in a shuffled order so that any part of the list is spread out.
     const n = Math.floor(size / GRID)
-    const order = Array.from({ length: n * n }, (_, i) => i)
-    for (let i = order.length - 1; i > 0; i--) {
-      const j = Math.floor(next() * (i + 1))
-      ;[order[i], order[j]] = [order[j], order[i]]
-    }
-    for (const k of order) {
+    for (const k of shuffled(n * n, next)) {
       const x = left + ((k % n) + next()) * GRID
       const z = top + (Math.floor(k / n) + next()) * GRID
       const roll = next()
@@ -227,12 +297,18 @@ export class Dressing {
       if (!open) continue
       const height = world.ground(x, z)
       const slope = Math.hypot(world.ground(x + 30, z) - height, world.ground(x, z + 30) - height) / 30
-      const hill = Math.max(THREE.MathUtils.smoothstep(slope, 0.1, 0.28), THREE.MathUtils.smoothstep(height, 640, 760))
+      const hill = hilliness(height, slope)
       const chance = area < 0 ? Math.max(ELSEWHERE, HILLSIDE * hill) : area === 0 ? PLANTING[0] : Math.max(PLANTING[area], area === 5 || area === 3 ? HILLSIDE * hill : 0)
       if (roll > chance) continue
       const pick = next()
       const high = THREE.MathUtils.smoothstep(height, 680, 950)
-      if (hill > 0.3) grow(pick < 0.25 + high * 0.6 ? PINE : pick < 0.8 ? SHADE : SHRUB, x, z, 0.8)
+      if (hill > 0.3) {
+        // Low trees standing a little above the scrub, with pines in groves, and more of them higher up.
+        const grove = THREE.MathUtils.smoothstep(Math.sin(x * 0.013 + 2 * Math.sin(z * 0.006)) * Math.sin(z * 0.011 + 1.7 * Math.sin(x * 0.005)), 0.1, 0.7)
+        const pine = pick < 0.06 + 0.12 * high + (0.3 + 0.35 * high) * grove
+        if (pine) grow(PINE, x, z, 0.68)
+        else if (pick < 0.88) grow(SHADE, x, z, 0.6)
+      }
       else if (area === 5) grow(pick < 0.55 ? SHADE : pick < 0.75 ? EUCALYPTUS : pick < 0.82 ? PINE : SHRUB, x, z, 0.95)
       else if (area === 0) grow(pick < 0.42 ? SHADE : pick < 0.5 ? PALM : pick < 0.56 ? EUCALYPTUS : SHRUB, x, z, 0.62)
       else if (area < 0 || area === 3) grow(pick < 0.35 ? SHADE : pick < 0.45 ? EUCALYPTUS : SHRUB, x, z, 0.85)
@@ -591,6 +667,20 @@ const crossed = (drives: Patch[], x: number, z: number) => drives.some((p) => {
   const [cos, sin] = [Math.cos(p.angle), Math.sin(p.angle)]
   return Math.abs(dx * cos - dz * sin) < p.w / 2 + KERB / 2 && Math.abs(dx * sin + dz * cos) < p.d / 2 + 1
 })
+
+/** How far a place is hillside, from 0 to 1. */
+const hilliness = (height: number, slope: number) =>
+  Math.max(THREE.MathUtils.smoothstep(slope, 0.1, 0.28), THREE.MathUtils.smoothstep(height, 640, 760))
+
+/** The numbers below `count`, in no particular order. */
+function shuffled(count: number, next: () => number): number[] {
+  const order = Array.from({ length: count }, (_, i) => i)
+  for (let i = count - 1; i > 0; i--) {
+    const j = Math.floor(next() * (i + 1))
+    ;[order[i], order[j]] = [order[j], order[i]]
+  }
+  return order
+}
 
 const choose = <T>(list: T[], r: number): T => list[Math.floor(r * list.length)]
 

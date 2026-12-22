@@ -26,6 +26,17 @@ export const GROUND_PARS = `varying vec2 groundAt; varying float groundY;
     vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
     return mix( mix( grainHash( i ), grainHash( i + vec2( 1, 0 ) ), f.x ),
       mix( grainHash( i + vec2( 0, 1 ) ), grainHash( i + vec2( 1, 1 ) ), f.x ), f.y ) - 0.5;
+  }
+  // Rounded crowns packed side by side: how high the nearest one is here, from 0 in the gaps to 1, and a number of its own.
+  vec2 crowns( vec2 p ) {
+    vec2 i = floor( p ), f = p - i; vec2 best = vec2( 9.0, 0.0 );
+    for ( int y = -1; y <= 1; y ++ ) for ( int x = -1; x <= 1; x ++ ) {
+      vec2 o = vec2( x, y ), id = i + o; float one = grainHash( id ), two = grainHash( id + 57.3 );
+      vec2 to = o + 0.15 + 0.7 * vec2( one, two ) - f;
+      float d = dot( to, to ) * ( 0.8 + 0.6 * two );
+      if ( d < best.x ) best = vec2( d, fract( one * 7.0 + two * 3.0 ) );
+    }
+    return vec2( clamp( 1.0 - 1.5 * best.x, 0.0, 1.0 ), best.y );
   }`
 
 export const GROUND_FRAGMENT = `diffuseColor.rgb *= vColor.rgb;
@@ -36,14 +47,13 @@ export const GROUND_FRAGMENT = `diffuseColor.rgb *= vColor.rgb;
   float scrub = growth( 0.3, broad.x + 0.5 * grain( groundAt * 0.006 ), broad.y );
   float hillGreen = smoothstep( 1.0, 1.35, natural.g / max( natural.r, 0.01 ) );
   diffuseColor.rgb = mix( natural * ( 0.86 + 0.28 * broad.x ), turf( 0.3, broad.x, broad.y ) * 0.95, 0.75 * scrub * ( 1.0 - hillGreen ) );
-  // Undergrowth on the hills: dark thickets, and paler grass between them.
-  float thicket = smoothstep( -0.12, 0.22, grain( groundAt * 0.055 ) + 0.5 * grain( groundAt * 0.19 ) + 0.3 * ( broad.x - 0.5 ) );
   // Limestone shows through where the hills are steep, in rough beds.
   vec3 upward = inverseTransformDirection( normalize( vNormal ), viewMatrix );
   float outcrop = grain( groundAt * 0.045 ) + 0.6 * grain( groundAt * 0.16 ) + 0.35 * grain( vec2( groundY * 0.55, ( groundAt.x + groundAt.y ) * 0.02 ) );
-  float rocky = hillGreen * smoothstep( 0.05, 0.3, outcrop + ( 0.83 - upward.y ) * 2.4 );
+  float rocky = hillGreen * smoothstep( 0.3, 0.5, outcrop + ( 0.76 - upward.y ) * 2.4 );
   float bed = grain( vec2( groundY * 1.3 + 2.0 * grain( groundAt * 0.1 ), 3.7 ) );
   vec3 stone = vec3( 0.27, 0.265, 0.225 ) * ( 0.8 + 0.5 * bed + 0.5 * grain( groundAt * 0.9 ) );
+  float wild = 1.0;
   #ifdef USE_MAP
     vec4 paint = texture2D( map, vMapUv );
     diffuseColor.rgb = diffuseColor.rgb * ( 1.0 - paint.a ) + paint.rgb;
@@ -52,8 +62,7 @@ export const GROUND_FRAGMENT = `diffuseColor.rgb *= vColor.rgb;
     watery = solid2 * ( 1.0 - smoothstep( 0.03, 0.07, distance( paint.rgb, vec3( 0.1095, 0.2122, 0.2705 ) ) ) );
     slick = solid2 * ( 1.0 - smoothstep( 0.02, 0.05, distance( paint.rgb, vec3( 0.085, 0.09, 0.097 ) ) ) );
     float planted = smoothstep( 1.02, 1.15, paint.g / max( paint.r, 0.01 ) ) * ( 1.0 - watery );
-    float wild = mix( 1.0, planted, paint.a );
-    rocky *= wild; hillGreen *= wild;
+    wild = mix( 1.0, planted, paint.a );
   #endif
   vec2 detailAt = planAt( groundAt );
   float edge = max( abs( detailAt.x - 0.5 ), abs( detailAt.y - 0.5 ) );
@@ -64,19 +73,39 @@ export const GROUND_FRAGMENT = `diffuseColor.rgb *= vColor.rgb;
   watery = mix( farWater, watery, close );
   slick = mix( farSlick, slick, close );
   relief *= close;
+  wild = mix( wild, 1.0, close ); // the plan knows better
+  rocky *= wild; hillGreen *= wild;
   rocky *= 1.0 - close * max( max( plan.g, plan.b ), watery ); // not on roads
   hillGreen *= 1.0 - close * max( max( plan.g, plan.b ), watery );
   diffuseColor.rgb = mix( diffuseColor.rgb, sharp, close );
-  diffuseColor.rgb *= mix( vec3( 1.0 ), mix( vec3( 1.16, 1.08, 0.95 ), vec3( 0.5, 0.6, 0.5 ), thicket ), hillGreen * smoothstep( 15.0, 90.0, grainFar ) );
+  // The hills are covered in scrub. Near by it is modelled, by dressing.ts, and the ground beneath is in its shade.
+  // Further off the ground itself takes on the look of it.
+  float canopy = 0.0;
+  if ( hillGreen > 0.01 ) {
+    vec2 px2 = dFdx( groundAt ), py2 = dFdy( groundAt );
+    float pixel2 = sqrt( abs( px2.x * py2.y - px2.y * py2.x ) ); // metres, the mean of both ways on a slope seen edge on
+    // Each size of crown gives way to its average before it is too small to see.
+    vec4 seen2 = 1.0 - smoothstep( vec4( 1.5, 3.5, 7.0, 18.0 ), vec4( 5.0, 13.0, 26.0, 60.0 ), vec4( pixel2 ) );
+    vec2 bush = mix( vec2( 0.6, 0.5 ), crowns( groundAt / 5.2 ), seen2.x );
+    vec2 tree = mix( vec2( 0.55, 0.5 ), crowns( mat2( 0.8, 0.6, -0.6, 0.8 ) * groundAt / 12.5 ), seen2.y );
+    float clump = 0.55 * ( tree.x - 0.55 ) + 0.35 * ( tree.y - 0.5 ) + 0.9 * seen2.z * grain( groundAt * 0.037 + 5.0 );
+    float stand = seen2.w * ( grain( groundAt * 0.021 ) + 0.5 * grain( groundAt * 0.0093 ) );
+    vec3 leaves = mix( vec3( 0.082, 0.132, 0.036 ), vec3( 0.136, 0.18, 0.054 ), clamp( 0.5 + 0.8 * stand + 0.5 * ( bush.y - 0.5 ), 0.0, 1.0 ) );
+    leaves *= ( 0.3 + 0.95 * bush.x ) * ( 0.85 + 0.3 * bush.y ) * clamp( 0.92 + 1.25 * clump + 0.45 * stand, 0.3, 1.6 );
+    vec3 shaded = mix( diffuseColor.rgb * 0.72, vec3( 0.05, 0.072, 0.024 ), 0.42 );
+    canopy = hillGreen * smoothstep( 140.0, 520.0, grainFar );
+    diffuseColor.rgb = mix( diffuseColor.rgb, mix( shaded, leaves, canopy ), hillGreen );
+    canopy *= 1.0 - rocky;
+    relief += canopy * ( 1.8 * bush.x * seen2.x + 6.0 * clump );
+  }
   diffuseColor.rgb = mix( diffuseColor.rgb, stone, rocky );
   relief += rocky * ( 0.5 * bed + 0.25 * grain( groundAt * 0.9 ) ) * ( 1.0 - smoothstep( 60.0, 400.0, grainFar ) );
   // Rain darkens everything, hard ground most.
   diffuseColor.rgb *= 1.0 - wet * ( 0.25 + 0.3 * slick ) * ( 1.0 - watery );
   // Seen from afar, greenery breaks up into tree tops, where single trees are no longer drawn.
-  float leafy = smoothstep( 1.06, 1.3, diffuseColor.g / max( diffuseColor.r, 0.01 ) ) * smoothstep( 500.0, 2200.0, grainFar ) * ( 1.0 - rocky );
+  float leafy = smoothstep( 1.06, 1.3, diffuseColor.g / max( diffuseColor.r, 0.01 ) ) * smoothstep( 500.0, 2200.0, grainFar ) * ( 1.0 - rocky ) * ( 1.0 - canopy );
   float tops = grain( groundAt * 0.07 ) + 0.6 * grain( groundAt * 0.031 );
   diffuseColor.rgb *= 1.0 - leafy * ( 0.2 - 0.75 * tops * ( 1.0 - 0.6 * smoothstep( 5000.0, 14000.0, grainFar ) ) );
-  relief += hillGreen * thicket * 0.8 * smoothstep( 40.0, 120.0, grainFar ) * ( 1.0 - smoothstep( 400.0, 1500.0, grainFar ) );
   relief += leafy * 6.0 * tops * ( 1.0 - smoothstep( 4000.0, 12000.0, grainFar ) );
   // Fine unevenness, so that movement can be felt over plain ground.
   diffuseColor.rgb *= 1.0 + ( 1.0 - close ) * ( 0.16 * grain( groundAt * 2.3 ) * ( 1.0 - smoothstep( 15.0, 60.0, grainFar ) )
