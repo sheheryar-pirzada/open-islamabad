@@ -85,6 +85,7 @@ async function start() {
   const grounds: Grounds = {
     contains: (x, z) => modelled.some((it) => it.contains(x, z)),
     roofed: (x, z) => modelled.some((it) => it.roofed(x, z)),
+    shoeless: (feet) => modelled.some((it) => it.shoeless(feet)),
   }
   const buses = await Buses.load(world, physics, stations, await red)
   const plots = modelled.map((it) => it.plot)

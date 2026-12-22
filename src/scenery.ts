@@ -164,4 +164,6 @@ export function makeHorizon(world: World): THREE.Mesh {
 export interface Grounds {
   contains(x: number, z: number): boolean
   roofed(x: number, z: number): boolean
+  /** Whether shoes come off here, for someone whose feet are at a place. */
+  shoeless(feet: THREE.Vector3): boolean
 }

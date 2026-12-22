@@ -291,7 +291,7 @@ export class Player {
       const speed = Math.hypot(this.walker.velocity.x, this.walker.velocity.z)
       return {
         mode: 'walk', speed, altitude: this.altitude, grounded: this.walker.grounded,
-        moving: speed > 0.35, running: speed > 4.4, tread: this.walker.person.tread, footing: () => this.footing(), leaves: this.leaves(dt),
+        moving: speed > 0.35, running: speed > 4.4, tread: this.walker.person.tread, barefoot: this.walker.person.barefoot, footing: () => this.footing(), leaves: this.leaves(dt),
       }
     }
     if (this.mode === 'drive') {
@@ -623,6 +623,7 @@ export class Player {
       return
     }
     if (mode === 'walk') this.walker.draw(dt)
+    this.walker.person.barefoot = mode === 'walk' && this.grounds.shoeless(this.walker.position)
     if (mode === 'glide') {
       const landed = this.glider.update(dt, x, y, input.held('Space'))
       this.glider.draw(this.walker.person.group, (pull) => this.walker.person.hang(pull))

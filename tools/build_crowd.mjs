@@ -119,7 +119,7 @@ async function part(kit, name, slot, tint, run) {
 }
 
 /** The same part with about so many faces. */
-function simplify({ slot, points, faces }, target) {
+function simplify({ slot, only, points, faces }, target) {
   if (faces.length / 3 > target) {
     const position = new Float32Array(points.flatMap(({ p }) => p))
     const about = new Float32Array(points.flatMap(({ n, tone, roots }) => [n.x, n.y, n.z, ...tone, ...roots]))
@@ -127,7 +127,7 @@ function simplify({ slot, points, faces }, target) {
     if (fewer.length > target * 3 * 1.6) [fewer] = MeshoptSimplifier.simplifySloppy(faces, position, 3, null, target * 3, 1)
     faces = fewer
   }
-  return { slot, points, faces }
+  return { slot, only, points, faces }
 }
 
 async function wardrobe(kit, name, { outfit, hair, over, head }) {
@@ -178,9 +178,10 @@ async function wardrobe(kit, name, { outfit, hair, over, head }) {
   }
   const long = outfit === 'shalwar' || outfit === 'kurta'
   const made = []
-  const add = async (name, slot, tint, run) => made.push([FACES[name] ?? FACES.hair, await part(kit, name, slot, tint, run)])
+  /** `only` is for what is seen just with shoes on, or just with them off. */
+  const add = async (name, slot, tint, { run, only } = {}) => made.push([FACES[name] ?? FACES.hair, { ...await part(kit, name, slot, tint, run), only }])
 
-  await add('skin-head', SKIN, bare, head === 'hijab' ? kit.parts.get('skin-head').userData.hijab : undefined)
+  await add('skin-head', SKIN, bare, { run: head === 'hijab' ? kit.parts.get('skin-head').userData.hijab : undefined })
   await add('skin-hands', SKIN, bare)
   if (outfit === 'tshirt') await add('skin-arms', SKIN, bare)
   await add('eyes', FIXED, await drawn('eyes'))
@@ -192,11 +193,11 @@ async function wardrobe(kit, name, { outfit, hair, over, head }) {
   if (outfit === 'shalwar') await add('shalwar', BOTTOM, woven('plain'))
   else await add('jeans', BOTTOM, woven(outfit === 'shirt' ? 'folds' : 'denim'))
   const shoe = long ? 'chappal' : outfit === 'shirt' ? 'shoes' : 'trainers'
+  await add('skin-feet', SKIN, bare, long ? {} : { only: 'barefoot' })
   if (long) {
-    await add('skin-feet', SKIN, bare)
-    await add('chappal', FIXED, fixed(body === 'woman' ? '#8a5a2b' : '#5a3822'))
-    await add('chappal-sole', FIXED, fixed('#7d5736'))
-  } else await add(shoe, FIXED, await drawn(shoe, shoe === 'shoes' ? colour('#4a2c1b').map((c) => c / linear(0.5)) : undefined))
+    await add('chappal', FIXED, fixed(body === 'woman' ? '#8a5a2b' : '#5a3822'), { only: 'shod' })
+    await add('chappal-sole', FIXED, fixed('#7d5736'), { only: 'shod' })
+  } else await add(shoe, FIXED, await drawn(shoe, shoe === 'shoes' ? colour('#4a2c1b').map((c) => c / linear(0.5)) : undefined), { only: 'shod' })
   if (over) await add(over, EXTRA, woven('plain'))
   if (head) await add(head, { topi: FIXED, pakol: FIXED }[head] ?? EXTRA, head === 'topi' ? fixed('#e4e0d5') : head === 'pakol' ? fixed('#84694b') : woven('plain'))
   if (hair) {
@@ -207,7 +208,7 @@ async function wardrobe(kit, name, { outfit, hair, over, head }) {
       const { tone, alpha } = strands(u, v)
       return { tone: tone.map((c) => 0.65 + (0.25 * c) / linear(0.5)), alpha }
     }
-    await add(`hair-${hair}`, HAIR, soft, head ? runs[head === 'dupatta' ? 'dupatta' : 'hat'] : undefined)
+    await add(`hair-${hair}`, HAIR, soft, { run: head ? runs[head === 'dupatta' ? 'dupatta' : 'hat'] : undefined })
   }
   return { name, sole: kit.soles[shoe] ?? 0, made: made.filter(([, { faces }]) => faces.length) }
 }
@@ -215,7 +216,7 @@ async function wardrobe(kit, name, { outfit, hair, over, head }) {
 /** All the parts as one, on the soles of its shoes. */
 function join(parts, sole) {
   const out = { position: [], normal: [], tone: [], roots: [], joints: [], weights: [], index: [] }
-  for (const { slot, points, faces } of parts) {
+  for (const { slot, only, points, faces } of parts) {
     const place = new Map()
     for (const at of faces) {
       if (!place.has(at)) {
@@ -225,7 +226,7 @@ function join(parts, sole) {
         out.normal.push(n.x, n.y, n.z)
         // Squared again in the shader, which leaves more steps for the dark ones.
         out.tone.push(...tone.map((c) => Math.round(Math.sqrt(Math.min(c, 2) / 2) * 255)), slot)
-        out.roots.push(Math.round(Math.min(roots[0], 1) * 255), Math.round(Math.min(roots[1], 1) * 255), 0, 0)
+        out.roots.push(Math.round(Math.min(roots[0], 1) * 255), Math.round(Math.min(roots[1], 1) * 255), only === 'shod' ? 255 : 0, only === 'barefoot' ? 255 : 0)
         const total = bones.reduce((sum, [, w]) => sum + w, 0)
         const w = bones.map(([, w]) => Math.round((w / total) * 255))
         w[0] += 255 - w.reduce((a, b) => a + b)
@@ -282,7 +283,7 @@ for (const [name, outfit] of Object.entries(OUTFITS)) {
       .setAttribute('_ROOTS', attribute('VEC4', new Uint8Array(it.roots), true))
       .setAttribute('_JOINTS', attribute('VEC4', new Uint8Array(it.joints)))
       .setAttribute('_WEIGHTS', attribute('VEC4', new Uint8Array(it.weights), true))
-    scene.addChild(document.createNode(`${name}-${level}`).setMesh(document.createMesh(`${name}-${level}`).addPrimitive(primitive)))
+    scene.addChild(document.createNode(`${name}-${level}`).setExtras({ sole }).setMesh(document.createMesh(`${name}-${level}`).addPrimitive(primitive)))
     return `${it.index.length / 3} faces, ${it.position.length / 3} points`
   })
   console.log(name.padEnd(15), counts.join(' | '))

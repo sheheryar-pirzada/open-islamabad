@@ -147,12 +147,17 @@ const PACES: [clip: string, speed: number, stride: number][] = [['idle', 0, 0], 
 /** How many seconds before a foot lands to say so: the time a recorded step takes to come down, and a little for the speakers. */
 const HERALD = 0.06
 
+const SHOES = new Set(['chappal', 'chappal-sole', 'shoes', 'trainers'])
+
 interface Limb { upper: THREE.Bone; fore: THREE.Bone; hand: THREE.Bone }
 
 export class Person {
   group = new THREE.Group()
   private figure = new THREE.Group()
   private worn: THREE.SkinnedMesh[] = []
+  private unshod = false
+  /** How thick the soles of their shoes are. */
+  private sole = 0
   private look: Look
   private body = ''
   private mixer: THREE.AnimationMixer | null = null
@@ -184,6 +189,27 @@ export class Person {
     this.undress()
     this.dress(look, found)
     if (this.seated) this.sit(...this.seated)
+  }
+
+  /** Whether their shoes are off. */
+  get barefoot() {
+    return this.unshod
+  }
+
+  set barefoot(off: boolean) {
+    if (off === this.unshod) return
+    this.unshod = off
+    this.shoe()
+  }
+
+  /** Shoes on or off. Feet only show in sandals, or in nothing. */
+  private shoe() {
+    const sandals = this.worn.some((it) => it.name === 'chappal')
+    for (const mesh of this.worn) {
+      if (SHOES.has(mesh.name)) mesh.visible = !this.unshod
+      if (mesh.name === 'skin-feet') mesh.visible = this.unshod || sandals
+    }
+    this.figure.position.y = this.unshod ? 0 : this.sole
   }
 
   private undress() {
@@ -284,7 +310,7 @@ export class Person {
     if (outfit === 'shalwar') add('shalwar', cloth(bottom))
     else add('jeans', cloth(bottom, outfit === 'shirt' ? 'folds' : 'denim'))
     const shoe = long ? 'chappal' : outfit === 'shirt' ? 'shoes' : 'trainers'
-    if (long) add('skin-feet', skin())
+    add('skin-feet', skin())
     const leather = body === 'woman' ? '#8a5a2b' : '#5a3822'
     if (long) {
       add('chappal', new THREE.MeshStandardMaterial({ color: leather, roughness: 0.5, side: THREE.DoubleSide }))
@@ -293,7 +319,8 @@ export class Person {
       const shiny = shoe === 'shoes'
       add(shoe, new THREE.MeshStandardMaterial({ map: texture(shoe), color: shiny ? over('#4a2c1b', 0.5) : '#ffffff', roughness: shiny ? 0.42 : 0.7, side: THREE.DoubleSide }))
     }
-    this.figure.position.y = from.soles[shoe] ?? 0
+    this.sole = from.soles[shoe] ?? 0
+    this.shoe()
 
     if (look.over === 'waistcoat') {
       add('waistcoat', cloth(extra))
