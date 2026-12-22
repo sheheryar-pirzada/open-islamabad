@@ -1,6 +1,5 @@
-/** Sky, light, distant hills, and a placeholder for the mosque. */
+/** Sky, light and distant hills. */
 import * as THREE from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { groundColour } from './tiles.ts'
 import type { World } from './world.ts'
 
@@ -106,117 +105,8 @@ export function makeHorizon(world: World): THREE.Mesh {
   return new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true }))
 }
 
-const PALE = new THREE.MeshLambertMaterial({ color: '#dedcd6', side: THREE.DoubleSide, flatShading: true })
-const GLASS = new THREE.MeshLambertMaterial({ color: '#7d8a90' })
-
-function part(geometry: THREE.BufferGeometry, x: number, y: number, z: number, material = PALE): THREE.Mesh {
-  const mesh = new THREE.Mesh(geometry, material)
-  mesh.position.set(x, y, z)
-  mesh.castShadow = mesh.receiveShadow = true
-  return mesh
-}
-
 /** The grounds of a landmark. Nobody drives here, and nobody is set down where there is a roof. */
 export interface Grounds {
   contains(x: number, z: number): boolean
   roofed(x: number, z: number): boolean
-}
-
-/** The mosque's raised platform. */
-export interface Courtyard extends Grounds {
-  centre: THREE.Vector3
-  half: THREE.Vector3
-  angle: number
-}
-
-/** Stand-in until the Blender model in stage 3: podium, folded tent roof, four minarets. */
-function faisalMosque(world: World): { group: THREE.Group; courtyard: Courtyard } | null {
-  const site = world.info.landmarks['Faisal Mosque']
-  if (!site) return null
-  const [a, b, c] = site.rect
-  const length = Math.hypot(a[0] - b[0], a[1] - b[1])
-  const width = Math.hypot(b[0] - c[0], b[1] - c[1])
-  const group = new THREE.Group()
-  // Local +x points along the complex towards the qibla, where the hall stands.
-  group.rotation.y = -Math.atan2(a[1] - b[1], a[0] - b[0])
-  const base = Math.max(...site.rect.map(([x, z]) => world.ground(x, z)))
-  group.position.set(site.centre[0], base, site.centre[1])
-  group.add(part(new THREE.BoxGeometry(length, 24, width), 0, -6, 0))
-  const floor = 6
-  const hall = length / 2 - 62
-  const r = 38
-  const apex = [0, 42, 0]
-  const rim: number[][] = []
-  for (const [x, z] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) {
-    rim.push([x * r, 1, z * r])
-    const [mx, mz] = x === z ? [0, z] : [x, 0] // middle of the side that follows this corner
-    rim.push([mx * r * 0.94, 17, mz * r * 0.94])
-  }
-  const roof: number[] = []
-  rim.forEach((p, i) => roof.push(...apex, ...rim[(i + 1) % 8], ...p))
-  const tent = new THREE.BufferGeometry()
-  tent.setAttribute('position', new THREE.Float32BufferAttribute(roof, 3))
-  tent.computeVertexNormals()
-  group.add(part(tent, hall, floor, 0))
-  group.add(part(new THREE.BoxGeometry(r * 1.45, 12, r * 1.45), hall, floor + 6, 0, GLASS))
-  for (const x of [-1, 1]) {
-    for (const z of [-1, 1]) {
-      group.add(part(new THREE.BoxGeometry(5, 62, 5), hall + x * (r + 5), floor + 31, z * (r + 5)))
-      group.add(part(new THREE.ConeGeometry(3.4, 20, 4).rotateY(Math.PI / 4), hall + x * (r + 5), floor + 72, z * (r + 5)))
-    }
-  }
-  // Two flights of steps up to the courtyard, either side of the building that
-  // stands at the end away from the hall.
-  const [rise, run] = [0.3, 0.55]
-  const cos = Math.cos(group.rotation.y)
-  const sin = Math.sin(group.rotation.y)
-  const steps: THREE.BufferGeometry[] = []
-  let out = 0
-  for (let top = floor - rise; steps.length < 90; top -= rise) {
-    const x = -length / 2 - out
-    const ground = world.ground(group.position.x + x * cos, group.position.z - x * sin) - base
-    if (top < ground) break
-    steps.push(new THREE.BoxGeometry(run, 4, 32).translate(x - run / 2, top - 2, 0))
-    out += run
-  }
-  for (const side of steps.length ? [-1, 1] : []) {
-    const flight = part(mergeGeometries(steps), 0, 0, side * 38)
-    // Underfoot it is a plain ramp, which is steadier to walk on than separate steps.
-    const low = floor - steps.length * rise
-    const [near, far] = [-length / 2, -length / 2 - out]
-    const ramp = new THREE.BufferGeometry()
-    ramp.setAttribute('position', new THREE.Float32BufferAttribute([
-      near, floor, -16, far - run, low - rise, -16, near, floor, 16, far - run, low - rise, 16,
-      near, low - 4, -16, far - run, low - 4, -16, near, low - 4, 16, far - run, low - 4, 16,
-    ], 3))
-    ramp.setIndex([0, 1, 2, 2, 1, 3, 0, 4, 1, 1, 4, 5, 2, 3, 6, 3, 7, 6])
-    flight.userData.solid = ramp
-    group.add(flight)
-  }
-  const local = (x: number, z: number) => {
-    const [dx, dz] = [x - group.position.x, z - group.position.z]
-    return [dx * cos - dz * sin, dx * sin + dz * cos]
-  }
-  const half = new THREE.Vector3((length + out) / 2 + 1, 40, width / 2 + 1)
-  const courtyard: Courtyard = {
-    centre: new THREE.Vector3(group.position.x - (out / 2) * cos, base, group.position.z + (out / 2) * sin),
-    half,
-    angle: group.rotation.y,
-    contains(x, z) {
-      const [u, v] = local(x, z)
-      return Math.abs(u + out / 2) < half.x + 3 && Math.abs(v) < half.z + 3
-    },
-    roofed(x, z) {
-      const [u, v] = local(x, z)
-      return Math.abs(u - hall) < r + 9 && Math.abs(v) < r + 9
-    },
-  }
-  return { group, courtyard }
-}
-
-export function makeLandmarks(world: World): { group: THREE.Group; courtyard: Courtyard | null } {
-  const group = new THREE.Group()
-  const mosque = faisalMosque(world)
-  if (mosque) group.add(mosque.group)
-  return { group, courtyard: mosque?.courtyard ?? null }
 }

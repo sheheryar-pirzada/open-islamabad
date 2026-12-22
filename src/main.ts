@@ -12,9 +12,10 @@ import { Input } from './input.ts'
 import { blow, loadKit } from './kit.ts'
 import { MetroStation } from './metro.ts'
 import { Monument } from './monument.ts'
+import { Mosque } from './mosque.ts'
 import { Physics } from './physics.ts'
 import { Player } from './player.ts'
-import { HAZE, Light, makeHorizon, makeLandmarks, makeSky, type Grounds } from './scenery.ts'
+import { HAZE, Light, makeHorizon, makeSky, type Grounds } from './scenery.ts'
 import { City } from './tiles.ts'
 import { Traffic } from './traffic.ts'
 import { World } from './world.ts'
@@ -36,21 +37,19 @@ async function start() {
   const detail = new Detail(city, anisotropy)
   const sky = makeSky()
   const light = new Light()
-  const { group: landmarks, courtyard } = makeLandmarks(world)
-  const [physics, kit, monument, centaurus, stations] = await Promise.all([
-    Physics.create(world, city), loadKit(), Monument.load(world, anisotropy), Centaurus.load(world, anisotropy),
+  const [physics, kit, mosque, monument, centaurus, stations] = await Promise.all([
+    Physics.create(world, city), loadKit(), Mosque.load(world, anisotropy), Monument.load(world, anisotropy), Centaurus.load(world, anisotropy),
     MetroStation.load(world, anisotropy)])
-  const modelled = [monument, centaurus, ...stations]
-  landmarks.add(...modelled.map(({ group }) => group))
+  const modelled = [mosque, monument, centaurus, ...stations]
+  const landmarks = new THREE.Group().add(...modelled.map(({ group }) => group))
   const grounds: Grounds = {
-    contains: (x, z) => !!courtyard?.contains(x, z) || modelled.some((it) => it.contains(x, z)),
-    roofed: (x, z) => !!courtyard?.roofed(x, z) || modelled.some((it) => it.roofed(x, z)),
+    contains: (x, z) => modelled.some((it) => it.contains(x, z)),
+    roofed: (x, z) => modelled.some((it) => it.roofed(x, z)),
   }
   const dressing = new Dressing(world, city, kit.shapes, kit.material, grounds.contains)
   physics.dressing = detail.dressing = dressing
   const grass = new Grass(world)
   for (const landmark of landmarks.children) physics.addModel(landmark)
-  if (courtyard) physics.addBarrier(courtyard.centre, courtyard.half, courtyard.angle)
   for (const { steps } of modelled) physics.addBarrier(steps.centre, steps.half, steps.angle)
   const traffic = await Traffic.create(world, city, physics, (x, z) => !grounds.contains(x, z))
   const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds)

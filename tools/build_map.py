@@ -73,6 +73,7 @@ AREAS = {
 }
 COMMERCIAL_AREA = 1
 MONUMENT = (33.69341, 73.06828)  # centre of the petals as mapped in OSM
+MOSQUE_FOUNTAIN = (33.72903, 73.03871)  # the round one, at the foot of the entrance steps
 CHECKED_HEIGHTS = {"Saudi Pak Tower": 80}  # important towers with no height in OSM
 
 MODELLED = {  # and how far round each to clear, in metres
@@ -389,7 +390,10 @@ def main():
         monument = shapely.Point(project([MONUMENT[::-1]])[0])
         hit = shapely.distance(shapely.centroid(polys), monument) < 75
         if "Faisal Mosque" in landmarks:
-            hit |= shapely.intersects(polys, landmarks["Faisal Mosque"].centroid.buffer(30))
+            # The courtyard, the pool beside the hall, and the forecourt round the fountain.
+            site = landmarks["Faisal Mosque"].minimum_rotated_rectangle.buffer(8)
+            site |= shapely.Point(project([MOSQUE_FOUNTAIN[::-1]])[0]).buffer(34)
+            hit |= shapely.intersects(polys, landmarks["Faisal Mosque"].centroid.buffer(30)) | shapely.contains(site, shapely.centroid(polys))
         polys, tagged = polys[~hit], tagged[~hit]
         shops = [shapely.make_valid(p) for c, p in areas if c == COMMERCIAL_AREA]
         heights = estimate_heights(polys, tagged, shops, blue_area)
