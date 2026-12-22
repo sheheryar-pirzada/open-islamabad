@@ -7,7 +7,7 @@ Modelled by eye from photos, without any maker's name or real number.
 
 Names in the .glb: <yellow|black>-body, -glass and -far (all of it, simply, for a distance), and
 wheel, whose outer face points to +x. The car faces +y here, which is -z in the game, and stands
-on the ground. Colours are on the vertices, and the first texture coordinate is how shiny a part is.
+on the ground. Colours are on the vertices. The first texture coordinate is how shiny a part is, and the second is 1 on paint.
 """
 import math
 import sys
@@ -410,7 +410,7 @@ def bake(name, things, paint, look):
                 points.append(mesh.vertices[mesh.loops[loop].vertex_index].co[:])
                 normals.append(mesh.corner_normals[loop].vector[:])
                 colours.append([*srgb(tone), 1])
-                shine.append((gloss, 0))
+                shine.append((gloss, stuff in paint))
     count = len(points)
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(points, [], [(i, i + 1, i + 2) for i in range(0, count, 3)])
@@ -497,4 +497,5 @@ def main():
             bpy.ops.render.render(write_still=True)
 
 
-main()
+if __name__ == "__main__":  # tools/build_cars.py borrows the shapes
+    main()
