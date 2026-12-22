@@ -75,7 +75,10 @@ COMMERCIAL_AREA = 1
 MONUMENT = (33.69341, 73.06828)  # centre of the petals as mapped in OSM
 CHECKED_HEIGHTS = {"Saudi Pak Tower": 80}  # important towers with no height in OSM
 
-MODELLED = {"The Centaurus Mall": 13, "PIMS Metro Bus Station": 3}  # and how far round each to clear, in metres
+MODELLED = {  # and how far round each to clear, in metres
+    "The Centaurus Mall": 13, "PIMS Metro Bus Station": 3, "Metro Bus Terminal 7th Avenue": 3,
+    "Metro Bus Terminal Stock Exchange": 3,
+}
 
 _start = time.time()
 

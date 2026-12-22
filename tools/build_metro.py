@@ -7,9 +7,12 @@ Platforms follow OpenStreetMap. The rest is by eye, with heights judged from the
 https://commons.wikimedia.org/wiki/File:Islamabad_Metro_Bus.JPG (the near half is out of the picture, so
 it is taken to mirror the far half) and from the inside of another station:
 https://commons.wikimedia.org/wiki/File:Islamabad_Metro_Station_interior.jpg
+7th Avenue and Stock Exchange follow photos (the ISE tower stands behind Stock
+Exchange), and https://commons.wikimedia.org/wiki/File:Islamabad-Rawalpindi_Metrobus_Blue_Area_Station.jpg
+The posters are made up.
 
 x is right and y is forward for someone looking out of the front, in metres from the middle of the mapped
-platform. The street is z = 0. The object "solid" is what people walk on and bump into, never drawn.
+platform. The bus lanes are z = 0. The object "solid" is what people walk on and bump into, never drawn.
 """
 import math
 import sys
@@ -26,9 +29,11 @@ WALL, EAVE = 3.4, 4.6  # from the middle to the glass, and to the edge of the ro
 HEAD = 2.95  # top of the doors, above the street
 SURFACES = {  # colour, picture, metres to one repeat
     "roof": ("#ffffff", "roof", 6), "granite": ("#ffffff", "granite", 4.8), "louvre": ("#ffffff", "louvre", 1.2),
+    "band": ("#ffffff", "band", 1.2),
     "clear": ("#ffffff", "clear", 1.55), "red": ("#7a2f2e", None, 0), "white": ("#e8e6df", None, 0),
     "steel": ("#9aa0a2", None, 0), "concrete": ("#a7a298", None, 0), "yellow": ("#d8a92a", None, 0),
     "dark": ("#1b2023", None, 0), "panel": ("#c3c6c4", None, 0), "post": ("#b3261f", None, 0),
+    "stone": ("#ffffff", "stone", 3), "posters": ("#ffffff", "posters", 0), "asphalt": ("#4d5052", None, 0),
     "lamp": ("#fff4d6", None, 0), "soil": ("#5a4a38", None, 0), "leaf": ("#3f6330", None, 0),
 }
 drawn, solid = [], []
@@ -42,8 +47,37 @@ def pims(t):
     return 3.3 + 7.2 * max(1 - ((t - 31) / 30) ** 2, 0) ** .62
 
 
-STATIONS = {  # x of each end of the platform, fall of the street, height of the roof, middles of the white frames, name
-    "pims": {"ends": (-64, 61), "fall": -.0143, "roof": pims, "frames": [(k - 2.5) * 4.7 for k in range(6)], "name": "PIMS STATION"},
+def seventh(t):
+    """A shorter hump that ends high and open on the left, a dip, and a longer one that comes right down."""
+    u = t + 11
+    if u < -24:
+        return 4.8 + 5.5 * math.cos(math.pi / 2 * min((-u - 24) / 26, 1))
+    if u < 34:
+        return 5.6 + 4.7 * (1 - math.cos(math.pi * u / (24 if u < 0 else 34))) / 2
+    return 3.3 + 7 * max(1 - ((u - 34) / 38) ** 2, 0) ** .62
+
+
+def exchange(t):
+    """One long arch."""
+    return 4 + 6.5 * (1 - min(abs(t) / 57.5, 1) ** 2.4)
+
+
+FRAMES = [(k - 2.5) * 4.7 for k in range(6)]
+STATIONS = {
+    # ends      x of each end of the platform
+    # cover     x of each end of the roof
+    # fall      how much the street climbs for each metre of x
+    # frames    middles of the white frames, from the middle of the roof
+    # posts     how far out the red posts stand, behind and in front
+    # open_left metres of roof beyond the glass at the left end
+    # deck      outline of the raised bus lanes as (x, behind, in front), and how far its ends ramp down
+    "pims": {"ends": (-64, 61), "cover": (-62.5, 59.5), "fall": -.0143, "roof": pims, "frames": FRAMES,
+             "posts": (8.15, 8.15), "name": "PIMS STATION"},
+    "7th-avenue": {"ends": (-62, 75), "cover": (-53, 69), "fall": -.0181, "roof": seventh, "frames": [f - 11 for f in FRAMES],
+                   "open_left": 11, "deck": ([(-72, 8.1, 7.0), (-34, 8.1, 8.2), (50, 8.0, 8.2), (88, 7.5, 8.2)], 15),
+                   "name": "7TH AVENUE STATION"},
+    "stock-exchange": {"ends": (-58, 60.5), "cover": (-56, 58.5), "fall": .0096, "roof": exchange, "posts": (8.7, 7.0),
+                       "striped": True, "posters": True, "name": "STOCK EXCHANGE STATION"},
 }
 
 
@@ -75,7 +109,53 @@ def pictures():
     blade = y * 8 % 1
     louvre = np.tile(hexed("#8b9091"), (n, n, 1)) * (.45 + .6 * blade[..., None]) * np.where(np.minimum(x, 1 - x) < .02, .6, 1)[..., None]
     clear = np.tile(hexed("#9fbdb8"), (n, n, 1)) * np.where(seam(1, 1, .008), .35, 1)
-    return {k: image(k, v) for k, v in {"roof": roof, "granite": granite, "louvre": louvre, "clear": clear}.items()}
+    band = np.tile(hexed("#c9cdcd"), (n, n, 1)) * np.where(np.minimum(x, 1 - x) < .025, .5, 1)[..., None]  # pale panels
+    return {k: image(k, v) for k, v in {"roof": roof, "band": band, "granite": granite, "louvre": louvre, "clear": clear,
+                                        "stone": rubble(rng), "posters": posters(rng)}.items()}
+
+
+def rubble(rng):
+    """Rough stones in pale mortar, repeating without a seam."""
+    n, side = 512, 9
+    y, x = np.mgrid[0:n, 0:n] / n * side
+    near, second, which = np.full((n, n), 9.0), np.full((n, n), 9.0), np.zeros((n, n), int)
+    spots = rng.random((side, side, 2)) * .8 + .1
+    for j in range(-1, side + 1):
+        for i in range(-1, side + 1):
+            dy, dx = spots[j % side, i % side]
+            d = np.hypot((x - i - dx) * .8, (y - j - dy) * 1.15)
+            closer = d < near
+            second = np.where(closer, near, np.minimum(second, d))
+            which[closer] = (j % side) * side + i % side
+            near = np.where(closer, d, near)
+    tints = np.array([hexed(c) for c in ("#8f8776", "#7b766b", "#a09580", "#6f6b63", "#94846a")])[rng.integers(5, size=side * side)]
+    stone = tints[which] * (1.1 - .35 * near[..., None]) * (1 + (rng.random((n, n, 1)) - .5) * .16)
+    stone[second - near < .07] = hexed("#b5ae9f") * .92
+    return stone
+
+
+def posters(rng):
+    """Three wide made-up posters side by side: a tulip field, a tree at dusk, and the hills."""
+    h, w = 256, 512
+    v, u = np.mgrid[0:h, 0:w].astype(float)
+    v, u = v / h, u / h  # 0..1 up, 0..2 across
+    tulips = hexed("#9fc7e0") * np.ones((h, w, 1))
+    tulips[v < .72] = hexed("#4f7d3a")
+    for k in range(900):
+        y = .7 * (1 - k / 900)
+        x, r = rng.uniform(0, 2), .012 + .05 * (.7 - y)
+        c = hexed(rng.choice(["#d8323c", "#e8582f", "#f0b429", "#d64f8a"]))
+        tulips[((u - x) / r) ** 2 + ((v - y) / (r * 1.4)) ** 2 < 1] = c * rng.uniform(.8, 1.1)
+    dusk = hexed("#f2b36a") * (1 - v[..., None]) + hexed("#4a78a8") * v[..., None]
+    dusk[v < .2] = hexed("#33502f")
+    dusk[(abs(u - 1.25) < .02 + .03 * np.clip(.35 - v, 0, 1)) & (v > .15) & (v < .6)] = hexed("#2b211a")
+    for _ in range(150):
+        a, r = rng.uniform(0, 6.28), .3 * math.sqrt(rng.random())
+        dusk[np.hypot(u - 1.25 - 1.35 * r * math.cos(a), v - .66 - .7 * r * math.sin(a)) < .055] = hexed("#3d6a35") * rng.uniform(.7, 1.25)
+    hills = hexed("#dfe9ee") * (1 - v[..., None]) + hexed("#6fa5cf") * v[..., None]
+    for k, (y, c) in enumerate(((.62, "#7f9fae"), (.48, "#5b8468"), (.3, "#3c6b3a"))):
+        hills[v < y + sum(np.sin(u * f + k * 2.1) * .07 / g for f, g in ((3, 1), (7, 2), (17, 5)))] = hexed(c)
+    return np.hstack([tulips, dusk, hills])
 
 
 # --- shapes ------------------------------------------------------------------------------
@@ -207,13 +287,18 @@ def beam(a, b, w, stuff="white"):
     thing(p, [(0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7), (4, 5, 6, 7), (3, 2, 1, 0)], stuff)
 
 
-def station(ends, roof, frames, name, **_):
+def station(ends, cover, roof, name, frames=(), posts=None, open_left=0, deck=None, striped=False, posters=False, **_):
     left, right = ends
-    middle, reach = (left + right) / 2, (right - left) / 2 - 1.5
+    middle, reach = sum(cover) / 2, (cover[1] - cover[0]) / 2
+    glass_left = middle - reach + open_left
+    if deck:
+        raised(*deck)
     height = lambda x: roof(min(max(x - middle, -reach), reach))
     # Closer together where the roof turns down at the ends.
     xs = [middle + reach * math.sin(k / 64 * math.pi / 2) for k in range(-64, 65)]
     line = lambda y, dz, low=-9: [Vector((x, y, max(height(x) + dz, low))) for x in xs]
+    walls = [glass_left, *[x for x in xs if x > glass_left + .3]] if open_left else xs
+    along = lambda y, dz, low=-9: [Vector((x, y, max(height(x) + dz, low))) for x in walls]
 
     # Platform, with ramps at the ends and a yellow line to stand behind.
     slab([(left, -HALF), (right, -HALF), (right, HALF), (left, HALF)], FLOOR, -1.2, "granite", True, "concrete")
@@ -224,20 +309,22 @@ def station(ends, roof, frames, name, **_):
             thing([(x, y, FLOOR), (a, y, -.08), (x, y, -.6)], [(0, 1, 2)], "concrete")
             pipe([(x + s * .1, y, FLOOR), (x + s * .1, y, FLOOR + .95), (a, y, .9), (a, y, -.1)], .03, "steel", 5)
     for s in (-1, 1):
-        box(middle, s * (WALL - .62), FLOOR, reach * 2 - 3, .12, .008, "yellow")
-        box(middle, s * (HALF - .06), FLOOR - .16, right - left, .16, .165, "yellow")
+        box((glass_left + middle + reach) / 2, s * (WALL - .62), FLOOR, middle + reach - glass_left - 3, .12, .008, "yellow")
+        box((left + right) / 2, s * (HALF - .06), FLOOR - .16, right - left, .16, .165, "yellow")
 
     # The foot of the louvres, which run out where the roof comes down.
-    hung = lambda y, dz: [Vector((x, y, height(x) - .4 - 1.1 * min(max((height(x) - roof(reach)) / 1.5, 0), 1) + dz)) for x in xs]
+    hung = lambda y, dz: [Vector((x, y, height(x) - .4 - 1.1 * min(max((height(x) - 3.3) / 1.5, 0), 1) + dz)) for x in walls]
 
-    # The roof: red sheets, a deep edge, and grey louvres hung below it.
+    # The roof: red sheets, a deep edge, and grey louvres or pale panels hung below it.
     ribbon(line(-EAVE, 0), line(EAVE, 0), "roof")
     ribbon(line(-EAVE, -.42), line(EAVE, -.42), "panel")
     for s in (-1, 1):
         ribbon(line(s * EAVE, -.42), line(s * EAVE, 0), "red")
-        ribbon(hung(s * (WALL + .12), 0), line(s * (WALL + .12), -.4), "louvre")
+        for x in spread(cover[0] + .5, cover[1] - .5, .9) if striped else []:  # dark gaps between red blocks
+            beam((x, s * (EAVE + .01), height(x) - .43), (x, s * (EAVE + .01), height(x) + .02), .16, "dark")
+        ribbon(hung(s * (WALL + .12), 0), along(s * (WALL + .12), -.4), "band" if striped else "louvre")
         ribbon(hung(s * (WALL + .15), -.12), hung(s * (WALL + .15), .02), "white")
-        ribbon(line(s * WALL, -99, FLOOR), hung(s * WALL, 0), "clear")
+        ribbon(along(s * WALL, -99, FLOOR), hung(s * WALL, 0), "clear")
     for x in (xs[0], xs[-1]):
         z = height(x)
         thing([(x, -EAVE, z - .42), (x, EAVE, z - .42), (x, EAVE, z), (x, -EAVE, z)], [(0, 1, 2, 3)], "red")
@@ -247,9 +334,11 @@ def station(ends, roof, frames, name, **_):
           prism(count), "roof", True, show=False)
 
     # White steel, and a pair of sliding doors in every other bay.
-    bays = round(2 * (reach - .4) / 4.7)
-    posts = [middle - reach + .4 + 2 * (reach - .4) * k / bays for k in range(bays + 1)]
-    for k, x in enumerate(posts):
+    a, b = glass_left + .4, middle + reach - .4
+    bays = round((b - a) / 4.7)
+    columns = [a + (b - a) * k / bays for k in range(bays + 1)]
+    beyond = [glass_left - open_left * k for k in (.45, .92)] if open_left else []
+    for k, x in enumerate([*columns, *beyond]):
         top = height(x) - .42
         for s in (-1, 1):
             box(x, s * (WALL - .16), FLOOR, .22, .22, top - FLOOR, "white", walk=True)
@@ -259,7 +348,7 @@ def station(ends, roof, frames, name, **_):
             beam((x, -WALL, low), (x, WALL, low), .18)
             for s in (-1, 1):
                 beam((x, s * (WALL - .2), low), (x, 0, top - .15), .1)
-    for k, (a, b) in enumerate(zip(posts, posts[1:])):
+    for k, (a, b) in enumerate(zip(columns, columns[1:])):
         m, wide = (a + b) / 2, b - a
         tops = [height(x) - .5 for x in (a, b)]
         for s in (-1, 1):
@@ -268,6 +357,13 @@ def station(ends, roof, frames, name, **_):
             for z in (HEAD, 5.1, 7.3):
                 if z < min(tops) - .9:
                     beam((a, y, z), (b, y, z), .13)
+            if posters and k % 3 != 1 and min(tops) > 7.2:
+                n, z0, z1 = (k // 2 + (s > 0)) % 3, HEAD + .2, HEAD + 2.5
+                u0, u1 = (n + .01) / 3, (n + .99) / 3
+                if s > 0:
+                    u0, u1 = u1, u0
+                thing([(a + .16, y + s * .1, z0), (b - .16, y + s * .1, z0), (b - .16, y + s * .1, z1), (a + .16, y + s * .1, z1)],
+                      [(0, 1, 2, 3)], "posters", uv=[(u0, .01), (u1, .01), (u1, .99), (u0, .99)])
             if k % 2 == 0 and min(tops) > 4.8:  # bracing over the doors
                 beam((a, s * (WALL - .16), HEAD), (b, s * (WALL - .16), min(tops[1] - .3, HEAD + 3)), .11)
                 beam((b, s * (WALL - .16), HEAD), (a, s * (WALL - .16), min(tops[0] - .3, HEAD + 3)), .11)
@@ -289,7 +385,7 @@ def station(ends, roof, frames, name, **_):
             box(m, 0, z - .1, .16, 2.4, .08, "lamp")
 
     # Ends of glass, with a way in under the name.
-    for s, x in ((-1, middle - reach + .15), (1, middle + reach - .15)):
+    for s, x in ((-1, glass_left + .15), (1, middle + reach - .15)):
         top = height(x) - .42
         for side in (-1, 1):
             y = side * (1.3 + WALL) / 2
@@ -298,7 +394,7 @@ def station(ends, roof, frames, name, **_):
             solid.append(box(x, y, FLOOR, .2, WALL - 1.3, top - FLOOR, "panel", show=False))
             box(x, side * 1.3, FLOOR, .16, .16, top - FLOOR, "white")
         box(x + s * .55, 0, top - .25, .14, 5.4, .72, "dark")
-        lettering(name, .5, lambda a, b: Vector((x + s * .64, s * a, top - .07 + b)), "yellow")
+        lettering(name, min(.5, 7.4 / len(name)), lambda a, b: Vector((x + s * .64, s * a, top - .07 + b)), "yellow")
 
     # Inside: a covered stair to the underpass, seats, plants and signs hung from the steel.
     stair = middle + reach * .77
@@ -306,7 +402,7 @@ def station(ends, roof, frames, name, **_):
     box(stair, 0, FLOOR + 2.35, 7.3, 2.1, .1, "red")
     box(stair - 3.52, 0, FLOOR + .05, .06, 1.5, 2.0, "dark")
     lettering("UNDERPASS", .22, lambda a, b: Vector((stair - 3.56, -a, FLOOR + 2.1 + b)), "yellow")
-    for k, x in enumerate(posts[3:-6:3]):
+    for k, x in enumerate(columns[3:-6:3]):
         for y in (-.32, .32):
             box(x, y, FLOOR + .42, 2.6, .5, .05, "steel", walk=True)
             box(x, y * .25, FLOOR + .5, 2.6, .05, .5, "steel")
@@ -330,6 +426,11 @@ def station(ends, roof, frames, name, **_):
             for s in (-1, 1):
                 lettering("SADDAR  |  SECRETARIAT", .21, lambda a, b: Vector((sign + s * .06, s * a, 3.12 + b)), "yellow")
 
+    for k in range(3 if open_left else 0):  # cabinets outside, under the end of the roof
+        box(glass_left - 3.2 - k * 2.5, -1.9, FLOOR, 2.3, 1.2, 2.1, "panel", walk=True)
+        box(glass_left - 3.2 - k * 2.5, -1.9, FLOOR + 2.1, 2.4, 1.3, .08, "steel")
+        box(glass_left - 3.2 - k * 2.5, -1.28, FLOOR + .1, .04, .03, 1.9, "dark")
+
     # The row of white frames that stands over the dip, tied corner to corner.
     top, y = 9.8, EAVE - .5
     for x in frames:
@@ -343,11 +444,34 @@ def station(ends, roof, frames, name, **_):
         beam((middle + a, s * y, top - .16), (middle + b, -s * y, top - .16), .24)
 
     # Red posts between the bus lanes and the avenue.
-    for s in (-1, 1):
+    for y in (-posts[0], posts[1]) if posts else ():
         for k in range(round((right - left + 24) / 2.2) + 1):
             x = left - 12 + k * 2.2
-            box(x, s * 8.15, -.3, .13, .13, 1.15, "post")
-            box(x, s * 8.15, .72, .135, .135, .09, "yellow")
+            box(x, y, -.3, .13, .13, 1.15, "post")
+            box(x, y, .72, .135, .135, .09, "yellow")
+
+
+def raised(outline, run):
+    """Bus lanes on a bank with rough stone walls, coming down to the street at each end."""
+    behind, front = [(x, -b) for x, b, _ in outline], [(x, f) for x, _, f in outline]
+    slab([*behind, *front[::-1]], 0, -4.5, "asphalt", True, "stone")
+    for s, k in ((-1, 0), (1, -1)):
+        x, b, f = outline[k]
+        p = [(x, -b, 0), (x, f, 0), (x + s * run, f, -.75), (x + s * run, -b, -.75)]
+        thing(p, [(0, 1, 2, 3)], "asphalt", True)
+        for y in (-b, f):
+            thing([(x, y, 0), (x + s * run, y, -.75), (x + s * run, y, -4.5), (x, y, -4.5)], [(0, 1, 2, 3)], "stone")
+    for side in (behind, front):
+        for (x0, y0), (x1, y1) in zip(side, side[1:]):
+            long, turn = math.hypot(x1 - x0, y1 - y0), math.atan2(y1 - y0, x1 - x0)
+            x, y = (x0 + x1) / 2, (y0 + y1) / 2
+            box(x, y, -.1, long, .4, .6, "stone", turn, walk=True)
+            box(x, y, .5, long, .5, .1, "concrete", turn)
+
+
+def spread(a, b, step):
+    n = max(1, round((b - a) / step))
+    return [a + (b - a) * k / n for k in range(n + 1)]
 
 
 def drum(x, y, r, z0, z1, stuff, count=12):
