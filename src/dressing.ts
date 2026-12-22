@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { baysOf, floorHeight, floorsOf, FLATS, HOUSE, OFFICE, SHOPS } from './facade.ts'
 import { kerbed, SURFACE, type Patch } from './ground.ts'
-import { Places, Pool, type Shapes } from './kit.ts'
+import { PARAPET, Places, Pool, type Shapes } from './kit.ts'
 import { CELL, type City, type Tile } from './tiles.ts'
 import type { World } from './world.ts'
 
@@ -16,7 +16,7 @@ const MARGIN = 10 // pixels round the plan
 
 const PLANTS = ['shade', 'eucalyptus', 'pine', 'palm', 'shrub']
 const [SHADE, EUCALYPTUS, PINE, PALM, SHRUB] = [0, 1, 2, 3, 4]
-const PARTS = ['tank', 'cooler', 'dish', 'solar', 'stairhead', 'balcony', 'porch', 'gate', 'wall', 'lamp', 'kerb', 'edging']
+const PARTS = ['tank', 'cooler', 'dish', 'solar', 'stairhead', 'balcony', 'porch', 'gate', 'wall', 'lamp', 'kerb', 'edging', 'parapet']
 
 const GRID = 7 // metres between places a plant might grow
 /** Chance of a plant at each of those, for each kind of area on the map. */
@@ -30,6 +30,8 @@ const GATES = ['#6d757d', '#9a6f52', '#4f8272', '#a9adae', '#b8955a', '#f4f0e6']
 const WHITE = new THREE.Color('#ffffff')
 const YELLOW = new THREE.Color('#d9b04c')
 const KERB = 2 // metres in each piece
+const PARAPET_EVERY = 2.9 // metres, which leaves gaps for people but not for cars
+const DROP = 1.2 // metres of fall beyond a hill road that call for a parapet
 
 /** Something thin that stops people and cars. A trunk has no depth, and its width is its radius. */
 export interface Solid { x: number; z: number; w: number; d: number; angle: number; base: number; height: number }
@@ -150,7 +152,7 @@ export class Dressing {
         })
         plot.parts.forEach((places, k) => {
           const name = PARTS[k]
-          const within = name === 'kerb' || name === 'edging' ? 150 : name === 'lamp' ? 700 : name === 'stairhead' || name === 'wall' || name === 'porch' ? 600 : name === 'tank' || name === 'solar' ? 380 : 170
+          const within = name === 'kerb' || name === 'edging' ? 150 : name === 'parapet' ? 500 : name === 'lamp' ? 700 : name === 'stairhead' || name === 'wall' || name === 'porch' ? 600 : name === 'tank' || name === 'solar' ? 380 : 170
           if (d < within * this.reach) this.parts[k].add(places)
         })
       }
@@ -226,7 +228,9 @@ export class Dressing {
 
     this.streets(tile, plotAt, read, grow, next)
     for (const plot of plots) this.dress(tile, plot, read, next)
-    this.kerbs(tile, plotAt, read, plots.flatMap((plot) => plot.patches).filter((patch) => patch.surface === SURFACE.paving))
+    const drives = plots.flatMap((plot) => plot.patches).filter((patch) => patch.surface === SURFACE.paving)
+    this.kerbs(tile, plotAt, read, drives)
+    this.parapets(tile, plotAt, read, drives)
     for (const plot of plots) for (const places of [...plot.plants, ...plot.parts]) places.pack()
     return plots
   }
@@ -234,9 +238,11 @@ export class Dressing {
   /** Rows of trees and lights along the bigger roads. */
   private streets(tile: Tile, plotAt: (x: number, z: number) => Plot | null, read: Read,
     grow: (kind: number, x: number, z: number, scale: number) => void, next: () => number) {
-    for (const { kind, width, points: p } of tile.data!.lines) {
+    for (const line of tile.data!.lines) {
+      const { kind, width, points: p } = line
       if (kind > 2 || width < 6) continue
       const main = kind < 2
+      const lit = main && !tile.hilly(line)
       const row = (Math.abs(p[0] * 31 + p[1] * 17) % 10) / 10 // each road has its own sort of tree
       const species = main ? (row < 0.25 ? PALM : row < 0.5 ? EUCALYPTUS : SHADE) : SHADE
       let tree = 5
@@ -257,7 +263,7 @@ export class Dressing {
           }
         }
         tree -= length
-        if (!main) continue
+        if (!lit) continue
         for (; light < length; light += 34) {
           // On the left, which is the kerb side in Pakistan.
           const off = width / 2 + 1
@@ -275,11 +281,6 @@ export class Dressing {
   /** Raised kerbs, left out at junctions and across drives. */
   private kerbs(tile: Tile, plotAt: (x: number, z: number) => Plot | null, read: Read, drives: Patch[]) {
     const { world, city } = this
-    const crossed = (x: number, z: number) => drives.some((p) => {
-      const [dx, dz] = [x - p.x, z - p.z]
-      const [cos, sin] = [Math.cos(p.angle), Math.sin(p.angle)]
-      return Math.abs(dx * cos - dz * sin) < p.w / 2 + KERB / 2 && Math.abs(dx * sin + dz * cos) < p.d / 2 + 1
-    })
     for (const line of tile.data!.lines) {
       const { kind, width, points: p } = line
       if (kind > 2 || !kerbed(kind, width, tile.hilly(line))) continue
@@ -304,12 +305,50 @@ export class Dressing {
             const [bx, bz] = [ax + (to[0] - last[0]) / pieces, az + (to[1] - last[1]) / pieces]
             const [x, z] = [(ax + bx) / 2, (az + bz) / 2]
             const plot = plotAt(x, z)
-            if (!plot || read(x, z).built || this.avoid(x, z) || city.carriageway(x, z) || crossed(x, z)) continue
+            if (!plot || read(x, z).built || this.avoid(x, z) || city.carriageway(x, z) || crossed(drives, x, z)) continue
             const [ya, yb] = [world.ground(ax, az), world.ground(bx, bz)]
             plot.parts[places].add(x, (ya + yb) / 2, z, Math.atan2(az - bz, bx - ax), length / pieces, 1, 1,
               kind === 0 ? YELLOW : WHITE, yb - ya)
           }
           last = to
+        }
+      }
+    }
+  }
+
+  /** Low walls beside hill roads, wherever the ground falls away. */
+  private parapets(tile: Tile, plotAt: (x: number, z: number) => Plot | null, read: Read, drives: Patch[]) {
+    const { world, city } = this
+    for (const line of tile.data!.lines) {
+      const { kind, width, points: p } = line
+      if (kind > 2 || width < 5 || !tile.hilly(line)) continue
+      for (const side of [-1, 1]) {
+        const off = side * (width / 2 + 1.2)
+        let due = PARAPET_EVERY / 2 // metres to the next one
+        for (let i = 0; i + 3 < p.length; i += 2) {
+          const [ax, az] = [tile.x + p[i] / 10, tile.z + p[i + 1] / 10]
+          const [dx, dz] = [(p[i + 2] - p[i]) / 10, (p[i + 3] - p[i + 1]) / 10]
+          const length = Math.hypot(dx, dz)
+          if (!length) continue
+          const [ux, uz] = [dx / length, dz / length]
+          for (; due < length; due += PARAPET_EVERY) {
+            const [mx, mz] = [ax + ux * due, az + uz * due]
+            const [x, z] = [mx - uz * off, mz + ux * off]
+            const plot = plotAt(x, z)
+            if (!plot) continue
+            const beyond = off + side * 5
+            if (world.ground(mx, mz) - world.ground(mx - uz * beyond, mz + ux * beyond) < DROP) continue
+            // Clear of every road at both ends as well, so that none stands across a junction or a bend.
+            const ends = [-1.2, 0, 1.2].map((t) => [x + ux * t, z + uz * t])
+            if (read(x, z).built || this.avoid(x, z) || crossed(drives, x, z) || ends.some(([a, b]) => city.carriageway(a, b))) continue
+            const [ya, yb] = [ends[0], ends[2]].map(([a, b]) => world.ground(a, b))
+            const y = (ya + yb) / 2
+            const turn = Math.atan2(-uz, ux)
+            const { length: long, depth, height, sunk } = PARAPET
+            plot.parts[PARTS.indexOf('parapet')].add(x, y, z, turn, 1, 1, 1, WHITE, (yb - ya) / 2.4)
+            plot.solids.push({ x, z, w: long, d: depth, angle: turn, base: y - sunk, height: height + sunk })
+          }
+          due -= length
         }
       }
     }
@@ -520,6 +559,13 @@ export class Dressing {
 }
 
 type Read = (x: number, z: number) => { area: number; road: boolean; built: boolean; open: boolean }
+
+/** Whether a drive runs through a position. */
+const crossed = (drives: Patch[], x: number, z: number) => drives.some((p) => {
+  const [dx, dz] = [x - p.x, z - p.z]
+  const [cos, sin] = [Math.cos(p.angle), Math.sin(p.angle)]
+  return Math.abs(dx * cos - dz * sin) < p.w / 2 + KERB / 2 && Math.abs(dx * sin + dz * cos) < p.d / 2 + 1
+})
 
 const choose = <T>(list: T[], r: number): T => list[Math.floor(r * list.length)]
 

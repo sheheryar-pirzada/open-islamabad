@@ -18,6 +18,7 @@ export async function loadKit(): Promise<{ shapes: Shapes; material: THREE.Mater
   })
   const plain = shapes.get('wall')!.attributes.uv
   for (const painted of [true, false]) shapes.set(painted ? 'kerb' : 'edging', makeKerb(painted, plain.getX(0), plain.getY(0)))
+  shapes.set('parapet', makeBlock(['#d5d1c5', '#33332f', '#d5d1c5'], PARAPET, plain.getX(0), plain.getY(0)))
   const material = new THREE.MeshLambertMaterial({ map, vertexColors: true, alphaTest: 0.45, side: THREE.DoubleSide })
   material.onBeforeCompile = (shader) => {
     shader.uniforms.wind = wind
@@ -44,17 +45,25 @@ export async function loadKit(): Promise<{ shapes: Shapes; material: THREE.Mater
   return { shapes, material }
 }
 
-/** A run of kerb one unit long, half of it painted black. `u` and `v` are a plain part of the picture. */
-function makeKerb(painted: boolean, u: number, v: number): THREE.BufferGeometry {
-  const halves = [-0.25, 0.25].map((x) => {
-    const half = new THREE.BoxGeometry(0.5, 0.42, 0.18).translate(x, -0.07, 0) // stands 14 cm high
-    const { count } = half.attributes.position
-    const tone = new THREE.Color(!painted ? '#a5a198' : x < 0 ? '#d8d4c8' : '#33332f')
-    half.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => tone.toArray()).flat(), 3))
-    half.setAttribute('uv', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => [u, v]).flat(), 2))
-    return half
-  })
-  return mergeGeometries(halves)
+/** Low blocks of masonry along the edge of a hill road, in metres. */
+export const PARAPET = { length: 2, height: 0.8, sunk: 0.7, depth: 0.35 }
+
+/** A run of kerb one metre long, half of it painted black. */
+const makeKerb = (painted: boolean, u: number, v: number) =>
+  makeBlock(painted ? ['#d8d4c8', '#33332f'] : ['#a5a198'], { length: 1, height: 0.14, sunk: 0.28, depth: 0.18 }, u, v)
+
+/** A long block painted in bands from end to end. `u` and `v` are a plain part of the picture. */
+function makeBlock(bands: string[], { length, height, sunk, depth }: typeof PARAPET, u: number, v: number): THREE.BufferGeometry {
+  const wide = length / bands.length
+  return mergeGeometries(bands.map((band, i) => {
+    const part = new THREE.BoxGeometry(wide, height + sunk, depth)
+      .translate((i + 0.5) * wide - length / 2, (height - sunk) / 2, 0)
+    const { count } = part.attributes.position
+    const tone = new THREE.Color(band).toArray()
+    part.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => tone).flat(), 3))
+    part.setAttribute('uv', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => [u, v]).flat(), 2))
+    return part
+  }))
 }
 
 export function blow(seconds: number) {
