@@ -6,8 +6,9 @@ Writes art/blender/cars.blend, to look at or adjust, and public/models/cars.glb 
 Modelled by eye from openly licensed photos, to published sizes, without any maker's name, badge or
 real number.
 
-Names in the .glb: <saloon|family|hatch>-body, -glass, -far (all of it, simply, for a distance) and
--wheel, whose outer face points to +x. Cars face +y here, which is -z in the game, and stand on the
+Names in the .glb: <saloon|family|hatch>-body, -glass, -driver (with the steering wheel), -far (all
+of it, simply, for a distance) and -wheel, whose outer face points to +x. There is also saloon-helm,
+the steering wheel alone, for the player's own car. Cars face +y here, which is -z in the game, and stand on the
 ground. Paint is left white, with the second texture coordinate 1, for the game to colour. (It is 0 in the .glb, which
 counts from the other end.)
 """
@@ -383,7 +384,6 @@ class Car:
         add = out.append
         x, low, seat = self.wide * .215, self.floor + .17, .22 if self.name != "hatch" else .13
         lean = Matrix.Rotation(math.radians(16), 4, "X")
-        tall = self.line(-.3) - 1.4  # moves heads up with the roof
         for s in (-x, x):
             add(box((s, seat, low + .12), (.47, .48, .17), "seat", .04))
             add(box((s, seat - .29, low + .42), (.45, .13, .56), "seat", .045, lean))
@@ -394,13 +394,30 @@ class Car:
         dash = self.cabin[1] - .24
         add(box((0, dash, self.waist(.8) - .1), (wide, .4, .17), "dash", .04))
         add(box((x, dash - .13, self.waist(.8) - .01), (.36, .16, .05), "dash", .02))
-        hub = Vector((x, seat + .38, low + .5))
+        return out
+
+    def helm(self):
+        """The steering wheel. The saloon's is placed in src/models.ts too."""
+        out = []
+        add = out.append
+        hub = self.hub()
         wheel = Matrix.Translation(hub) @ Matrix.Rotation(math.radians(64), 4, "X")
         add(pipe([wheel @ Vector((.18 * math.cos(a), .18 * math.sin(a), 0)) for a in (k / 18 * math.tau for k in range(18))], .013, "ink", 5, True))
         add(pipe([wheel @ Vector((-.17, 0, 0)), wheel @ Vector((.17, 0, 0))], .015, "ink", 5))
         add(pipe([hub, wheel @ Vector((0, 0, -.2))], .02, "ink", 5))
-        # The driver, on the right.
-        y = seat - .14
+        return out
+
+    def hub(self):
+        return Vector((self.wide * .215, (.22 if self.name != "hatch" else .13) + .32, self.floor + .67))
+
+    def driver(self):
+        """On the right."""
+        out = []
+        add = out.append
+        x, low, seat = self.wide * .215, self.floor + .17, .22 if self.name != "hatch" else .13
+        lean = Matrix.Rotation(math.radians(16), 4, "X")
+        tall = self.line(-.3) - 1.4  # moves heads up with the roof
+        hub, y = self.hub(), seat - .14
         add(box((x, y, low + .42), (.38, .22, .48), "cloth", .08, lean))
         neck = low + .68 + tall * .3
         add(lathe([(.05, -.05), (.05, .06)], "skin", 8, (x, y - .05, neck), "Z"))
@@ -582,7 +599,9 @@ def main():
     done = {}
     for name in CARS:
         car = Car(name)
-        parts = {"body": car.common() + getattr(car, name)(), "glass": car.glass(), "far": car.far(), "wheel": car.wheel()}
+        parts = {"body": car.common() + getattr(car, name)(), "glass": car.glass(), "driver": car.driver() + car.helm(), "far": car.far(), "wheel": car.wheel()}
+        if name == "saloon":
+            parts["helm"] = car.helm()
         for part, things in parts.items():
             done[f"{name}-{part}"] = bake(f"{name}-{part}", things, WHITE, clear if part == "glass" else solid)
         for ob in {car.solid, *(ob for things in parts.values() for ob in things)}:
@@ -593,7 +612,7 @@ def main():
                               export_vertex_color="ACTIVE", export_all_vertex_colors=False, export_animations=False)
     # Set out side by side to look at, on their wheels.
     for i, (name, size) in enumerate(CARS.items()):
-        for part, shift in (("body", 0), ("glass", 0), ("far", 7)):
+        for part, shift in (("body", 0), ("glass", 0), ("driver", 0), ("far", 7)):
             done[f"{name}-{part}"].location = (i * 2.6, shift, 0)
             done[f"{name}-{part}"].color = [*srgb(SHOWN[name]), 1]
         wheel = done[f"{name}-wheel"]
@@ -603,6 +622,7 @@ def main():
                 copy.location, copy.rotation_euler = (i * 2.6 + s * size["track"], y, size["radius"]), (0, 0, 0 if s > 0 else math.pi)
                 scene.collection.objects.link(copy)
         wheel.location = (-2, i, size["radius"])
+    done["saloon-helm"].location = (-3, 0, 0)
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / "art/blender/cars.blend"), compress=True)
 

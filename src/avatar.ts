@@ -235,6 +235,8 @@ function bearded(round: number, y: number, x: number): number {
 
 // --- the figure ------------------------------------------------------------------------
 
+const [UPPER, FORE] = [0.275, 0.325] // shoulder to elbow, and elbow to palm
+
 interface Limb { root: THREE.Group; joint: THREE.Group }
 
 export class Person {
@@ -586,7 +588,7 @@ export class Person {
     const bend = (0.45 + 0.9 * effort) * going // knees fold as the foot comes forward
     const lift = airborne ? [0.9, 0.5] : [Math.max(Math.cos(phase), 0) * bend, Math.max(-Math.cos(phase), 0) * bend]
     this.legs.forEach(({ root, joint }, i) => {
-      root.rotation.x = (i ? -swing : swing) + lift[i] * 0.3
+      root.rotation.set((i ? -swing : swing) + lift[i] * 0.3, 0, 0)
       joint.rotation.x = -lift[i]
     })
     this.arms.forEach(({ root, joint }, i) => {
@@ -609,6 +611,37 @@ export class Person {
     })
     this.flap()
     this.group.rotation.x = 0.2
+  }
+
+  /** At the wheel: `hips` is where to sit, and `hands` where to hold on, left first. Both are beside `group`. */
+  sit(hips: THREE.Vector3, hands: THREE.Vector3[]) {
+    const { group, figure } = this
+    group.rotation.set(0.24, 0, 0)
+    const size = group.scale.x * figure.scale.x
+    group.position.copy(hips).sub(new THREE.Vector3(0, 0.88 * size, 0).applyEuler(group.rotation))
+    this.legs.forEach(({ root, joint }, i) => {
+      root.rotation.set(1.57, 0, (i ? 1 : -1) * 0.06)
+      joint.rotation.x = -1.05
+    })
+    const lean = group.quaternion.clone().invert()
+    this.arms.forEach(({ root, joint }, i) => {
+      const reach = hands[i].clone().sub(group.position).applyQuaternion(lean).divideScalar(size).sub(root.position)
+      const far = clamp(reach.length(), 0.2, UPPER + FORE - 0.005)
+      const bend = Math.acos(clamp((far * far - UPPER * UPPER - FORE * FORE) / (2 * UPPER * FORE), -1, 1))
+      joint.rotation.x = bend
+      // Point the hand the right way, and then let the elbow drop.
+      const frame = (to: THREE.Vector3, elbow: THREE.Vector3) => {
+        const a = to.clone().normalize()
+        const b = elbow.clone().addScaledVector(a, -elbow.dot(a)).normalize()
+        return new THREE.Matrix4().makeBasis(a, b, a.clone().cross(b))
+      }
+      const rest = frame(new THREE.Vector3(0, -UPPER - FORE * Math.cos(bend), -FORE * Math.sin(bend)), new THREE.Vector3(0, -1, 0))
+      const held = frame(reach, new THREE.Vector3((i ? 1 : -1) * 0.45, -1, 0))
+      root.quaternion.setFromRotationMatrix(held.multiply(rest.transpose()))
+    })
+    if (!this.flaps.length) return
+    this.flaps[0].rotation.x = 1.42
+    this.flaps[1].rotation.x = 1.3
   }
 
   /** The kameez goes with whichever leg is pushing it. */

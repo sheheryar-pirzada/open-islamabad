@@ -1,5 +1,6 @@
 /** The person exploring, the four ways they get around, and the camera that follows. */
 import * as THREE from 'three'
+import type { Look } from './avatar.ts'
 import { Car } from './car.ts'
 import type { Drone, View } from './drone.ts'
 import { Glider } from './glider.ts'
@@ -44,7 +45,7 @@ export class Player {
   private gettingOut = false
 
   constructor(world: World, city: City, physics: Physics, input: Input, camera: THREE.PerspectiveCamera,
-    drone: Drone, grounds: Grounds) {
+    drone: Drone, grounds: Grounds, shapes: Map<string, THREE.BufferGeometry>) {
     this.world = world
     this.city = city
     this.physics = physics
@@ -53,7 +54,7 @@ export class Player {
     this.drone = drone
     this.grounds = grounds
     this.walker = new Walker(physics, world, city)
-    this.car = new Car(physics, world, city)
+    this.car = new Car(physics, world, city, shapes)
     this.glider = new Glider(physics, world, city)
     this.walker.person.group.visible = false
     this.group.add(this.walker.person.group, this.car.model.group, this.glider.wing)
@@ -63,6 +64,12 @@ export class Player {
       else if (code === 'KeyR' && this.mode === 'drive') this.recover()
       else if (code === 'Space' && this.mode === 'walk') this.walker.wantJump()
     }
+  }
+
+  /** Change the look of the person, on foot, under the wing and at the wheel. */
+  wear(look: Look) {
+    this.walker.person.wear(look)
+    this.car.model.driver.wear(look)
   }
 
   /** What F does here, if anything. */
@@ -156,6 +163,7 @@ export class Player {
     if (from === 'walk') this.walker.stop()
     if (from === 'glide') this.glider.stop()
     this.walker.person.group.visible = mode === 'walk' || mode === 'glide'
+    this.car.model.driver.group.visible = mode === 'drive'
     this.input.capture = mode === 'walk'
     if (mode !== 'drone') {
       const now = this.look()
@@ -338,7 +346,7 @@ export class Player {
     let [distance, height, rest, fov] = [4.2, 1.5, this.pitch, 60]
     if (mode === 'drive') {
       const pace = Math.abs(this.car.speed)
-      ;[distance, height, rest, fov] = [6 + pace * 0.05, 1.1, -0.17, 60 + pace * 0.35]
+      ;[distance, height, rest, fov] = [6.8 + pace * 0.05, 1.1, -0.17, 60 + pace * 0.35]
     } else if (mode === 'glide') {
       ;[distance, height, rest, fov] = [11, 1.6, -0.2, 62 + (this.glider.speed - 9) * 0.5]
     }

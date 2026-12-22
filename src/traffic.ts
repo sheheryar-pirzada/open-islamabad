@@ -127,6 +127,8 @@ export class Traffic {
   private allowed: (x: number, z: number) => boolean
   private meshes: Record<string, THREE.InstancedMesh>
   private bodies: { body: RAPIER.RigidBody; taxi: Taxi | null }[] = []
+  /** The parts of the cars, for the player's own. */
+  shapes: Map<string, THREE.BufferGeometry>
   private open = new WeakMap<Segment, boolean>()
   private oneWay = new WeakMap<Segment, boolean>()
   private settled = false
@@ -143,6 +145,7 @@ export class Traffic {
     this.city = city
     this.physics = physics
     this.allowed = allowed
+    this.shapes = shapes
     const count = matchMedia('(pointer: coarse)').matches ? 26 : 60
     const [paint, glass] = [shiny(false), shiny(true)]
     const mesh = (name: string, most: number) => {
@@ -167,7 +170,9 @@ export class Traffic {
     }
     this.meshes = {}
     for (const [kind, most] of seen) {
-      for (const part of ['body', 'glass', 'far']) this.meshes[`${kind.name}-${part}`] = mesh(`${kind.name}-${part}`, most)
+      for (const part of ['body', 'glass', 'driver', 'far']) {
+        if (shapes.has(`${kind.name}-${part}`)) this.meshes[`${kind.name}-${part}`] = mesh(`${kind.name}-${part}`, most)
+      }
       this.meshes[kind.wheel] ??= mesh(kind.wheel, count * 4)
     }
     // Something to bump into, for the few that are closest.
@@ -447,6 +452,7 @@ export class Traffic {
       }
       put(`${name}-body`, BODY, paint)
       put(`${name}-glass`, BODY)
+      if (this.meshes[`${name}-driver`]) put(`${name}-driver`, BODY) // taxi drivers are part of the taxi
       for (const z of [front, rear]) {
         for (const side of [-1, 1]) {
           // The hub faces outwards, so on the left the wheel is turned about and rolls the other way.

@@ -12,7 +12,7 @@ const PULL = 1400 // newtons at each wheel
 const REST = 0.32
 
 export class Car {
-  model = new CarModel()
+  model: CarModel
   position = new THREE.Vector3()
   /** Forward speed, negative in reverse. */
   speed = 0
@@ -30,7 +30,8 @@ export class Car {
   private now = { p: new THREE.Vector3(), q: new THREE.Quaternion() }
   private dry = new THREE.Vector3()
 
-  constructor(physics: Physics, map: World, city: City) {
+  constructor(physics: Physics, map: World, city: City, shapes: Map<string, THREE.BufferGeometry>) {
+    this.model = new CarModel(shapes)
     this.physics = physics
     this.map = map
     this.city = city
@@ -38,10 +39,10 @@ export class Car {
       RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setAngularDamping(0.6)
         .setAdditionalMassProperties(1000, { x: 0, y: -0.35, z: 0 }, { x: 1500, y: 1600, z: 550 }, { x: 0, y: 0, z: 0, w: 1 }))
     physics.sim.createCollider(
-      RAPIER.ColliderDesc.cuboid(0.8, 0.36, 1.85).setTranslation(0, 0.14, 0).setDensity(0)
+      RAPIER.ColliderDesc.cuboid(0.9, 0.32, 2.3).setTranslation(0, 0.1, 0).setDensity(0)
         .setFriction(0.2).setCollisionGroups(GROUPS.car), this.body)
     physics.sim.createCollider(
-      RAPIER.ColliderDesc.cuboid(0.7, 0.24, 0.85).setTranslation(0, 0.72, 0.5).setDensity(0)
+      RAPIER.ColliderDesc.cuboid(0.66, 0.22, 1.05).setTranslation(0, 0.64, 0.35).setDensity(0)
         .setFriction(0.2).setCollisionGroups(GROUPS.car), this.body)
     this.wheels = physics.sim.createVehicleController(this.body)
     WHEELS.forEach(([x, z], i) => {
@@ -92,7 +93,7 @@ export class Car {
     const { x, y, brake } = controls ?? { x: 0, y: 0, brake: true }
     if (x || y) this.body.wakeUp() // the engine alone does not wake a resting car
     const pace = Math.abs(this.speed)
-    const most = THREE.MathUtils.lerp(0.58, 0.055, Math.min(pace / 30, 1) ** 0.6)
+    const most = THREE.MathUtils.lerp(0.62, 0.06, Math.min(pace / 30, 1) ** 0.6)
     this.steering += (-x * most - this.steering) * (1 - Math.exp(-STEP * 7))
     const against = y * this.speed < 0 && pace > 0.8
     const limit = y > 0 ? TOP_SPEED : REVERSE
@@ -137,5 +138,6 @@ export class Car {
       wheel.rotation.y = i < 2 ? this.steering : 0
       wheel.rotation.x = this.wheels.wheelRotation(i) ?? 0
     })
+    this.model.steer(this.steering)
   }
 }

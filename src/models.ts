@@ -1,10 +1,7 @@
-/** Stand-in shapes for the car and the wing, until the Blender models. All face -z. */
+/** The player's car and the paraglider's wing. Both face -z. */
 import * as THREE from 'three'
-
-const paint = (color: string) => new THREE.MeshLambertMaterial({ color })
-const DARK = paint('#2d3033')
-const BODY = paint('#c9ccc8')
-const WINDOW = paint('#3b464d')
+import { Person } from './avatar.ts'
+import { shiny } from './traffic.ts'
 
 function add(to: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0) {
   const mesh = new THREE.Mesh(geometry, material)
@@ -14,39 +11,68 @@ function add(to: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE
   return mesh
 }
 
-export const WHEELS: [x: number, z: number][] = [[-0.73, -1.22], [0.73, -1.22], [-0.73, 1.2], [0.73, 1.2]]
-export const WHEEL_RADIUS = 0.3
+/** The player's car is the saloon in tools/build_cars.py, and these are its axles, wheels and steering wheel. */
+export const WHEELS: [x: number, z: number][] = [[-0.775, -1.385], [0.775, -1.385], [-0.775, 1.315], [0.775, 1.315]]
+export const WHEEL_RADIUS = 0.32
+const RIDE = 0.55 // height of the origin above the road, at rest
+const HUB = new THREE.Vector3(0.387, 0.84, -0.54)
+const TILT = THREE.MathUtils.degToRad(64)
+const [HELM_UP, HELM_AXLE] = [new THREE.Vector3(0, Math.sin(TILT), -Math.cos(TILT)), new THREE.Vector3(0, Math.cos(TILT), Math.sin(TILT))]
+const SEAT = new THREE.Vector3(0.387, 0.54, -0.17) // where the driver's hips are
+const SNUG = 0.92 // people are drawn this much smaller inside
+const GEARING = 2.4 // how much further the steering wheel turns than the road wheels, as far as arms allow
 
 export class CarModel {
   group = new THREE.Group()
   wheels: THREE.Group[] = []
+  /** The player, at the wheel. Hidden while the car is parked. */
+  driver = new Person()
+  private helm = new THREE.Group()
 
-  /** A small hatchback of no particular make. The origin is the middle of the body. */
-  constructor() {
-    const side = (points: [number, number][], width: number) => {
-      const shape = new THREE.Shape(points.map(([z, y]) => new THREE.Vector2(z, y)))
-      return new THREE.ExtrudeGeometry(shape, { depth: width, bevelEnabled: false })
-        .translate(0, 0, -width / 2).rotateY(-Math.PI / 2)
+  /** The origin is the middle of the body, at the top of the springs. */
+  constructor(shapes: Map<string, THREE.BufferGeometry>, colour = '#1c3f7a') {
+    const [paint, glass] = [shiny(false), shiny(true)]
+    // One of each, but drawn as the traffic is, which is what lets the paint take a colour.
+    const part = (to: THREE.Object3D, name: string) => {
+      const mesh = new THREE.InstancedMesh(shapes.get(`saloon-${name}`)!, name === 'glass' ? glass : paint, 1)
+      mesh.setMatrixAt(0, new THREE.Matrix4())
+      if (name === 'body') mesh.setColorAt(0, new THREE.Color(colour))
+      mesh.castShadow = name !== 'glass'
+      mesh.receiveShadow = true
+      mesh.frustumCulled = false
+      to.add(mesh)
+      return mesh
     }
-    add(this.group, side([[-1.85, -0.3], [1.8, -0.3], [1.85, 0.25], [1.7, 0.42], [-0.95, 0.42], [-1.8, 0.22]], 1.6), BODY)
-    add(this.group, side([[-0.95, 0.42], [1.7, 0.42], [1.4, 0.92], [-0.2, 0.92]], 1.4), WINDOW)
-    add(this.group, side([[-0.24, 0.92], [1.42, 0.92], [1.3, 0.98], [-0.1, 0.98]], 1.42), BODY)
-    add(this.group, new THREE.BoxGeometry(1.62, 0.14, 0.1), DARK, 0, -0.2, -1.84)
-    add(this.group, new THREE.BoxGeometry(1.62, 0.14, 0.1), DARK, 0, -0.2, 1.82)
-    for (const x of [-0.6, 0.6]) {
-      add(this.group, new THREE.BoxGeometry(0.3, 0.12, 0.08), paint('#f6f1dd'), x, 0.1, -1.81)
-      add(this.group, new THREE.BoxGeometry(0.24, 0.14, 0.08), paint('#a03028'), x, 0.18, 1.81)
-    }
+    const shell = new THREE.Group()
+    shell.position.y = -RIDE
+    part(shell, 'body')
+    part(shell, 'glass').renderOrder = 1
+    this.helm.position.copy(HUB)
+    part(this.helm, 'helm').position.copy(HUB).negate()
+    this.driver.group.scale.setScalar(SNUG)
+    this.driver.group.visible = false
+    shell.add(this.helm, this.driver.group)
+    this.group.add(shell)
     for (const [x, z] of WHEELS) {
       const wheel = new THREE.Group()
       wheel.rotation.order = 'YXZ'
-      wheel.position.set(x, -0.3, z)
-      add(wheel, new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, 0.2, 18).rotateZ(Math.PI / 2), DARK)
-      add(wheel, new THREE.BoxGeometry(0.21, 0.34, 0.07), BODY)
-      add(wheel, new THREE.BoxGeometry(0.21, 0.07, 0.34), BODY)
+      wheel.position.set(x, WHEEL_RADIUS - RIDE, z)
+      if (x < 0) part(wheel, 'wheel').rotation.y = Math.PI // the hub faces outwards
+      else part(wheel, 'wheel')
       this.wheels.push(wheel)
       this.group.add(wheel)
     }
+    this.steer(0)
+  }
+
+  /** Turn the steering wheel, with the driver's hands on it. `angle` is that of the road wheels, to the left. */
+  steer(angle: number) {
+    const turn = angle * GEARING
+    this.helm.quaternion.setFromAxisAngle(HELM_AXLE, turn)
+    if (!this.driver.group.visible) return
+    const hands = [Math.PI - 0.3, 0.3].map((at) => HUB.clone().addScaledVector(HELM_UP, 0.18 * Math.sin(at + turn))
+      .add(new THREE.Vector3(0.18 * Math.cos(at + turn), 0, 0)))
+    this.driver.sit(SEAT, hands)
   }
 }
 

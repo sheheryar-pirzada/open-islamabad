@@ -60,9 +60,9 @@ async function start() {
   for (const model of [...landmarks.children, ...tunnels.children]) physics.addModel(model)
   for (const { steps } of modelled) physics.addBarrier(steps.centre, steps.half, steps.angle)
   const traffic = await Traffic.create(world, city, physics, (x, z) => !grounds.contains(x, z))
-  const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds)
+  const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds, traffic.shapes)
   welcome.attach({
-    wear: (look) => player.walker.person.wear(look),
+    wear: (look) => player.wear(look),
     // Come down to stand before the mosque, unless already out and about.
     begin: () => {
       if (player.mode !== 'drone') return
