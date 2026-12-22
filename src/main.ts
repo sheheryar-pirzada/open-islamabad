@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import './style.css'
 import { Benches } from './benches.ts'
+import { Centaurus } from './centaurus.ts'
 import { Detail } from './detail.ts'
 import { Dressing } from './dressing.ts'
 import { Drone } from './drone.ts'
@@ -35,18 +36,19 @@ async function start() {
   const sky = makeSky()
   const light = new Light()
   const { group: landmarks, courtyard } = makeLandmarks(world)
-  const [physics, kit, monument] = await Promise.all([Physics.create(world, city), loadKit(), Monument.load(world, anisotropy)])
-  landmarks.add(monument.group)
+  const [physics, kit, monument, centaurus] = await Promise.all([
+    Physics.create(world, city), loadKit(), Monument.load(world, anisotropy), Centaurus.load(world, anisotropy)])
+  landmarks.add(monument.group, centaurus.group)
   const grounds: Grounds = {
-    contains: (x, z) => !!courtyard?.contains(x, z) || monument.contains(x, z),
-    roofed: (x, z) => !!courtyard?.roofed(x, z) || monument.roofed(x, z),
+    contains: (x, z) => !!courtyard?.contains(x, z) || monument.contains(x, z) || centaurus.contains(x, z),
+    roofed: (x, z) => !!courtyard?.roofed(x, z) || monument.roofed(x, z) || centaurus.roofed(x, z),
   }
   const dressing = new Dressing(world, city, kit.shapes, kit.material, grounds.contains)
   physics.dressing = detail.dressing = dressing
   const grass = new Grass(world)
   for (const landmark of landmarks.children) physics.addModel(landmark)
   if (courtyard) physics.addBarrier(courtyard.centre, courtyard.half, courtyard.angle)
-  physics.addBarrier(monument.steps.centre, monument.steps.half, monument.steps.angle)
+  for (const { steps } of [monument, centaurus]) physics.addBarrier(steps.centre, steps.half, steps.angle)
   const traffic = await Traffic.create(world, city, physics, (x, z) => !grounds.contains(x, z))
   const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds)
   const kites = new Kites(world)

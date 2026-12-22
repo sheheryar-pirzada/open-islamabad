@@ -5,7 +5,8 @@ import { groundColour } from './tiles.ts'
 import type { World } from './world.ts'
 
 export const HAZE = new THREE.Color('#c3ced6')
-const SUN = new THREE.Vector3(-0.62, 0.55, 0.56).normalize() // mid-afternoon, from the south-west
+export const ZENITH = new THREE.Color('#5f8db5')
+export const SUN = new THREE.Vector3(-0.62, 0.55, 0.56).normalize() // mid-afternoon, from the south-west
 
 export function makeSky(): THREE.Mesh {
   const sky = new THREE.Mesh(
@@ -14,7 +15,7 @@ export function makeSky(): THREE.Mesh {
       side: THREE.BackSide,
       depthTest: false,
       depthWrite: false,
-      uniforms: { haze: { value: HAZE }, zenith: { value: new THREE.Color('#5f8db5') }, sun: { value: SUN } },
+      uniforms: { haze: { value: HAZE }, zenith: { value: ZENITH }, sun: { value: SUN } },
       vertexShader: `varying vec3 dir;
         void main() {
           dir = position;

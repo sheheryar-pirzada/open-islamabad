@@ -203,7 +203,7 @@ def read_osm(path):
                 if building:
                     name = t.get("name:en") or t.get("name")
                     buildings.append((poly, CHECKED_HEIGHTS.get(name) or tagged_height(t)))
-                    if name == "Faisal Mosque":
+                    if name in ("Faisal Mosque", "The Centaurus Mall"):
                         landmarks[name] = poly
                 if cls is not None:
                     areas.append((cls, poly))
@@ -380,7 +380,7 @@ def main():
 
         polys = np.concatenate([osm_polys, ms_polys])
         tagged = np.concatenate([tagged, np.full(len(ms_polys), np.nan)])
-        # These two have placeholder models in the game.
+        # These have models of their own in the game.
         monument = shapely.Point(project([MONUMENT[::-1]])[0])
         hit = shapely.distance(shapely.centroid(polys), monument) < 75
         if "Faisal Mosque" in landmarks:
@@ -388,6 +388,10 @@ def main():
         polys, tagged = polys[~hit], tagged[~hit]
         shops = [shapely.make_valid(p) for c, p in areas if c == COMMERCIAL_AREA]
         heights = estimate_heights(polys, tagged, shops, blue_area)
+        if "The Centaurus Mall" in landmarks:  # its towers too, and the sheds against its walls
+            site = landmarks["The Centaurus Mall"].buffer(13)
+            hit = shapely.contains(site, shapely.centroid(polys))
+            polys, heights = polys[~hit], heights[~hit]
 
         line_job = pool.apply_async(pack_features, (lines, False))
         area_job = pool.apply_async(pack_features, (areas, True))
