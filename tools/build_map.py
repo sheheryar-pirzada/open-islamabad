@@ -73,7 +73,7 @@ AREAS = {
 }
 COMMERCIAL_AREA = 1
 MONUMENT = (33.69341, 73.06828)  # centre of the petals as mapped in OSM
-CHECKED_HEIGHTS = {"Saudi Pak Tower": 80}  # important towers with no height in OSM
+CHECKED_HEIGHTS = {"Saudi Pak Tower": 80, "PIMS Metro Bus Station": 7}  # with no height in OSM, and badly guessed
 
 _start = time.time()
 
