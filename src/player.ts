@@ -13,6 +13,7 @@ import type { World } from './world.ts'
 
 export type Mode = 'walk' | 'drive' | 'glide' | 'drone'
 export const MODES: Record<string, Mode> = { Digit1: 'walk', Digit2: 'drive', Digit3: 'glide', Digit4: 'drone' }
+const ORBIT = [1.5, 0.9] // radians a second round and over, from the keyboard
 const REACH = 4 // how close to the car to get in
 const { lerp, clamp, smootherstep } = THREE.MathUtils
 
@@ -38,6 +39,7 @@ export class Player {
   private zoom = 1
   private distance = 5
   private idle = 0
+  private orbit = { yaw: 0, pitch: 0 } // radians a second
   private blend: { position: THREE.Vector3; turn: THREE.Quaternion; fov: number; t: number; seconds: number } | null = null
   private gettingOut = false
 
@@ -253,6 +255,13 @@ export class Player {
     const { input, mode } = this
     const { x, y } = input.move()
     const look = input.take()
+    const keys = input.orbit()
+    const ease = 1 - Math.exp(-dt * 10)
+    this.orbit.yaw += (keys.x * ORBIT[0] - this.orbit.yaw) * ease
+    this.orbit.pitch += (-keys.y * ORBIT[1] - this.orbit.pitch) * ease
+    if (!keys.x && Math.abs(this.orbit.yaw) < 0.01) this.orbit.yaw = 0
+    if (!keys.y && Math.abs(this.orbit.pitch) < 0.01) this.orbit.pitch = 0
+    const orbit = { yaw: this.orbit.yaw * dt, pitch: this.orbit.pitch * dt }
     if (mode !== 'drone' || this.drone.altitude() < 250) this.physics.follow(this.position)
 
     let lost = false
@@ -265,7 +274,7 @@ export class Player {
     this.car.draw()
 
     if (mode === 'drone') {
-      this.drone.update(dt, input, look)
+      this.drone.update(dt, input, look, orbit)
       this.updatePosition()
       return
     }
@@ -277,7 +286,7 @@ export class Player {
     }
     if (this.gettingOut && Math.abs(this.car.speed) < 1.5) this.go('walk')
     this.updatePosition()
-    this.follow(dt, look)
+    this.follow(dt, { yaw: look.yaw + orbit.yaw, pitch: look.pitch + orbit.pitch, wheel: look.wheel })
   }
 
   /** Land running, wherever the feet came down. */

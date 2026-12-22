@@ -18,10 +18,10 @@ const DESTINATIONS: [string, number, number, number, number, number][] = [
 
 const NAMES: Record<Mode, string> = { walk: 'Walk', drive: 'Drive', glide: 'Paraglide', drone: 'Drone' }
 const HELP: Record<Mode, string> = {
-  walk: 'WASD to walk · Shift run · Space jump · Click to look with the mouse, Esc to release',
-  drive: 'W / S go and brake · A / D steer · Space handbrake · F get out · R back to the road',
-  glide: 'A / D turn · W faster · S slower · Space come down · Circle under the kites, or fly along the hills, to climb',
-  drone: 'Drag to look · WASD to fly · E / Q up and down · Shift faster',
+  walk: 'Arrows to walk · WASD orbit · Shift run · Space jump · Click to look with the mouse, Esc to release',
+  drive: 'Arrows to go, brake and steer · WASD orbit · Space handbrake · F get out · R back to the road',
+  glide: '← / → turn · ↑ faster · ↓ slower · WASD orbit · Space come down · Circle under the kites, or fly along the hills, to climb',
+  drone: 'Drag to look · Arrows to fly · WASD orbit · E / Q up and down · Shift faster',
 }
 
 const $ = (id: string) => document.getElementById(id)!

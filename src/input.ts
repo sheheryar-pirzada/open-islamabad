@@ -70,16 +70,24 @@ export class Input {
     return this.pointers.size > 0
   }
 
-  /** x is right, y is forward, each from -1 to 1. */
+  /** The arrow keys or a thumb. x is right, y is forward, each from -1 to 1. */
   move(): { x: number; y: number } {
-    let x = Number(this.held('KeyD', 'ArrowRight')) - Number(this.held('KeyA', 'ArrowLeft'))
-    let y = Number(this.held('KeyW', 'ArrowUp')) - Number(this.held('KeyS', 'ArrowDown'))
+    let x = Number(this.held('ArrowRight')) - Number(this.held('ArrowLeft'))
+    let y = Number(this.held('ArrowUp')) - Number(this.held('ArrowDown'))
     for (const p of this.pointers.values()) {
       if (!p.moves) continue
       x += (p.x - p.x0) / STICK
       y -= (p.y - p.y0) / STICK
     }
     return { x: THREE.MathUtils.clamp(x, -1, 1), y: THREE.MathUtils.clamp(y, -1, 1) }
+  }
+
+  /** WASD, which take the camera round what it looks at. x is to its right, y is up. */
+  orbit(): { x: number; y: number } {
+    return {
+      x: Number(this.held('KeyD')) - Number(this.held('KeyA')),
+      y: Number(this.held('KeyW')) - Number(this.held('KeyS')),
+    }
   }
 
   /** How far the view has been turned and the wheel rolled since the last call. */
