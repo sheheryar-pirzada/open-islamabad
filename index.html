@@ -33,12 +33,39 @@
       </div>
     </div>
     <div id="hud-right">
-      <nav id="destinations" aria-label="Fly to">
-        <p class="dest-title">Fly to</p>
-      </nav>
-      <nav id="modes" aria-label="Get around by">
-        <p class="dest-title">Get around</p>
-      </nav>
+      <div class="hud-sheet" data-sheet="fly">
+        <nav id="destinations" aria-label="Fly to">
+          <button type="button" class="hud-fab" aria-expanded="false" aria-controls="destinations" aria-label="Fly to">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 21s6.5-5.2 6.5-10.2A6.5 6.5 0 0 0 5.5 10.8C5.5 15.8 12 21 12 21Z" />
+              <circle cx="12" cy="10.6" r="2.3" />
+            </svg>
+          </button>
+          <div class="hud-panel-body" inert>
+            <div class="hud-panel-head">
+              <p class="dest-title">Fly to</p>
+              <button type="button" class="hud-fold" aria-label="Hide fly to">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg>
+              </button>
+            </div>
+          </div>
+        </nav>
+      </div>
+      <div class="hud-sheet" data-sheet="around">
+        <nav id="modes" aria-label="Get around by">
+          <button type="button" class="hud-fab" aria-expanded="false" aria-controls="modes" aria-label="Get around">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="6" height="6" rx="1.2"/><path d="M9 12H5M15 12h4M12 9V5M12 15v4"/><circle cx="5" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+          </button>
+          <div class="hud-panel-body" inert>
+            <div class="hud-panel-head">
+              <p class="dest-title">Get around</p>
+              <button type="button" class="hud-fold" aria-label="Hide get around">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg>
+              </button>
+            </div>
+          </div>
+        </nav>
+      </div>
     </div>
     <button id="action"></button>
     <p id="help"></p>

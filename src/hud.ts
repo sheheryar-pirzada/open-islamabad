@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import type { Drone } from './drone.ts'
 import { MODES, type Mode, type Player } from './player.ts'
+import type { Prefs } from './store.ts'
 import type { World } from './world.ts'
 
 /** name, latitude, longitude, viewing distance, height, compass bearing to view from */
@@ -71,12 +72,17 @@ export class Hud {
   private camera: THREE.PerspectiveCamera
   private player: Player
   private shown = true
+  private prefs: Prefs
+  private onPrefs: (prefs: Prefs) => void
   private named: World['info']['places']
 
-  constructor(world: World, drone: Drone, player: Player) {
+  constructor(world: World, drone: Drone, player: Player, prefs: Prefs, onPrefs: (prefs: Prefs) => void) {
     this.world = world
     this.camera = drone.camera
     this.player = player
+    this.prefs = { ...prefs }
+    this.onPrefs = onPrefs
+    this.shown = prefs.labels
     for (const [name, lat, lon, distance, height, from] of DESTINATIONS) {
       const [x, z] = world.fromLatLon(lat, lon)
       const button = document.createElement('button')
@@ -88,7 +94,7 @@ export class Hud {
         button.blur()
         player.visit(drone.viewOf(x, z, distance, height, from))
       }
-      $('destinations').append(button)
+      $('destinations').querySelector('.hud-panel-body')!.append(button)
       this.add(name, x, z, 60, true)
     }
     const sector = /^[D-I][- ]\d+$/
@@ -96,20 +102,18 @@ export class Hud {
       if (sector.test(name)) this.add(name.replace(' ', '-'), x, z, 40, false)
     }
     this.named = world.info.places.filter(([, kind]) => !['city', 'locality', 'square'].includes(kind))
-    for (const [key, mode] of Object.entries(MODES)) {
+    for (const mode of Object.values(MODES)) {
       const button = document.createElement('button')
-      const hint = document.createElement('kbd')
-      hint.textContent = key.slice(-1)
       button.dataset.mode = mode
       button.innerHTML = MODE_ICONS[mode]
       const label = document.createElement('span')
       label.textContent = NAMES[mode]
-      button.append(label, hint)
+      button.append(label)
       button.onclick = () => {
         button.blur()
         player.go(mode)
       }
-      $('modes').append(button)
+      $('modes').querySelector('.hud-panel-body')!.append(button)
     }
     $('action').onclick = () => {
       $('action').blur()
@@ -117,16 +121,78 @@ export class Hud {
     }
     player.onMode = (mode) => this.showMode(mode)
     this.showMode(player.mode)
+    this.bindSheets()
     addEventListener('keydown', (e) => {
-      if (e.code === 'KeyL' && !e.repeat) this.shown = !this.shown
+      if (e.code === 'KeyL' && !e.repeat) {
+        this.shown = !this.shown
+        this.prefs.labels = this.shown
+        this.onPrefs({ ...this.prefs })
+      }
     })
   }
 
   private showMode(mode: Mode) {
-    for (const button of $('modes').querySelectorAll('button')) {
-      button.setAttribute('aria-pressed', String(button.dataset.mode === mode))
+    for (const button of $('modes').querySelectorAll('button[data-mode]')) {
+      button.setAttribute('aria-pressed', String((button as HTMLButtonElement).dataset.mode === mode))
     }
+    const fab = $('modes').querySelector('.hud-fab')
+    if (fab) fab.innerHTML = MODE_ICONS[mode]
     $('help').textContent = `${HELP[mode]} · L labels`
+  }
+
+  private bindSheets() {
+    const sheets = [...document.querySelectorAll<HTMLElement>('.hud-sheet')]
+    const setOpen = (sheet: HTMLElement, open: boolean) => {
+      const fab = sheet.querySelector<HTMLButtonElement>('.hud-fab')!
+      const body = sheet.querySelector<HTMLElement>('.hud-panel-body')!
+      if (open) sheet.style.setProperty('--panel-h', `${body.offsetHeight}px`)
+      sheet.classList.toggle('open', open)
+      fab.setAttribute('aria-expanded', String(open))
+      fab.toggleAttribute('inert', open)
+      body.toggleAttribute('inert', !open)
+    }
+    const closeAll = (except?: HTMLElement) => {
+      for (const sheet of sheets) if (sheet !== except && sheet.classList.contains('open')) setOpen(sheet, false)
+    }
+    for (const sheet of sheets) {
+      const fab = sheet.querySelector<HTMLButtonElement>('.hud-fab')!
+      const fold = sheet.querySelector<HTMLButtonElement>('.hud-fold')!
+      fab.onclick = () => {
+        fab.blur()
+        const open = !sheet.classList.contains('open')
+        if (open) closeAll(sheet)
+        setOpen(sheet, open)
+      }
+      fold.onclick = () => {
+        fold.blur()
+        setOpen(sheet, false)
+        fab.focus()
+      }
+    }
+    for (const button of $('destinations').querySelectorAll<HTMLButtonElement>('.hud-panel-body > button')) {
+      const visit = button.onclick
+      button.onclick = (event) => {
+        visit?.call(button, event)
+        const sheet = button.closest<HTMLElement>('.hud-sheet')
+        if (sheet) setOpen(sheet, false)
+      }
+    }
+    addEventListener('pointerdown', (event) => {
+      if (!(event.target instanceof Node) || $('hud-right').contains(event.target)) return
+      closeAll()
+    })
+    addEventListener('keydown', (event) => {
+      if (event.code === 'Escape') closeAll()
+    })
+    const remeasure = () => {
+      for (const sheet of sheets) {
+        if (!sheet.classList.contains('open')) continue
+        const body = sheet.querySelector<HTMLElement>('.hud-panel-body')!
+        sheet.style.setProperty('--panel-h', `${body.offsetHeight}px`)
+      }
+    }
+    addEventListener('resize', remeasure)
+    document.fonts?.ready.then(remeasure)
   }
 
   private add(name: string, x: number, z: number, lift: number, landmark: boolean) {

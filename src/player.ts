@@ -86,6 +86,32 @@ export class Player {
     this.drone.flyTo(view)
   }
 
+  /** Where the player is looking, for saving a visit. */
+  view(): { yaw: number; pitch: number } {
+    if (this.mode === 'drone') return { yaw: this.drone.yaw, pitch: this.drone.pitch }
+    return { yaw: this.yaw, pitch: this.pitch }
+  }
+
+  /** Put the player back where a previous visit left off. */
+  restore(place: { mode: Mode; x: number; y: number; z: number; yaw: number; pitch: number }) {
+    const { mode, x, y, z, yaw, pitch } = place
+    this.drone.jump({ position: new THREE.Vector3(x, y, z), yaw, pitch })
+    if (mode === 'drone') {
+      this.updatePosition()
+      return
+    }
+    if (mode === 'walk') this.walker.start(this.openSpot(x, z), yaw)
+    else if (mode === 'drive') {
+      this.physics.ensure(new THREE.Vector3(x, y, z))
+      this.car.place(x, z, yaw)
+    } else this.glider.start(new THREE.Vector3(x, Math.max(y, this.world.ground(x, z) + 8), z), yaw, 12)
+    this.enter(mode, yaw)
+    this.yaw = yaw
+    this.pitch = pitch
+    this.blend = null
+    this.updatePosition()
+  }
+
   go(mode: Mode) {
     const from = this.mode
     if (mode === from) {

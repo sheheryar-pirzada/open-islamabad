@@ -8,6 +8,7 @@ import { Drone } from './drone.ts'
 import { Kites } from './glider.ts'
 import { Grass } from './ground.ts'
 import { Hud, setStatus } from './hud.ts'
+import { store } from './store.ts'
 import { Input } from './input.ts'
 import { blow, loadKit } from './kit.ts'
 import { MetroStation } from './metro.ts'
@@ -57,17 +58,32 @@ async function start() {
   const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds)
   const kites = new Kites(world)
   scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, tunnels, player.group, kites.mesh, dressing.group, grass.mesh, traffic.group)
-  const hud = new Hud(world, drone, player)
+  const saved = store.load()
+  const hud = new Hud(world, drone, player, saved.prefs, (prefs) => store.savePrefs(prefs))
 
   // Start above Blue Area, looking up the avenue to the mosque and the hills.
   // ?at=x,z,height,yaw,pitch opens a particular view instead.
+  // Otherwise resume the last visit.
   const at = new URLSearchParams(location.search).get('at')?.split(',').map(Number)
   if (at?.length === 5 && at.every(Number.isFinite)) {
     const [x, z, height, yaw, pitch] = at
     drone.jump({ position: new THREE.Vector3(x, world.ground(x, z) + height, z), yaw, pitch })
+  } else if (saved.last) {
+    player.restore(saved.last)
+    physics.follow(player.position)
   } else {
     drone.jump({ position: new THREE.Vector3(500, world.ground(500, 1500) + 520, 1500), yaw: 0.42, pitch: -0.16 })
   }
+
+  const remember = () => {
+    const { mode, position } = player
+    const { yaw, pitch } = player.view()
+    store.saveLast({ mode, x: position.x, y: position.y, z: position.z, yaw, pitch })
+  }
+  addEventListener('pagehide', remember)
+  addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') remember()
+  })
 
   const resize = () => {
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75))
@@ -111,6 +127,7 @@ async function start() {
     if (now > textDue) {
       textDue = now + 250
       hud.updateText()
+      remember()
     }
     renderer.render(scene, camera)
     state.frames++
