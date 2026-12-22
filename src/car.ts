@@ -11,6 +11,8 @@ const REVERSE = 8 // metres a second
 const PULL = 5.2 // newtons from the front wheels, at most, for each kilogram
 const DRAG = 0.62 // newtons of air resistance, times the speed squared
 const REST = 0.32
+const HIGHWAY = 80 / 3.6 // metres a second, on the largest roads
+const STREET = 60 / 3.6 // and on every other road, and off them
 
 /** How well tyres hold, where 1 is as much as the car weighs, and how much the surface drags. */
 const TARMAC = { dry: 1.12, wet: 0.72, drag: 0.013, rough: 0 }
@@ -34,6 +36,7 @@ export class Car {
   /** 0 on a road, 1 off it, and between the two while crossing the edge. */
   private off = 0
   private onEarth = false
+  private limit = STREET
   private ticks = 0
   private last = { p: new THREE.Vector3(), q: new THREE.Quaternion() }
   private now = { p: new THREE.Vector3(), q: new THREE.Quaternion() }
@@ -110,7 +113,10 @@ export class Car {
     const { x, y, brake } = controls ?? { x: 0, y: 0, brake: true }
     if (x || y) this.body.wakeUp() // the engine alone does not wake a resting car
     const pace = Math.abs(this.speed)
-    if (this.ticks++ % 8 === 0) this.onEarth = !this.city.onRoad(this.now.p.x, this.now.p.z, 2)
+    if (this.ticks++ % 8 === 0) {
+      this.onEarth = !this.city.onRoad(this.now.p.x, this.now.p.z, 2)
+      this.limit = this.roadLimit()
+    }
     this.off += (Number(this.onEarth) - this.off) * (1 - Math.exp(-STEP * 8))
     const mix = (of: 'dry' | 'wet' | 'drag' | 'rough') => THREE.MathUtils.lerp(TARMAC[of], EARTH[of], this.off)
     const grip = THREE.MathUtils.lerp(mix('dry'), mix('wet'), WET.value)
@@ -119,16 +125,19 @@ export class Car {
     this.steering += (-x * most - this.steering) * (1 - Math.exp(-STEP * 7))
     const against = y * this.speed < 0 && pace > 0.8
     const pull = Math.min(PULL * mass, power / Math.max(pace, 1), grip * mass * 9.81 * 0.5) * (y > 0 ? 1 : 0.7 * Math.max(0, 1 - (pace / REVERSE) ** 2))
-    const engine = against || brake ? 0 : -y * pull
+    // Ease off as the limit nears, and hold the engine once it is reached.
+    const room = THREE.MathUtils.clamp((this.limit - pace) / 1.2, 0, 1)
+    const engine = against || brake ? 0 : -y * pull * room
     const parked = !controls
     // Rolls to a stop against the engine, and then stays put on a hill.
     const idle = y || brake ? 0 : pace < 1 ? 14 : 1.2
+    const governor = pace > this.limit ? Math.min(42, 10 + (pace - this.limit) * 14) : 0
     for (let i = 0; i < 4; i++) {
       const front = i < 2
       this.wheels.setWheelEngineForce(i, front ? engine / 2 : 0)
       // The front does most of the braking. The handbrake only locks the back, which then steps out.
       const pedal = against ? Math.abs(y) * grip * (front ? 46 : 26) : 0 // as hard as the tyres allow
-      this.wheels.setWheelBrake(i, (parked ? 26 : Math.max(pedal, idle, brake && !front ? 45 * grip : 0)) * (mass / 1000))
+      this.wheels.setWheelBrake(i, (parked ? 26 : Math.max(pedal, idle, governor, brake && !front ? 45 * grip : 0)) * (mass / 1000))
       this.wheels.setWheelFrictionSlip(i, grip * (brake && !parked && !front && pace > 2 ? 0.62 : 1))
       if (i < 2) this.wheels.setWheelSteering(i, this.steering)
     }
@@ -156,6 +165,13 @@ export class Car {
     const v = this.body.linvel()
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.now.q)
     this.speed = forward.x * v.x + forward.y * v.y + forward.z * v.z
+    if (Math.abs(this.speed) > this.limit) {
+      // Come down to the limit rather than snapping, as when leaving a highway for a street.
+      const pace = Math.max(this.limit, Math.abs(this.speed) - 16 * STEP)
+      const scale = pace / Math.abs(this.speed)
+      this.body.setLinvel({ x: v.x * scale, y: v.y, z: v.z * scale }, true)
+      this.speed *= scale
+    }
     this.yaw = Math.atan2(-forward.x, -forward.z)
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.now.q)
     this.stuck = up.y < 0.35 && Math.hypot(v.x, v.y, v.z) < 2 ? this.stuck + STEP : 0
@@ -178,4 +194,32 @@ export class Car {
     })
     this.model.steer(this.steering)
   }
+
+  /** 80 km/h on a highway, 60 on any other road or off it. */
+  private roadLimit() {
+    const { x, y, z } = this.now.p
+    const raised = this.map.deck(x, z, y) !== null
+    let kind = 2
+    let best = Infinity
+    // A wide road can reach into a cell that its middle never enters.
+    const cells = new Set([[0, 0], [-7, -7], [7, -7], [-7, 7], [7, 7]].map(([dx, dz]) => this.city.cellAt(x + dx, z + dz)))
+    for (const cell of cells) {
+      for (const s of cell?.segments ?? []) {
+        if (s.kind > 2 || (raised ? !s.raised : s.raised)) continue
+        const d = away(x, z, s.ax, s.az, s.bx, s.bz)
+        if (d < s.width / 2 + 1.5 && d < best) {
+          best = d
+          kind = s.kind
+        }
+      }
+    }
+    return kind === 0 ? HIGHWAY : STREET
+  }
+}
+
+/** How far a point is from a stretch of road. */
+function away(x: number, z: number, ax: number, az: number, bx: number, bz: number) {
+  const [dx, dz] = [bx - ax, bz - az]
+  const t = THREE.MathUtils.clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1)
+  return Math.hypot(x - ax - dx * t, z - az - dz * t)
 }

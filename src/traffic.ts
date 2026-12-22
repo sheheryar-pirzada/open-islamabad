@@ -20,6 +20,7 @@ const CLOSE_UP = 75 // metres within which the full model is drawn
 const SOLID = 60
 const CEILING = 900 // too high up to see them
 const PACE = [16, 12.5, 8.5] // metres a second on each kind of road
+const LIMIT = [80 / 3.6, 60 / 3.6, 60 / 3.6] // and the most they may do there
 const BUSWAY = 7 // metres wide, which no other road of its kind is
 
 /** A model, with its axles, half the track, the wheels, and half its length and width, all in metres. */
@@ -486,6 +487,7 @@ export class Traffic {
     const { kind, width } = taxi.legs[0].segment
     let want = PACE[kind] * taxi.hurry * (width < 6 ? 0.75 : 1)
     want = Math.max(3.2, want * (1 - Math.min(bend, 1.2) * 0.72)) * (1 - 0.2 * WET.value) // slower in the wet
+    want = Math.min(want, LIMIT[kind] ?? LIMIT[2])
 
     const { hire } = taxi
     if (hire && !hire.wander) {
@@ -500,6 +502,7 @@ export class Traffic {
     const room = this.room(taxi, obstacles)
     want = Math.min(want, Math.max(0, (room - 1.6) * 0.9))
     taxi.speed += clamp(want - taxi.speed, (hire?.halt ? -3.2 : -9) * dt, 2.4 * dt)
+    taxi.speed = Math.min(taxi.speed, LIMIT[kind] ?? LIMIT[2])
     if (taxi.speed < 0.05 && want === 0) taxi.speed = 0
     taxi.waiting = taxi.waiting >= 100 ? 100 : taxi.speed < 0.3 ? taxi.waiting + dt : 0
 
