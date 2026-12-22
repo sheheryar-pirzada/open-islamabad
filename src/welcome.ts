@@ -321,7 +321,7 @@ class Mirror {
     this.renderer.setAnimationLoop((now) => {
       const dt = Math.min((now - last) / 1000, 0.1)
       last = now
-      this.draw(now / 1000, dt)
+      this.draw(dt)
     })
   }
 
@@ -330,7 +330,7 @@ class Mirror {
     this.close = close
   }
 
-  private draw(now: number, dt: number) {
+  private draw(dt: number) {
     const { clientWidth: w, clientHeight: h } = this.canvas
     if (!w || !h) return
     const scale = Math.min(devicePixelRatio, 2)
@@ -345,10 +345,7 @@ class Mirror {
     this.near += (Number(this.close) - this.near) * (still ? 1 : 1 - Math.exp(-dt * 6))
     this.spin *= Math.exp(-dt * 5)
     this.stand.rotation.y = this.turn
-    if (!still) {
-      this.person.group.position.y = Math.sin(now * 1.7) * 0.0015
-      this.person.group.rotation.y = Math.sin(now * 0.6) * 0.05
-    }
+    this.person.move(still ? 0 : dt, 0, false)
     const { lerp } = THREE.MathUtils
     // Far enough off that the figure fits, however narrow the screen.
     const [tall, wide] = [lerp(2.12, 0.62, this.near), lerp(0.95, 0.5, this.near)]
@@ -362,6 +359,7 @@ class Mirror {
   dispose() {
     this.drop.abort()
     this.renderer.setAnimationLoop(null)
+    this.person.dispose()
     this.scene.traverse((it) => {
       if (!(it instanceof THREE.Mesh)) return
       it.geometry.dispose()

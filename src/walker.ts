@@ -27,7 +27,6 @@ export class Walker {
   private controller: RAPIER.KinematicCharacterController
   private last = new THREE.Vector3()
   private now = new THREE.Vector3()
-  private phase = 0
   private air = 0
   private jump = 0
 
@@ -123,12 +122,10 @@ export class Walker {
   draw(dt: number) {
     this.position.lerpVectors(this.last, this.now, this.physics.alpha)
     const speed = Math.hypot(this.velocity.x, this.velocity.z)
-    this.phase += dt * (speed < 0.2 ? 0 : 5.2 + speed * 1.35)
     const { group } = this.person
     group.position.copy(this.position)
-    group.rotation.order = 'YXZ'
-    group.rotation.y = this.yaw
-    this.person.stride(this.phase, Math.min(speed / RUN, 1), this.air > 0.25)
+    group.rotation.set(0, this.yaw, 0, 'YXZ')
+    this.person.move(dt, speed, this.air > 0.25)
   }
 }
 
