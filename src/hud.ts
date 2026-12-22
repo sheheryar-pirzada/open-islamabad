@@ -37,6 +37,13 @@ const DEST_ICONS: Record<string, string> = {
   'Rawal Lake': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16c1.8 0 1.8-1.8 3.6-1.8S8.4 16 10.2 16s1.8-1.8 3.6-1.8 1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8"/><path d="M3 20c1.8 0 1.8-1.8 3.6-1.8S8.4 20 10.2 20s1.8-1.8 3.6-1.8 1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8"/><path d="M4 13c2.2-3.6 5-5.5 8-5.5S17.8 9.4 20 13"/></svg>',
 }
 
+const MODE_ICONS: Record<Mode, string> = {
+  walk: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="5" r="2"/><path d="M8 21l2.2-6.2L8 12.5 10.5 9H14l2 3.5 3 1.5"/><path d="m10.2 14.8 3.3 1.4L16 21"/></svg>',
+  drive: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16h16v-3.2L17.5 9H6.5L4 12.8V16Z"/><path d="M7 16v2M17 16v2"/><circle cx="7.5" cy="16" r="1.4"/><circle cx="16.5" cy="16" r="1.4"/><path d="M7 12.2h10"/></svg>',
+  glide: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.5c4-5.2 15-5.2 19 0"/><path d="M4.5 10 12 14.2 19.5 10"/><circle cx="12" cy="16.6" r="1.5"/><path d="M12 18.1V21"/></svg>',
+  drone: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="6" height="6" rx="1.2"/><path d="M9 12H5M15 12h4M12 9V5M12 15v4"/><circle cx="5" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="12" cy="19" r="2"/></svg>',
+}
+
 const ICONS = {
   height: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5"/><path d="m7.5 9.5 4.5-4.5 4.5 4.5"/><path d="M5 20h14"/></svg>',
   sea: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5c1.8 0 1.8-1.8 3.6-1.8S8.4 9.5 10.2 9.5s1.8-1.8 3.6-1.8 1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8"/><path d="M3 15c1.8 0 1.8-1.8 3.6-1.8S8.4 15 10.2 15s1.8-1.8 3.6-1.8 1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8"/><path d="M3 20.5c1.8 0 1.8-1.8 3.6-1.8s1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8 1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8"/></svg>',
@@ -94,7 +101,10 @@ export class Hud {
       const hint = document.createElement('kbd')
       hint.textContent = key.slice(-1)
       button.dataset.mode = mode
-      button.append(hint, NAMES[mode])
+      button.innerHTML = MODE_ICONS[mode]
+      const label = document.createElement('span')
+      label.textContent = NAMES[mode]
+      button.append(label, hint)
       button.onclick = () => {
         button.blur()
         player.go(mode)

@@ -70,9 +70,13 @@ p { margin: 0; }
 .chip { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .chip svg { width: 18px; height: 18px; flex: none; fill: none; stroke: #f4f7f2; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .chip svg .fill { fill: #f4f7f2; stroke: none; }
-#destinations {
-  position: fixed; right: 16px; top: 16px; display: flex; flex-direction: column; gap: 4px;
-  width: 228px; padding: 12px 10px 10px; overflow: hidden;
+#hud-right {
+  position: fixed; right: 16px; top: 16px; display: flex; flex-direction: column; gap: 10px;
+  width: 228px;
+}
+#destinations, #modes {
+  position: relative; display: flex; flex-direction: column; gap: 4px;
+  width: 100%; padding: 12px 10px 10px; overflow: hidden;
   background:
     linear-gradient(180deg, #ffffff4a 0%, #ffffff14 42%, #06351c1f 100%),
     linear-gradient(180deg, #1a9a5273 0%, #0f7a407d 48%, #0b64348a 100%);
@@ -85,11 +89,11 @@ p { margin: 0; }
   -webkit-backdrop-filter: blur(22px) saturate(1.45);
   backdrop-filter: blur(22px) saturate(1.45);
 }
-#destinations::before {
+#destinations::before, #modes::before {
   content: ""; position: absolute; inset: 6px; border: 1.5px solid #f4f7f2d0;
   border-radius: 9px; pointer-events: none;
 }
-#destinations::after {
+#destinations::after, #modes::after {
   content: ""; position: absolute; inset: 0; border-radius: 11px; pointer-events: none;
   background:
     linear-gradient(115deg, #ffffff3d 0%, transparent 36%, transparent 70%, #00000014 100%),
@@ -104,31 +108,41 @@ p { margin: 0; }
   letter-spacing: .16em; text-transform: uppercase; color: #f7faf6;
   text-shadow: 0 1px 2px #06351c99;
 }
-#destinations button {
+#destinations button, #modes button {
   position: relative; z-index: 1; display: flex; align-items: center; gap: 10px;
   width: 100%; margin: 0; padding: 8px 10px; text-align: left; cursor: pointer;
   font: 600 14px/1.2 Barlow, sans-serif; color: #f7faf6;
   background: #ffffff14; border: 1px solid transparent; border-radius: 8px;
   text-shadow: 0 1px 2px #06351c80;
 }
-#destinations button svg {
+#destinations button svg, #modes button svg {
   width: 18px; height: 18px; flex: none; fill: none; stroke: #f4f7f2;
   stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
 }
-#destinations button:hover, #destinations button:focus-visible {
+#destinations button:hover, #destinations button:focus-visible,
+#modes button:hover, #modes button:focus-visible {
   background: #ffffff2e; border-color: #f4f7f2aa;
 }
-#modes button, #action {
+#action {
   font: inherit; color: #fff; background: #1f2a30b8; border: 0; border-radius: 6px;
   padding: 7px 12px; text-align: left; cursor: pointer;
 }
-#modes button:hover, #action:hover { background: #1f2a30f0; }
+#action:hover { background: #1f2a30f0; }
 button:focus-visible { outline: 2px solid #ffe9b8; }
-#destinations button:focus-visible { outline: 2px solid #f4f7f2; outline-offset: 1px; }
-#modes { position: fixed; left: 50%; bottom: 62px; transform: translateX(-50%); display: flex; gap: 6px; }
-#modes button[aria-pressed="true"] { background: #ffe9b8; color: #1f2a30; }
-#modes kbd { font: inherit; font-size: 11px; opacity: .65; margin-right: 6px; }
-#action { position: fixed; left: 50%; bottom: 112px; transform: translateX(-50%); }
+#destinations button:focus-visible, #modes button:focus-visible { outline: 2px solid #f4f7f2; outline-offset: 1px; }
+#modes {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px;
+}
+#modes .dest-title { grid-column: 1 / -1; }
+#modes button { padding: 8px 8px; gap: 6px; }
+#modes button span { flex: 1; }
+#modes button[aria-pressed="true"] {
+  background: #f4f7f2; color: #0b6434; text-shadow: none; border-color: #f4f7f2;
+}
+#modes button[aria-pressed="true"] svg { stroke: #0b6434; }
+#modes kbd { font: inherit; font-size: 11px; opacity: .7; margin-left: auto; }
+#modes button[aria-pressed="true"] kbd { opacity: .8; }
+#action { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); }
 #action:empty { display: none; }
 #help { position: fixed; left: 20px; bottom: 34px; text-shadow: 0 1px 4px #000a; pointer-events: none; }
 #credits { position: fixed; left: 20px; right: 20px; bottom: 8px; font-size: 10px; text-shadow: 0 1px 3px #000c; }
@@ -145,13 +159,15 @@ button:focus-visible { outline: 2px solid #ffe9b8; }
   .sign-place .icon.pin { width: 24px; height: 24px; }
   #place { font-size: 32px; }
   .sign-meta { font-size: 14px; }
-  #destinations {
-    left: 12px; right: 12px; top: auto; bottom: 108px; width: auto;
-    flex-direction: row; overflow-x: auto; padding: 8px;
+  #hud-right {
+    left: 12px; right: 12px; top: auto; bottom: 52px; width: auto;
   }
-  #destinations::before, .dest-title { display: none; }
-  #destinations button { width: auto; white-space: nowrap; flex: none; }
-  #modes { bottom: 58px; }
+  #destinations, #modes {
+    display: flex; flex-direction: row; overflow-x: auto; padding: 8px;
+  }
+  #destinations::before, #modes::before, .dest-title { display: none; }
+  #destinations button, #modes button { width: auto; white-space: nowrap; flex: none; }
+  #modes button span { flex: none; }
   #modes kbd, #help { display: none; }
-  #action { bottom: 180px; }
+  #action { bottom: 168px; }
 }
