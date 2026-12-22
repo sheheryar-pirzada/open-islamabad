@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { DAY, LAMPS, REFLECT, REFLECT_PARS } from './daylight.ts'
+import { covers, local, type Plot, type Shape } from './keepout.ts'
 import type { Grounds } from './scenery.ts'
 
 const THIN = 700 // metres beyond which railings are too fine to draw
@@ -9,13 +10,15 @@ const THIN = 700 // metres beyond which railings are too fine to draw
 /** In the Blender file, x is right and y is forward for someone looking out of the front. */
 export abstract class Landmark implements Grounds {
   group = new THREE.Group()
-  private facing: THREE.Vector2
+  /** Its grounds, as plain data. */
+  plot: Plot
 
-  /** `facing` is the way the front looks, east and south. `finish` can change how a surface is drawn. */
-  protected constructor(scene: THREE.Group, position: THREE.Vector3, facing: THREE.Vector2, anisotropy: number,
+  /** `facing` is the way the front looks, east and south, and `shape` that of its grounds. `finish` can change how a surface is drawn. */
+  protected constructor(scene: THREE.Group, position: THREE.Vector3, facing: THREE.Vector2, shape: Shape, anisotropy: number,
     finish: (material: THREE.MeshLambertMaterial, name: string) => void) {
     const { group } = this
-    this.facing = facing.clone().normalize()
+    const { x, y } = facing.clone().normalize()
+    this.plot = { x: position.x, z: position.z, facing: [x, y], shape }
     group.position.copy(position)
     group.rotation.y = Math.atan2(-facing.x, -facing.y)
     scene.updateMatrixWorld(true)
@@ -56,12 +59,13 @@ export abstract class Landmark implements Grounds {
   }
 
   protected local(x: number, z: number): [right: number, forward: number] {
-    const [dx, dz] = [x - this.group.position.x, z - this.group.position.z]
-    const { facing } = this
-    return [dz * facing.x - dx * facing.y, dx * facing.x + dz * facing.y]
+    return local(this.plot, x, z)
   }
 
-  abstract contains(x: number, z: number): boolean
+  contains(x: number, z: number): boolean {
+    return covers(this.plot.shape, ...this.local(x, z))
+  }
+
   abstract roofed(x: number, z: number): boolean
 }
 

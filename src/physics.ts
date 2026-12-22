@@ -33,7 +33,8 @@ export class Physics {
   dressing: Dressing | null = null
   private map: World
   private city: City
-  private chunks = new Map<string, { body: RAPIER.RigidBody; complete: boolean }>()
+  /** `stage` is 0 for the ground alone, 1 with buildings, and 2 with trees and garden walls too. */
+  private chunks = new Map<string, { body: RAPIER.RigidBody; stage: number }>()
   private spare = 0
 
   private constructor(map: World, city: City) {
@@ -84,6 +85,7 @@ export class Physics {
   /** Make the immediate surroundings of `p` solid right now, before something is put there. */
   ensure(p: THREE.Vector3) {
     if (Math.hypot(p.x - this.origin.x, p.z - this.origin.z) > REBASE) this.rebase(p)
+    for (const u of [-1, 0, 1]) for (const v of [-1, 0, 1]) this.dressing?.patches(p.x + u * CELL, p.z + v * CELL) // which works them out
     this.load(p, 1, Infinity)
     // New colliders can only be found by rays after a step, so take a negligible one.
     this.sim.timestep = 1e-6
@@ -165,18 +167,19 @@ export class Physics {
         for (let i = ci - ring; i <= ci + ring; i++) {
           if (Math.max(Math.abs(i - ci), Math.abs(j - cj)) !== ring) continue
           const old = this.chunks.get(`${i},${j}`)
-          if (old?.complete) continue
-          const ready = !!this.city.tileAt(x0 + (i + 0.5) * CELL, z0 + (j + 0.5) * CELL)?.data
-          if (old && !ready) continue // ground only, until the buildings arrive
+          if (old?.stage === 2) continue
+          const [x, z] = [x0 + (i + 0.5) * CELL, z0 + (j + 0.5) * CELL]
+          const stage = !this.city.tileAt(x, z)?.data ? 0 : this.dressing && !this.dressing.planned(x, z) ? 1 : 2
+          if (old && stage <= old.stage) continue // until there is more to add
           if (old) this.sim.removeRigidBody(old.body)
-          this.chunks.set(`${i},${j}`, { body: this.build(i, j), complete: ready })
+          this.chunks.set(`${i},${j}`, { body: this.build(i, j, stage), stage })
           if (--most <= 0) return
         }
       }
     }
   }
 
-  private build(ci: number, cj: number): RAPIER.RigidBody {
+  private build(ci: number, cj: number, stage: number): RAPIER.RigidBody {
     const { x0, z0, cell } = this.map.info
     const centre = new THREE.Vector3(x0 + (ci + 0.5) * CELL, 0, z0 + (cj + 0.5) * CELL)
     const body = this.fixed(centre)
@@ -210,7 +213,7 @@ export class Physics {
           .setTranslation(x + ox, (top + base) / 2, z + oz).setRotation(turn(angle))
           .setCollisionGroups(GROUPS.solid).setFriction(0.3), body)
     }
-    for (const { x, z, w, d, angle, base, height } of this.dressing?.solids(ci, cj) ?? []) {
+    for (const { x, z, w, d, angle, base, height } of (stage === 2 && this.dressing?.solids(ci, cj)) || []) {
       this.sim.createCollider(
         (d ? RAPIER.ColliderDesc.cuboid(w / 2, height / 2, d / 2) : RAPIER.ColliderDesc.cylinder(height / 2, w))
           .setTranslation(x - centre.x, base + height / 2, z - centre.z).setRotation(turn(angle))

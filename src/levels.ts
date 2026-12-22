@@ -1,0 +1,157 @@
+/**
+ * Level roads on hillsides. The terrain is far coarser than a road, so a road laid on it tilts
+ * with the hill. Here the ground near each hill road is worked out again on a finer grid, dug
+ * away above the road and built up below it. World.ground, physics and the picture all use it.
+ */
+import * as THREE from 'three'
+import { CELL, type Parcel, type Segment, type Survey } from './survey.ts'
+import type { World } from './world.ts'
+
+export const N = 48 // squares along a side of a cell. They fit exactly inside the terrain's own triangles.
+export const SQUARE = CELL / N
+const REACH = 15 // metres beyond a road that digging and filling can spread
+const BANK = 1 // steepest side of a cutting, as rise over run
+const PIECE = 8 // metres of road worked out at a time
+const KEEP = 1200 // cells to remember
+
+interface Piece { ax: number; az: number; bx: number; bz: number; half: number; ha: number; hb: number; ka: number; kb: number }
+
+export class Levels {
+  protected world: World
+  private survey: Survey
+  private cells = new Map<number, Float32Array | null>()
+
+  constructor(world: World, survey: Survey) {
+    this.world = world
+    this.survey = survey
+    world.benches = this
+  }
+
+  /** Ground height where there is a hill road nearby, otherwise null. */
+  height(x: number, z: number): number | null {
+    const { x0, z0 } = this.world.info
+    const [ci, cj] = [Math.floor((x - x0) / CELL), Math.floor((z - z0) / CELL)]
+    const grid = this.grid(ci, cj)
+    if (!grid) return null
+    const u = Math.min(Math.max((x - x0 - ci * CELL) / SQUARE, 0), N - 1e-6)
+    const v = Math.min(Math.max((z - z0 - cj * CELL) / SQUARE, 0), N - 1e-6)
+    const [i, j] = [Math.floor(u), Math.floor(v)]
+    const [a, b, k] = [u - i, v - j, j * (N + 1) + i]
+    const [h10, h01] = [grid[k + 1], grid[k + N + 1]]
+    if (a + b <= 1) return grid[k] + (h10 - grid[k]) * a + (h01 - grid[k]) * b
+    const h = grid[k + N + 2]
+    return h + (h01 - h) * (1 - a) + (h10 - h) * (1 - b)
+  }
+
+  /** The reshaped ground of a cell as triangles about its centre, or null if it is untouched. */
+  solid(ci: number, cj: number): { points: Float32Array; index: Uint32Array } | null {
+    const grid = this.grid(ci, cj)
+    if (!grid) return null
+    const points = new Float32Array(grid.length * 3)
+    grid.forEach((h, k) => points.set([((k % (N + 1)) - N / 2) * SQUARE, h, (Math.floor(k / (N + 1)) - N / 2) * SQUARE], k * 3))
+    return { points, index: SOLID_INDEX }
+  }
+
+  protected grid(ci: number, cj: number): Float32Array | null {
+    const key = cj * 4096 + ci
+    const known = this.cells.get(key)
+    if (known !== undefined) return known
+    const { x0, z0 } = this.world.info
+    const tile = this.survey.tileAt(x0 + (ci + 0.5) * CELL, z0 + (cj + 0.5) * CELL)
+    if (!tile?.data) return null // not remembered, as the roads are still to come
+    if (this.cells.size > KEEP) this.cells.clear()
+    const grid = this.shape(tile, ci, cj)
+    this.cells.set(key, grid)
+    return grid
+  }
+
+  private shape(tile: Parcel, ci: number, cj: number): Float32Array | null {
+    const { world } = this
+    const { x0, z0 } = world.info
+    const [left, top] = [x0 + ci * CELL, z0 + cj * CELL]
+    const pieces = this.pieces(tile, ci, cj, left, top)
+    if (!pieces.length) return null
+    const w = N + 1
+    const grid = new Float32Array(w * w)
+    const weights = new Float32Array(w * w)
+    const sums = new Float32Array(w * w)
+    for (let k = 0; k < grid.length; k++) grid[k] = world.bed(left + (k % w) * SQUARE, top + Math.floor(k / w) * SQUARE)
+    for (const { ax, az, bx, bz, half, ha, hb, ka, kb } of pieces) {
+      const reach = half + REACH
+      const from = (a: number, b: number, o: number) => Math.max(0, Math.ceil((Math.min(a, b) - reach - o) / SQUARE))
+      const to = (a: number, b: number, o: number) => Math.min(N, Math.floor((Math.max(a, b) + reach - o) / SQUARE))
+      const [dx, dz] = [bx - ax, bz - az]
+      const square = dx * dx + dz * dz || 1
+      for (let j = from(az, bz, top); j <= to(az, bz, top); j++) {
+        for (let i = from(ax, bx, left); i <= to(ax, bx, left); i++) {
+          const [px, pz] = [left + i * SQUARE - ax, top + j * SQUARE - az]
+          const t = Math.min(Math.max((px * dx + pz * dz) / square, 0), 1)
+          const d = Math.hypot(px - dx * t, pz - dz * t)
+          if (d >= reach) continue
+          const out = Math.max(d - half, 0)
+          const k = j * w + i
+          const road = ha + (hb - ha) * t
+          const cut = Math.min(Math.max(grid[k], road - out * BANK), road + out * BANK)
+          // The closest road decides, and its effect fades out before the limit.
+          const near = Math.max(d / half, 0.15)
+          const weight = ((1 - out / REACH) / (near * near)) ** 2
+          weights[k] += weight
+          sums[k] += weight * (cut - grid[k]) * (ka + (kb - ka) * t)
+        }
+      }
+    }
+    for (let k = 0; k < grid.length; k++) grid[k] += sums[k] / (weights[k] + 0.004)
+    return grid
+  }
+
+  /** Short lengths of road near a cell, with the height of each end and how much it needs levelling. */
+  private pieces(tile: Parcel, ci: number, cj: number, left: number, top: number): Piece[] {
+    const n = this.survey.tileSize / CELL
+    const [i0, j0] = [ci % n, cj % n]
+    const segments = new Set<Segment>()
+    for (let j = Math.max(j0 - 1, 0); j <= Math.min(j0 + 1, n - 1); j++) {
+      for (let i = Math.max(i0 - 1, 0); i <= Math.min(i0 + 1, n - 1); i++) {
+        for (const segment of tile.cell(i, j).segments) if (segment.kind < 3) segments.add(segment)
+      }
+    }
+    const pieces: Piece[] = []
+    for (const { ax, az, bx, bz, width } of segments) {
+      const half = width / 2 + 2.3
+      const reach = half + REACH
+      const count = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / PIECE))
+      let last: { t: number; h: number; k: number } | null = null
+      for (let s = 0; s < count; s++) {
+        const [t, u] = [s / count, (s + 1) / count]
+        const [px, pz, qx, qz] = [ax + (bx - ax) * t, az + (bz - az) * t, ax + (bx - ax) * u, az + (bz - az) * u]
+        if (Math.max(px, qx) < left - reach || Math.min(px, qx) > left + CELL + reach ||
+          Math.max(pz, qz) < top - reach || Math.min(pz, qz) > top + CELL + reach) continue
+        const a: { t: number; h: number; k: number } = last?.t === s ? last : { t: s, ...this.line(px, pz) }
+        const b = { t: s + 1, ...this.line(qx, qz) }
+        last = b
+        if (a.k || b.k) pieces.push({ ax: px, az: pz, bx: qx, bz: qz, half, ha: a.h, hb: b.h, ka: a.k, kb: b.k })
+      }
+    }
+    return pieces
+  }
+
+  /** The height of a road through a point. It depends on nothing else, so that roads always meet. */
+  private line(x: number, z: number): { h: number; k: number } {
+    const g = (dx: number, dz: number) => this.world.bed(x + dx, z + dz)
+    const middle = g(0, 0)
+    // The steepest way off, rather than the slope across, which is nothing on top of a ridge.
+    const steepest = Math.max(...[g(20, 0), g(-20, 0), g(0, 20), g(0, -20), g(14, 14), g(-14, -14), g(14, -14), g(-14, 14)]
+      .map((h) => Math.abs(h - middle))) / 20
+    return {
+      h: (2 * middle + g(9, 0) + g(-9, 0) + g(0, 9) + g(0, -9) + g(6, 6) + g(-6, -6) + g(6, -6) + g(-6, 6)) / 10,
+      k: THREE.MathUtils.smoothstep(steepest, 0.05, 0.11),
+    }
+  }
+}
+
+export const SOLID_INDEX = new Uint32Array(N * N * 6)
+for (let j = 0, k = 0; j < N; j++) {
+  for (let i = 0; i < N; i++, k += 6) {
+    const a = j * (N + 1) + i
+    SOLID_INDEX.set([a, a + N + 1, a + 1, a + 1, a + N + 1, a + N + 2], k)
+  }
+}

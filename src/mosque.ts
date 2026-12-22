@@ -21,7 +21,7 @@ export class Mosque extends Landmark {
     const [x, z] = world.info.landmarks['Faisal Mosque'].centre
     const [right, forward] = HALL
     const position = new THREE.Vector3(x + forward * FACING.x - right * FACING.y, FLOOR, z + forward * FACING.y + right * FACING.x)
-    super(scene, position, FACING, anisotropy, (material, name) => {
+    super(scene, position, FACING, { kind: 'mosque' }, anisotropy, (material, name) => {
       // The hall and the minarets are floodlit at night, and the courtyard catches some of it.
       const flood = { white: 0.62, panel: 0.75, roof: 0.6, bronze: 2, facade: 0.5, coffer: 0.4, terrace: 0.3, marble: 0.14, steps: 0.16, plinth: 0.2 }[name]
       if (flood) floodlight(material, flood, FLOOR, 76)
@@ -34,11 +34,6 @@ export class Mosque extends Landmark {
       Object.assign(material, { emissive, emissiveMap: material.map, emissiveIntensity: glow })
     })
     this.steps = { centre: this.place(15.5, 73, 0), half: new THREE.Vector3(104, 14, 143), angle: this.group.rotation.y }
-  }
-
-  contains(x: number, z: number): boolean {
-    const [right, forward] = this.local(x, z)
-    return (right > -89 && right < 84 && forward > -71 && forward < 217) || (right > 45 && right < 122 && forward > 92 && forward < 158)
   }
 
   roofed(x: number, z: number): boolean {

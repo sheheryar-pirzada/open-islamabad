@@ -7,6 +7,7 @@ import { Benches } from './benches.ts'
 import { Buses, loadRoute } from './buses.ts'
 import { Centaurus } from './centaurus.ts'
 import { Chat } from './chat.ts'
+import { Crew } from './crew.ts'
 import { HAZE } from './daylight.ts'
 import { Detail } from './detail.ts'
 import { Dressing } from './dressing.ts'
@@ -20,6 +21,7 @@ import { Hud, setStatus } from './hud.ts'
 import { store } from './store.ts'
 import { Input } from './input.ts'
 import { Jobs } from './jobs.ts'
+import { keptClear } from './keepout.ts'
 import { blow, loadKit } from './kit.ts'
 import { Line } from './line.ts'
 import { MetroStation } from './metro.ts'
@@ -30,6 +32,7 @@ import { Pace } from './pace.ts'
 import { Picture } from './picture.ts'
 import { Pedestrians, type Vehicle } from './pedestrians.ts'
 import { Physics } from './physics.ts'
+import { Planting } from './planting.ts'
 import { Player } from './player.ts'
 import { Rides } from './rides.ts'
 import { RoadNet } from './roads.ts'
@@ -47,12 +50,13 @@ import { World } from './world.ts'
 async function start() {
   const welcome = new Welcome()
   const canvas = document.querySelector<HTMLCanvasElement>('#view')!
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
+  // Phones draw straight to the screen. Elsewhere picture.ts smooths the edges, so the canvas need not.
+  const direct = matchMedia('(pointer: coarse)').matches
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: direct, powerPreference: 'high-performance' })
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.shadowMap.enabled = true
 
-  // Phones draw straight to the screen.
-  const picture = matchMedia('(pointer: coarse)').matches ? null : new Picture()
+  const picture = direct ? null : new Picture()
 
   const world = await World.load()
   const scene = new THREE.Scene()
@@ -61,6 +65,10 @@ async function start() {
   const drone = new Drone(world, camera)
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
   const city = new City(world, anisotropy)
+  const crew = Crew.start(world)
+  city.upload = (texture) => renderer.initTexture(texture)
+  city.onTile = (tile, map) => crew?.tell({ type: 'tile', tile: tile.index, map })
+  if (renderer.extensions.has('EXT_texture_compression_bptc')) city.packer = crew
   const benches = new Benches(world, city)
   const detail = new Detail(city, anisotropy)
   const sky = makeSky()
@@ -76,7 +84,10 @@ async function start() {
     roofed: (x, z) => modelled.some((it) => it.roofed(x, z)),
   }
   const buses = await Buses.load(world, physics, stations, await red)
-  const dressing = new Dressing(world, city, kit.shapes, kit.material, kit.lamp, (x, z) => grounds.contains(x, z) || buses.passes(x, z) || world.flyovers.some((it) => it.within(x, z, 0.5)), school.trees)
+  const plots = modelled.map((it) => it.plot)
+  crew?.tell({ type: 'grounds', plots, lanes: buses.lanes, planted: school.trees })
+  const planting = new Planting(world, city, keptClear(world, plots, buses.lanes), school.trees)
+  const dressing = new Dressing(world, city, kit.shapes, kit.material, kit.lamp, planting, crew)
   physics.dressing = detail.dressing = dressing
   const grass = new Grass(world)
   const tunnels = new THREE.Group().add(...world.underpasses.map((underpass) => makeTunnel(world, city, underpass)), ...world.flyovers.map((flyover) => makeDeck(world, flyover)))
@@ -100,7 +111,9 @@ async function start() {
   player.onCar = (at) => traffic.clear(at)
   // The way from place to place, and what to use it for.
   const net = new RoadNet()
+  const spines = stations.flatMap((it) => it.spine)
   let joining: Generator<void> | null = null
+  let sent = false
   const guide = new Guide(world, player, net)
   const atlas = new Atlas(world, city, player, guide, stations.map((it) => ({ name: `${it.stop} Metro station`, x: it.group.position.x, z: it.group.position.z })))
   const trip = new Trip()
@@ -178,6 +191,13 @@ async function start() {
     if (document.visibilityState === 'hidden') remember()
   })
 
+  // Shapes are let go of once the graphics card has them, so if it is reset, start again from the same place.
+  canvas.addEventListener('webglcontextrestored', () => {
+    renderer.setAnimationLoop(null)
+    remember()
+    location.reload()
+  })
+
   const resize = () => {
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75) * pace.scale)
     renderer.setSize(innerWidth, innerHeight, false)
@@ -195,7 +215,7 @@ async function start() {
   const was = new THREE.Vector3()
   const ahead = new THREE.Vector3()
   const chassis = new THREE.Matrix4()
-  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses, people, sound, air, lights, minimap, pace, timings, net, guide, atlas, rides, jobs, trip, line, chat, stations }
+  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, planting, crew, grass, benches, traffic, buses, people, sound, air, lights, minimap, pace, timings, net, guide, atlas, rides, jobs, trip, line, chat, stations }
   if (import.meta.env.DEV) Object.assign(window, { game: state })
   renderer.setAnimationLoop((now) => {
     pace.frame((now - last) / 1000, ready && state.settled)
@@ -229,9 +249,12 @@ async function start() {
       chat.update()
     }
     guide.update(dt)
-    // Join the roads up, a little each frame, once the whole city is here.
-    if (!net.ready && city.loaded === city.tiles.length) {
-      joining ??= net.build(city.tiles.map(({ x, z, data }) => ({ x, z, data: data! })), city.tileSize, (x, z) => !grounds.contains(x, z), stations.flatMap((it) => it.spine))
+    // Join the roads up once the whole city is here. Without a worker, a little each frame.
+    if (!net.ready && city.loaded === city.tiles.length && crew && !crew.failed) {
+      if (!sent) crew.ask({ type: 'roads', posts: spines }).then((built) => net.adopt(built), () => {})
+      sent = true
+    } else if (!net.ready && city.loaded === city.tiles.length) {
+      joining ??= net.build(city.all.map(({ x, z, data }) => ({ x, z, data: data! })), city.tileSize, (x, z) => !grounds.contains(x, z), spines)
       timed('roads', () => {
         const end = performance.now() + 3
         while (performance.now() < end && !joining!.next().done);

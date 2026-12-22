@@ -19,7 +19,7 @@ export class Centaurus extends Landmark {
   private constructor(world: World, scene: THREE.Group, anisotropy: number) {
     const site = world.info.landmarks['The Centaurus Mall']
     if (!site) throw new Error('The map is older than the Centaurus. Run "npm run map" again.')
-    super(scene, new THREE.Vector3(site.centre[0], FLOOR, site.centre[1]), FACING, anisotropy, (material, name) => {
+    super(scene, new THREE.Vector3(site.centre[0], FLOOR, site.centre[1]), FACING, { kind: 'centaurus' }, anisotropy, (material, name) => {
       if (name === 'glass') mirror(material, 8, 10, 0.3)
       if (name === 'hall') mirror(material, 4, 4, 0.22)
       // Shops and signs are lit. The pale forecourt throws light up at the front, which has its back to the sun.
@@ -30,12 +30,6 @@ export class Centaurus extends Landmark {
       }
     })
     this.steps = { centre: this.place(0, 44.5, 0), half: new THREE.Vector3(96, 12, 6), angle: this.group.rotation.y }
-  }
-
-  contains(x: number, z: number): boolean {
-    const [right, forward] = this.local(x, z)
-    // The steps come further out on the left, where the ground is lower.
-    return right > -99 && right < 98 && forward > -41.5 && forward < (right > 0 ? 47.5 : 51.5)
   }
 
   roofed(x: number, z: number): boolean {

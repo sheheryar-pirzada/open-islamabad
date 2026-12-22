@@ -20,19 +20,12 @@ export class Monument extends Landmark {
 
   private constructor(world: World, scene: THREE.Group, anisotropy: number) {
     const [x, z] = world.info.landmarks['Pakistan Monument'].centre
-    super(scene, new THREE.Vector3(x + MIDDLE[0], FLOOR, z + MIDDLE[1]), FACING, anisotropy, (material, name) => {
+    super(scene, new THREE.Vector3(x + MIDDLE[0], FLOOR, z + MIDDLE[1]), FACING, { kind: 'monument' }, anisotropy, (material, name) => {
       // The pale floor throws light up under the petals.
       const glow = { mural: 0.34, cladding: 0.12, granite: 0.1 }[name]
       if (glow) Object.assign(material, { emissive: new THREE.Color('#fff1dc'), emissiveMap: material.map, emissiveIntensity: glow })
     })
     this.steps = { centre: this.place(0, 76, 0), half: new THREE.Vector3(20, 12, 26), angle: this.group.rotation.y }
-  }
-
-  contains(x: number, z: number): boolean {
-    const [right, forward] = this.local(x, z)
-    const across = Math.abs(right)
-    return (across < 32 && forward > -38 && forward < 27) || (across < 23 && forward >= 27 && forward < 106)
-      || Math.hypot(right - 0.9, forward + 58) < 20 || Math.hypot(right + 43.5, forward - 55) < 10
   }
 
   roofed(x: number, z: number): boolean {

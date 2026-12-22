@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { GLINT, LAMPS, SUN } from './daylight.ts'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { PARAPET, PLACE, type Places } from './planted.ts'
 
 export type Shapes = Map<string, THREE.BufferGeometry>
 
@@ -88,9 +89,6 @@ export function makeLamplight(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasi
     new THREE.MeshBasicMaterial({ map, color: '#ffb669', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }))
 }
 
-/** Low blocks of masonry along the edge of a hill road, in metres. */
-export const PARAPET = { length: 2, height: 0.8, sunk: 0.7, depth: 0.35 }
-
 /** A run of kerb one metre long, half of it painted black. */
 const makeKerb = (painted: boolean, u: number, v: number) =>
   makeBlock(painted ? ['#d8d4c8', '#33332f'] : ['#a5a198'], { length: 1, height: 0.14, sunk: 0.28, depth: 0.18 }, u, v)
@@ -112,26 +110,6 @@ function makeBlock(bands: string[], { length, height, sunk, depth }: typeof PARA
 /** Leaves and grass move faster in more wind, given in metres a second. */
 export function blow(dt: number, speed: number) {
   wind.value += dt * Math.min(0.7 + speed * 0.16, 3)
-}
-
-/** Places for one shape: 16 numbers of position and 3 of colour for each. */
-export class Places {
-  matrices: number[] | Float32Array = []
-  colours: number[] | Float32Array = []
-  count = 0
-
-  /** `rise` is how much higher one end along x is than the other. */
-  add(x: number, y: number, z: number, turn: number, sx: number, sy: number, sz: number, colour: THREE.Color, rise = 0) {
-    const [cos, sin] = [Math.cos(turn), Math.sin(turn)]
-    ;(this.matrices as number[]).push(cos * sx, rise, -sin * sx, 0, 0, sy, 0, 0, sin * sz, 0, cos * sz, 0, x, y, z, 1)
-    ;(this.colours as number[]).push(colour.r, colour.g, colour.b)
-    this.count++
-  }
-
-  pack() {
-    this.matrices = new Float32Array(this.matrices)
-    this.colours = new Float32Array(this.colours)
-  }
 }
 
 /** One shape, drawn at a changing set of places. */
@@ -158,8 +136,22 @@ export class Pool {
     if (!count) return
     this.reserve(this.used + count)
     const { instanceMatrix, instanceColor } = this.mesh!
-    instanceMatrix.array.set((places.matrices as Float32Array).subarray(0, count * 16), this.used * 16)
-    instanceColor!.array.set((places.colours as Float32Array).subarray(0, count * 3), this.used * 3)
+    const [matrix, colour, { data }] = [instanceMatrix.array, instanceColor!.array, places]
+    for (let i = 0, m = this.used * 16, c = this.used * 3; i < count * PLACE; i += PLACE, m += 16, c += 3) {
+      matrix[m] = data[i]
+      matrix[m + 1] = data[i + 1]
+      matrix[m + 2] = data[i + 2]
+      matrix[m + 5] = data[i + 3]
+      matrix[m + 8] = data[i + 4]
+      matrix[m + 10] = data[i + 5]
+      matrix[m + 12] = data[i + 6]
+      matrix[m + 13] = data[i + 7]
+      matrix[m + 14] = data[i + 8]
+      matrix[m + 15] = 1 // and the rest stay 0
+      colour[c] = data[i + 9]
+      colour[c + 1] = data[i + 10]
+      colour[c + 2] = data[i + 11]
+    }
     this.used += count
   }
 

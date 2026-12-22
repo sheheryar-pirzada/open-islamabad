@@ -1,5 +1,5 @@
 /** The roads as a network, for finding the way from one place to another. */
-import type { Segment, TileData } from './tiles.ts'
+import type { Segment, TileData } from './survey.ts'
 
 /** Metres within which the end of one road joins another. */
 const JOIN = 1.2
@@ -30,6 +30,13 @@ interface Style { kind: number; width: number; under: boolean; raised: boolean }
 /** Lines by the hundred thousand, which would take up a great deal of memory as objects. */
 interface Lines { ax: Float32Array; az: Float32Array; bx: Float32Array; bz: Float32Array; style: Uint16Array; count: number }
 
+/** A network put together elsewhere: all that `build` works out. */
+export interface Network {
+  styles: Style[]; edges: Lines; lengths: Float32Array; oneWay: Uint8Array; shut: Uint8Array
+  a: Int32Array; b: Int32Array; first: Int32Array; at: Int32Array; main: Uint8Array
+  squares: { frame: Frame; first: Int32Array; items: Int32Array }
+}
+
 const flat = (it: Style) => !it.under && !it.raised
 
 export class RoadNet {
@@ -53,6 +60,18 @@ export class RoadNet {
 
   get size() {
     return { edges: this.edges.count, nodes: this.main.length, main: this.main.reduce((sum, it) => sum + it, 0) }
+  }
+
+  /** What was built, to send from the worker. */
+  pack(): Network {
+    const { styles, edges, lengths, oneWay, shut, a, b, first, at, main } = this
+    return { styles, edges, lengths, oneWay, shut, a, b, first, at, main, squares: this.squares!.pack() }
+  }
+
+  /** Take on a network built by the worker. */
+  adopt({ styles, edges, lengths, oneWay, shut, a, b, first, at, main, squares }: Network) {
+    Object.assign(this, { styles, edges, lengths, oneWay, shut, a, b, first, at, main, squares: Squares.from(squares) })
+    this.ready = true
   }
 
   /** Put the network together, pausing often. `size` is the side of a tile, and `open` is false where no one may drive. */
@@ -450,12 +469,24 @@ class Squares {
   count: number
   private frame: Frame
   private first: Int32Array
-  private items = new Int32Array(0)
+  private items: Int32Array = new Int32Array(0)
 
   constructor(frame: Frame) {
     this.frame = frame
     this.count = frame.wide * frame.deep
     this.first = new Int32Array(this.count + 1)
+  }
+
+  static from({ frame, first, items }: Network['squares']): Squares {
+    const squares = new Squares(frame)
+    squares.first = first
+    squares.items = items
+    return squares
+  }
+
+  pack(): Network['squares'] {
+    const { frame, first, items } = this
+    return { frame, first, items }
   }
 
   square(x: number, z: number): number {

@@ -1,8 +1,8 @@
 /** Islamabad Model College for Boys, F-7/3, made by tools/build_school.py: the school, its two grounds and the wall round them. */
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import type { Planted } from './dressing.ts'
 import { Landmark, mirror } from './landmark.ts'
+import type { Planted } from './planted.ts'
 import type { World } from './world.ts'
 
 // These three are as in tools/build_school.py.
@@ -10,8 +10,6 @@ const ORIGIN = [33.7278167, 73.0586248] as const
 const FLOOR = 580.6 // metres above sea level
 const FACING = new THREE.Vector2(0.8315, -0.5555) // forward is from Street 1 to the playground
 
-/** The wall round the grounds, in metres right and forward. */
-const GROUNDS = [[-46, -39], [-51, 119], [-32, 134], [-3, 133], [35, 123], [83, 105], [98, 73], [115, 32], [119, -8], [149, -18], [160, -49]]
 /** Buildings, as least and most right, then least and most forward. */
 const ROOFS = [[-38, 26, -9, 30], [3, 25, -28, -9], [-27, -3, -34.5, -9], [-38, -27, -34, -9], [26, 42, -16, 27], [-51, -39, 49, 116], [60, 97, -39, -27], [120, 140, -47, -36], [50, 60, 18, 41], [77, 90, 31, 42], [95, 105, 28, 38], [63, 74, -17, 17]]
 
@@ -40,7 +38,7 @@ export class School extends Landmark {
     // The map leaves the grounds clear of other buildings.
     if (!world.info.landmarks['Islamabad Model College for Boys F-7/3']) throw new Error('The map is older than the school. Run "npm run map" again.')
     const [x, z] = world.fromLatLon(...ORIGIN)
-    super(scene, new THREE.Vector3(x, FLOOR, z), FACING, anisotropy, (material, name) => {
+    super(scene, new THREE.Vector3(x, FLOOR, z), FACING, { kind: 'school' }, anisotropy, (material, name) => {
       if (name === 'window') mirror(material, 2, 2, 0.08)
       // The front has its back to the sun, so the sign is lifted a little.
       const glow = { blue: 0.25, white: 0.12, green: 0.2 }[name]
@@ -51,16 +49,6 @@ export class School extends Landmark {
       const { x, z } = this.place(right, forward, 0)
       return { kind, x, z, size }
     })
-  }
-
-  contains(x: number, z: number): boolean {
-    const [right, forward] = this.local(x, z)
-    let inside = false
-    GROUNDS.forEach(([ax, ay], i) => {
-      const [bx, by] = GROUNDS[(i + 1) % GROUNDS.length]
-      if (ay > forward !== by > forward && right < ((bx - ax) * (forward - ay)) / (by - ay) + ax) inside = !inside
-    })
-    return inside
   }
 
   roofed(x: number, z: number): boolean {

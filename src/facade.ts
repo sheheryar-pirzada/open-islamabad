@@ -34,32 +34,59 @@ export function lookOf(x: number, z: number, area: number, height: number, comme
   return { kind, seed, colour }
 }
 
+/** Walls of outlined buildings: the corners at each end, then the bottom, top, seed and length, then the kind and height. */
+const WALL = 'attribute vec4 ends, rise; attribute vec2 sort;'
+// Picked rather than mixed, which can be a hair out and let light through the corners.
+const STRETCHED = 'vec3 transformed = vec3( position.x > 0.5 ? ends.zw : ends.xy, position.y > 0.5 ? rise.y : rise.x ).xzy;'
+
+/** What casts the shadows of those. */
+export function wallShadows(): THREE.MeshDepthMaterial {
+  const material = new THREE.MeshDepthMaterial()
+  material.customProgramCacheKey = () => 'wall-shadows'
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${WALL}`)
+      .replace('#include <begin_vertex>', STRETCHED)
+  }
+  return material
+}
+
 /**
- * Boxes work out their wall positions from their size. Outlined buildings carry them as `wall`:
- * metres along the wall, metres above the ground, and the length of the wall.
- * `look` is kind, seed, how far the ground is above the bottom of the walls, and height.
+ * Walls work out where the windows go from their size. `look` is kind, seed, how far the ground
+ * is above the bottom of the walls (for boxes, as roofs do without) and height.
  */
-export function wallMaterial(boxes: boolean): THREE.MeshLambertMaterial {
-  const material = new THREE.MeshLambertMaterial({ vertexColors: !boxes })
-  material.customProgramCacheKey = () => `walls-${boxes}`
+export function wallMaterial(of: 'boxes' | 'walls' | 'roofs'): THREE.MeshLambertMaterial {
+  const material = new THREE.MeshLambertMaterial({ vertexColors: of !== 'boxes' })
+  material.customProgramCacheKey = () => `walls-${of}`
+  // Only boxes come with normals. Without this, shadows would fall on the others as if they had none.
+  if (of !== 'boxes') material.defines = { HAS_NORMAL: '' }
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, REFLECT, { lamps: LAMPS })
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
-        attribute vec4 look; ${boxes ? '' : 'attribute vec3 wall;'}
+        ${{ boxes: 'attribute vec4 look;', walls: WALL, roofs: 'attribute vec3 look;' }[of]}
         varying vec4 onWall; varying vec3 onLook; varying vec2 onRoof;`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        ${boxes ? `
+      .replace('#include <beginnormal_vertex>', {
+        boxes: '#include <beginnormal_vertex>', walls: 'vec3 objectNormal = vec3( ends.w - ends.y, 0.0, ends.x - ends.z ) / rise.w;', roofs: 'vec3 objectNormal = vec3( 0.0, 1.0, 0.0 );',
+      }[of])
+      .replace('#include <begin_vertex>', `${of === 'walls' ? STRETCHED : '#include <begin_vertex>'}
+        ${{
+          boxes: `
         vec3 size = vec3( length( instanceMatrix[ 0 ].xyz ), length( instanceMatrix[ 1 ].xyz ), length( instanceMatrix[ 2 ].xyz ) );
         bool endWall = abs( normal.x ) > 0.5;
         float along = endWall ? size.z : size.x;
         onWall = vec4( ( ( endWall ? -sign( normal.x ) * position.z : sign( normal.z ) * position.x ) + 0.5 ) * along, position.y * size.y - look.z, along, look.w );
         onRoof = position.xz * size.xz;
         onLook = vec3( look.x, look.y + ( endWall ? 0.31 : 0.0 ) + ( normal.x + normal.z ) * 0.07, normal.y );
-        ` : `
-        onWall = vec4( wall, look.w );
+        `, walls: `
+        onWall = vec4( position.x > 0.5 ? rise.w : 0.0, position.y > 0.5 ? sort.y : rise.x - ( rise.y - sort.y ), rise.w, sort.y );
+        onRoof = transformed.xz;
+        onLook = vec3( sort.x, rise.z + fract( rise.w * 7.31 ) * 0.4, 0.0 );
+        `, roofs: `
+        onWall = vec4( 0.0, 0.0, 0.0, look.z );
         onRoof = position.xz;
-        onLook = vec3( look.x, look.y + fract( wall.z * 7.31 ) * 0.4, normal.y );`}`)
+        onLook = vec3( look.xy, 1.0 );
+        ` }[of]}`)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${PARS}`)
       .replace('#include <color_fragment>', `#include <color_fragment>

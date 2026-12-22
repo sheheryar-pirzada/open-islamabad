@@ -1,12 +1,18 @@
 /** The city, in square tiles whose detail depends on distance from the camera. */
 import * as THREE from 'three'
 import { REFLECT, TIME, WET, WIND } from './daylight.ts'
+import { sizes } from './bc7.ts'
+import type { Crew } from './crew.ts'
 import { GROUND_FRAGMENT, GROUND_PARS } from './detail.ts'
-import { lookOf, type Look, wallMaterial } from './facade.ts'
-import { FAR_GRAVEL, FAR_PAVING, FAR_VERGE, groundUniforms, RELIEF_FRAGMENT, roadside, SHINE_FRAGMENT } from './ground.ts'
+import { lookOf, wallMaterial, wallShadows } from './facade.ts'
+import { groundUniforms, RELIEF_FRAGMENT, SHINE_FRAGMENT } from './ground.ts'
+import { PAINT, paintGround } from './paint.ts'
 import { timed } from './timing.ts'
 import { trenchShader, type Underpass } from './underpass.ts'
+import { CELL, middle, Parcel, parse, Survey } from './survey.ts'
 import { fetchBuffer, World } from './world.ts'
+
+export { CELL, type Cell, type Line, type Outline, type RoadPoint, type Segment, type TileData } from './survey.ts'
 
 /** Segments per tile side at each terrain detail level, and the distance it is used up to. */
 const TERRAIN = [
@@ -15,64 +21,15 @@ const TERRAIN = [
   { segments: 16, within: 16000 },
   { segments: 8, within: Infinity },
 ]
-/** Ground picture sizes, in pixels per tile side. */
-const PAINT = [
-  { pixels: 2048, within: 1200 },
-  { pixels: 1024, within: 3500 },
-  { pixels: 512, within: 9000 },
-  { pixels: 256, within: Infinity },
-]
 /** A building is drawn while its size is more than this fraction of its distance. */
 const MIN_SIZE = 0.0022
 const OUTLINES_WITHIN = 11000
 const SHADOWS_WITHIN = 2500
-
-export const LINE_COLOURS = ['#4b4f53', '#5a5e61', '#6d7072', '#a39e92', '#57504a', '#5d7f8e']
-const COMMERCIAL = 1
-const WATER = 8 // the last of these area kinds
-export const AREA_COLOURS = ['#979a80', '#9b9a96', '#97938d', '#818d60', '#6f8450', '#617549', '#b9b09a', '#839a6b', '#5d7f8e']
-
-interface Ring { points: Int16Array }
-/** A line that is `under` passes below a bridge, so it is not drawn. Nor is one `raised` on a flyover, which has a model. One that is `cut` ends square, where that begins. */
-export interface Line { kind: number; width: number; points: Int16Array; under: boolean; cut: boolean; raised: boolean; hilly?: boolean }
-interface Area { kind: number; rings: Int16Array[] }
-export interface Outline extends Ring { height: number }
-
-export interface TileData {
-  /** x, z, width, depth, angle, height for each box, largest first. */
-  boxes: Int16Array
-  boxCount: number
-  outlines: Outline[]
-  lines: Line[]
-  areas: Area[]
-}
-
-function parse(buffer: ArrayBuffer): TileData {
-  const [boxCount, outlineCount, lineCount, areaCount] = new Uint32Array(buffer, 0, 4)
-  const s = new Int16Array(buffer, 16)
-  let p = boxCount * 6
-  const take = (points: number) => s.subarray(p, (p += points * 2))
-  const boxes = s.subarray(0, p)
-  const outlines: Outline[] = []
-  for (let i = 0; i < outlineCount; i++) {
-    const height = s[p++] / 10
-    outlines.push({ height, points: take(s[p++]) })
-  }
-  const lines: Line[] = []
-  for (let i = 0; i < lineCount; i++) {
-    const kind = s[p++]
-    const width = s[p++] / 10
-    lines.push({ kind: kind & 7, width, under: !!(kind & 8), cut: !!(kind & 16), raised: !!(kind & 32), points: take(s[p++]) })
-  }
-  const areas: Area[] = []
-  for (let i = 0; i < areaCount; i++) {
-    const kind = s[p++]
-    const rings: Int16Array[] = []
-    for (let n = s[p++]; n > 0; n--) rings.push(take(s[p++]))
-    areas.push({ kind, rings })
-  }
-  return { boxes, boxCount, outlines, lines, areas }
-}
+/** Ground pictures from this level on are swapped for ones packed by the worker, a few at a time. */
+const PACKED = 2
+const PACKING = 3
+/** Tiles to keep sorted into cells. The farthest are let go of first. */
+const SORTED = 40
 
 /** A unit box standing on the ground, without a bottom. */
 function makeBox(): THREE.BufferGeometry {
@@ -81,18 +38,15 @@ function makeBox(): THREE.BufferGeometry {
   return box
 }
 
-/** Side of a cell, in metres. Physics and road lookups work one cell at a time. */
-export const CELL = 125
-
-/** A stretch of road, path, railway or stream, in world metres. */
-export interface Segment { kind: number; width: number; under: boolean; raised: boolean; ax: number; az: number; bx: number; bz: number }
-export interface RoadPoint { x: number; z: number; distance: number; segment: Segment }
-export interface Cell { tile: Tile; boxes: number[]; outlines: number[]; segments: Segment[] }
-interface Box { x: number; z: number; w: number; d: number; angle: number; base: number; top: number }
-
 const BOX = makeBox()
-const BOX_WALLS = wallMaterial(true)
-const OUTLINE_WALLS = wallMaterial(false)
+const BOX_WALLS = wallMaterial('boxes')
+const WALLS = wallMaterial('walls')
+const ROOFS = wallMaterial('roofs')
+const WALL_SHADOWS = wallShadows()
+/** A wall one metre along x and one up, to be stretched between two corners. */
+const WALL = new THREE.BufferGeometry()
+WALL.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], 3))
+WALL.setIndex([0, 2, 1, 0, 3, 2])
 
 const terrainIndex = TERRAIN.map(({ segments: n }) => {
   const index: number[] = []
@@ -152,36 +106,37 @@ export function groundMaterial(trenches: Underpass[]): THREE.MeshLambertMaterial
   return material
 }
 
-interface Zone { x0: number; z0: number; x1: number; z1: number; rings: Int16Array[] }
+/** Let go of the copy in main memory once the graphics card has it. */
+function release(this: THREE.BufferAttribute) {
+  ;(this as { array: unknown }).array = null
+}
+function handOver(...attributes: (THREE.BufferAttribute | null)[]) {
+  for (const it of attributes) it?.onUpload(release)
+}
 
-export class Tile {
-  x: number
-  z: number
+export class Tile extends Parcel {
   centreHeight: number
   group = new THREE.Group()
-  data: TileData | null = null
   loading = false
   terrainLevel = -1
   paintLevel = -1
+  /** Whether its ground picture is a packed one, and the level of one that is on its way. */
+  packed = false
+  packing = -1
   distance = Infinity
+  private culledAt = -1
   terrain: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>
   boxes: THREE.InstancedMesh | null = null
   boxSizes = new Float32Array(0)
-  outlines: THREE.Mesh | null = null
+  outlines: { walls: THREE.Mesh<THREE.InstancedBufferGeometry>; roofs: THREE.Mesh } | null = null
   outlineSizes = new Float32Array(0)
-  outlineEnds = new Uint32Array(0)
-  file: string
-  private cells: Cell[] | null = null
+  private wallEnds = new Uint32Array(0)
+  private roofEnds = new Uint32Array(0)
   private holes = new Set<number>()
-  private zones = new Map<number, Zone[]>()
-  private world: World
 
   constructor(world: World, ix: number, iz: number) {
-    const { tile, x0, z0 } = world.info
-    this.world = world
-    this.file = `t_${ix}_${iz}.bin`
-    this.x = x0 + (ix + 0.5) * tile
-    this.z = z0 + (iz + 0.5) * tile
+    super(world, ix, iz)
+    const { tile } = world.info
     this.centreHeight = world.bed(this.x, this.z)
     this.group.position.set(this.x, 0, this.z)
     const trenches = world.underpasses.filter(({ info: { start, end } }) =>
@@ -243,6 +198,7 @@ export class Tile {
     geometry.setAttribute('color', new THREE.BufferAttribute(colour, 3))
     geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
     geometry.computeBoundingSphere()
+    handOver(...Object.values(geometry.attributes) as THREE.BufferAttribute[])
     this.terrain.geometry.dispose()
     this.terrain.geometry = geometry
     this.terrainLevel = level
@@ -278,212 +234,40 @@ export class Tile {
     geometry.setDrawRange(0, used)
   }
 
-  /** Whether a road is up in the hills, where it has gravel shoulders in place of kerbs. */
-  hilly(line: Line): boolean {
-    if (line.hilly !== undefined) return line.hilly
-    const { world } = this
-    const { points: p } = line
-    let sum = 0
-    for (let i = 0; i < p.length; i += 2) {
-      const [x, z] = [this.x + p[i] / 10, this.z + p[i + 1] / 10]
-      const h = world.bed(x, z)
-      const slope = Math.hypot(world.bed(x + 40, z) - world.bed(x - 40, z), world.bed(x, z + 40) - world.bed(x, z - 40)) / 80
-      sum += Math.max(THREE.MathUtils.smoothstep(slope, 0.1, 0.28), THREE.MathUtils.smoothstep(h, 640, 760))
-    }
-    return (line.hilly = sum / (p.length / 2) > 0.4)
-  }
-
-  /** Draw roads, parks, water and building plots into the ground picture. */
+  /** Draw the ground picture here and now. */
   paint(level: number, anisotropy: number) {
-    const data = this.data!
-    const { tile } = this.world.info
-    const size = PAINT[level].pixels
+    const { pixels } = PAINT[level]
     const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = size
-    const g = canvas.getContext('2d')!
-    const scale = size / (tile * 10) // map coordinates are decimetres
-    g.setTransform(scale, 0, 0, scale, size / 2, size / 2)
-    const trace = (p: Int16Array) => {
-      g.moveTo(p[0], p[1])
-      for (let i = 2; i < p.length; i += 2) g.lineTo(p[i], p[i + 1])
-    }
-    g.lineCap = g.lineJoin = 'round'
-    // Verges and footpaths, in the same order as the close-up plan in detail.ts.
-    const border = (early: boolean) => {
-      if (level > 2) return
-      for (const layer of [0, 1]) {
-        for (const line of data.lines) {
-          const { kind, width, points } = line
-          if (kind > 2 || line.under || line.raised) continue
-          const hilly = this.hilly(line)
-          if (early !== (kind === 2 && !hilly)) continue
-          const strip = roadside(kind, width, hilly)[layer]
-          if (!strip) continue
-          g.beginPath()
-          trace(points)
-          g.strokeStyle = { paving: FAR_PAVING, verge: FAR_VERGE, gravel: FAR_GRAVEL }[strip.surface]
-          g.lineWidth = (width + strip.out * 2) * 10
-          g.lineCap = line.cut ? 'butt' : 'round'
-          g.stroke()
-        }
-      }
-    }
-    const fill = (area: Area) => {
-      g.beginPath()
-      for (const ring of area.rings) {
-        trace(ring)
-        g.closePath()
-      }
-      g.fillStyle = AREA_COLOURS[area.kind]
-      g.globalAlpha = area.kind === 0 ? 0.6 : 1
-      g.fill('evenodd')
-      g.globalAlpha = 1
-    }
-    const { areas } = data
-    areas.filter(({ kind }) => kind === 0).forEach(fill)
-    border(true)
-    areas.filter(({ kind }) => kind > 0 && kind < WATER).forEach(fill)
-    border(false)
-    areas.filter(({ kind }) => kind === WATER).forEach(fill)
-    const thinnest = 0.7 / scale // keep narrow streets visible from far away
-    for (const line of data.lines) {
-      if (line.under || line.raised) continue
-      g.lineCap = line.cut ? 'butt' : 'round'
-      g.beginPath()
-      trace(line.points)
-      g.strokeStyle = LINE_COLOURS[line.kind]
-      g.lineWidth = Math.max(line.width * 10, line.kind < 3 ? thinnest : 0)
-      g.stroke()
-    }
-    if (level >= 2) {
-      // Far away the smallest buildings are not drawn, so show their roofs here.
-      g.fillStyle = '#c3c1bb'
-      const { boxes, boxCount } = data
-      for (let i = 0; i < boxCount * 6; i += 6) {
-        const cos = Math.cos(boxes[i + 4] / 10000) * scale
-        const sin = -Math.sin(boxes[i + 4] / 10000) * scale
-        g.setTransform(cos, sin, -sin, cos, size / 2 + boxes[i] * scale, size / 2 + boxes[i + 1] * scale)
-        g.fillRect(-boxes[i + 2] / 2, -boxes[i + 3] / 2, boxes[i + 2], boxes[i + 3])
-      }
-    }
+    canvas.width = canvas.height = pixels
+    paintGround(canvas.getContext('2d')!, this, this.world.info.tile, level, pixels)
     const texture = new THREE.CanvasTexture(canvas)
-    texture.colorSpace = THREE.SRGBColorSpace
     texture.premultiplyAlpha = true
-    texture.anisotropy = anisotropy
     // The picture lives on the graphics card from here, so free the canvas memory.
     texture.onUpdate = () => { canvas.width = canvas.height = 0; texture.onUpdate = null }
+    this.wear(texture, level, anisotropy)
+    this.packed = false
+  }
+
+  /** Put on a picture from the worker. */
+  unpack(bytes: Uint8Array<ArrayBuffer>, level: number, anisotropy: number) {
+    const { pixels } = PAINT[level]
+    let at = 0
+    const versions = sizes(pixels).map((length, i) => ({ data: bytes.subarray(at, (at += length)), width: pixels >> i, height: pixels >> i }))
+    const texture = new THREE.CompressedTexture(versions, pixels, pixels, THREE.RGBA_BPTC_Format)
+    texture.needsUpdate = true
+    texture.onUpdate = () => { texture.mipmaps = []; texture.onUpdate = null }
+    this.wear(texture, level, anisotropy)
+    this.packed = true
+  }
+
+  private wear(texture: THREE.Texture, level: number, anisotropy: number) {
+    texture.colorSpace = THREE.SRGBColorSpace
+    texture.anisotropy = anisotropy
     const { material } = this.terrain
     if (material.map) material.map.dispose()
     else material.needsUpdate = true
     material.map = texture
     this.paintLevel = level
-  }
-
-  /** Building `i` from the list of boxes, relative to the tile centre. */
-  box(i: number): Box {
-    const { boxes } = this.data!
-    const k = i * 6
-    const [x, z, w, d] = [boxes[k] / 10, boxes[k + 1] / 10, boxes[k + 2] / 10, boxes[k + 3] / 10]
-    const base = this.footing(x, z, Math.max(w, d) / 2)
-    const top = this.world.bed(this.x + x, this.z + z) + boxes[k + 5] / 10
-    return { x, z, w, d, angle: boxes[k + 4] / 10000, base, top }
-  }
-
-  /** Building `o` from the list of outlines, relative to the tile centre. */
-  outline(o: number): { ring: THREE.Vector2[]; area: number; base: number; top: number } {
-    const { points, height } = this.data!.outlines[o]
-    let ring: THREE.Vector2[] = []
-    for (let i = 0; i < points.length; i += 2) ring.push(new THREE.Vector2(points[i] / 10, points[i + 1] / 10))
-    const area = THREE.ShapeUtils.area(ring)
-    if (area < 0) ring = ring.reverse()
-    const [cx, cz] = middle(ring)
-    const radius = Math.max(...ring.map((p) => Math.max(Math.abs(p.x - cx), Math.abs(p.y - cz))))
-    return {
-      ring,
-      area: Math.abs(area),
-      base: this.footing(cx, cz, radius),
-      top: this.world.bed(this.x + cx, this.z + cz) + height,
-    }
-  }
-
-  /** What stands in cell (i, j) of this tile. Sorted out the first time it is needed. */
-  cell(i: number, j: number): Cell {
-    const n = this.world.info.tile / CELL
-    this.cells ??= this.sortIntoCells(n)
-    return this.cells[j * n + i]
-  }
-
-  private sortIntoCells(n: number): Cell[] {
-    const { boxes, boxCount, outlines, lines } = this.data!
-    const cells = Array.from({ length: n * n }, (): Cell => ({ tile: this, boxes: [], outlines: [], segments: [] }))
-    const half = this.world.info.tile / 2
-    const at = (metres: number) => THREE.MathUtils.clamp(Math.floor((metres + half) / CELL), 0, n - 1)
-    for (let i = 0; i < boxCount; i++) cells[at(boxes[i * 6 + 1] / 10) * n + at(boxes[i * 6] / 10)].boxes.push(i)
-    outlines.forEach((_, o) => {
-      const [cx, cz] = middle(this.outline(o).ring)
-      cells[at(cz) * n + at(cx)].outlines.push(o)
-    })
-    for (const { kind, width, under, raised, points: p } of lines) {
-      for (let i = 0; i + 3 < p.length; i += 2) {
-        const [ax, az, bx, bz] = [p[i] / 10, p[i + 1] / 10, p[i + 2] / 10, p[i + 3] / 10]
-        const segment = { kind, width, under, raised, ax: ax + this.x, az: az + this.z, bx: bx + this.x, bz: bz + this.z }
-        for (let v = at(Math.min(az, bz)); v <= at(Math.max(az, bz)); v++) {
-          for (let u = at(Math.min(ax, bx)); u <= at(Math.max(ax, bx)); u++) cells[v * n + u].segments.push(segment)
-        }
-      }
-    }
-    return cells
-  }
-
-  /** The mapped areas of one kind. */
-  private zonesOf(kind: number): Zone[] {
-    let zones = this.zones.get(kind)
-    if (zones) return zones
-    zones = this.data!.areas.filter((area) => area.kind === kind).map(({ rings }) => {
-      const zone = { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity, rings }
-      for (let i = 0; i < rings[0].length; i += 2) {
-        zone.x0 = Math.min(zone.x0, rings[0][i])
-        zone.x1 = Math.max(zone.x1, rings[0][i])
-        zone.z0 = Math.min(zone.z0, rings[0][i + 1])
-        zone.z1 = Math.max(zone.z1, rings[0][i + 1])
-      }
-      return zone
-    })
-    this.zones.set(kind, zones)
-    return zones
-  }
-
-  /** Whether a world position is inside a mapped lake or pond. */
-  wet(x: number, z: number): boolean {
-    return this.within(WATER, x, z)
-  }
-
-  /** What sort of building box `i` is, and its colour. */
-  look(i: number): Look {
-    const { boxes } = this.data!
-    const [x, z, w, d, , h] = boxes.subarray(i * 6, i * 6 + 6)
-    return lookOf(x, z, (w * d) / 100, h / 10, this.within(COMMERCIAL, this.x + x / 10, this.z + z / 10))
-  }
-
-  /** Whether a world position is among shops and offices. */
-  commercial(x: number, z: number): boolean {
-    return this.within(COMMERCIAL, x, z)
-  }
-
-  private within(kind: number, x: number, z: number): boolean {
-    const px = (x - this.x) * 10
-    const pz = (z - this.z) * 10
-    return this.zonesOf(kind).some((w) => {
-      if (px < w.x0 || px > w.x1 || pz < w.z0 || pz > w.z1) return false
-      let inside = false
-      for (const r of w.rings) {
-        for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
-          if (r[i + 1] > pz !== r[j + 1] > pz &&
-            px < ((r[j] - r[i]) * (pz - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]) inside = !inside
-        }
-      }
-      return inside
-    })
   }
 
   buildBoxes() {
@@ -515,86 +299,98 @@ export class Tile {
       Math.hypot(this.world.info.tile * 0.75, (high - low) / 2),
     )
     mesh.receiveShadow = true
+    handOver(mesh.instanceMatrix, mesh.instanceColor, mesh.geometry.attributes.look as THREE.BufferAttribute)
     this.boxes = mesh
     this.group.add(mesh)
   }
 
-  /** The lowest ground under a building, so none float on slopes. */
-  private footing(x: number, z: number, r: number): number {
-    x += this.x
-    z += this.z
-    const g = (dx: number, dz: number) => this.world.bed(x + dx * r, z + dz * r)
-    // On a slope the ground may be dug away for a road, so go deeper.
-    const slope = Math.hypot(this.world.bed(x + 20, z) - this.world.bed(x - 20, z),
-      this.world.bed(x, z + 20) - this.world.bed(x, z - 20)) / 40
-    return Math.min(g(0, 0), g(-1, -1), g(1, -1), g(-1, 1), g(1, 1)) - (slope > 0.05 ? 4 : 0.3)
-  }
-
   buildOutlines() {
     const { outlines } = this.data!
-    this.outlineSizes = new Float32Array(outlines.length)
-    this.outlineEnds = new Uint32Array(outlines.length)
-    const position: number[] = []
-    const normal: number[] = []
-    const colour: number[] = []
-    const wall: number[] = []
-    const looks: number[] = []
-    const index: number[] = []
+    const n = outlines.length
+    this.outlineSizes = new Float32Array(n)
+    this.wallEnds = new Uint32Array(n)
+    this.roofEnds = new Uint32Array(n)
+    const points = outlines.reduce((sum, { points }) => sum + points.length / 2, 0)
+    // One of each for a wall, which the graphics card makes into its four corners.
+    const ends = new Float32Array(points * 4)
+    const rise = new Float32Array(points * 4)
+    const sort = new Float32Array(points * 2)
+    const tint = new Float32Array(points * 3)
+    // And one for each corner of a roof.
+    const position = new Float32Array(points * 3)
+    const look = new Float32Array(points * 3)
+    const colour = new Float32Array(points * 3)
+    const index = new (points > 65535 ? Uint32Array : Uint16Array)(points * 3)
+    const box = new THREE.Box3()
+    const [low, high] = [new THREE.Vector3(), new THREE.Vector3()]
+    let v = 0
+    let used = 0
     outlines.forEach(({ points, height }, o) => {
       const { ring, area, base, top } = this.outline(o)
-      const n = ring.length
       const [mx, mz] = middle(ring)
-      const { kind, seed, colour: c } = lookOf(points[0], points[1], area, height,
-        this.within(COMMERCIAL, this.x + mx, this.z + mz))
-      const ground = top - height
-      for (let i = 0; i < n; i++) {
-        const a = ring[i]
-        const b = ring[(i + 1) % n]
-        const length = a.distanceTo(b) || 1
-        const [nx, nz] = [(b.y - a.y) / length, (a.x - b.x) / length]
-        const v = position.length / 3
-        position.push(a.x, base, a.y, b.x, base, b.y, b.x, top, b.y, a.x, top, a.y)
-        for (let k = 0; k < 4; k++) {
-          normal.push(nx, 0, nz)
-          colour.push(c.r, c.g, c.b)
-          looks.push(kind, seed, 0, height)
-          wall.push(k === 1 || k === 2 ? length : 0, k < 2 ? base - ground : height, length)
-        }
-        index.push(v, v + 2, v + 1, v, v + 3, v + 2)
+      const { kind, seed, colour: c } = lookOf(points[0], points[1], area, height, this.commercial(this.x + mx, this.z + mz))
+      const first = v
+      ring.forEach((a, i) => {
+        const b = ring[(i + 1) % ring.length]
+        ends.set([a.x, a.y, b.x, b.y], v * 4)
+        rise.set([base, top, seed, a.distanceTo(b) || 1], v * 4)
+        sort.set([kind, height], v * 2)
+        c.toArray(tint, v * 3)
+        position.set([a.x, top, a.y], v * 3)
+        look.set([kind, seed, height], v * 3)
+        c.toArray(colour, v * 3)
+        box.expandByPoint(low.set(a.x, base, a.y)).expandByPoint(high.set(a.x, top, a.y))
+        v++
+      })
+      for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(ring, [])) {
+        index[used++] = first + a
+        index[used++] = first + c
+        index[used++] = first + b
       }
-      const v = position.length / 3
-      for (const p of ring) {
-        position.push(p.x, top, p.y)
-        normal.push(0, 1, 0)
-        colour.push(c.r, c.g, c.b)
-        looks.push(kind, seed, 0, height)
-        wall.push(0, 0, 0)
-      }
-      for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(ring, [])) index.push(v + a, v + c, v + b)
       this.outlineSizes[o] = Math.sqrt(area) + height
-      this.outlineEnds[o] = index.length
+      this.wallEnds[o] = v
+      this.roofEnds[o] = used
     })
-    const geometry = new THREE.BufferGeometry()
-    geometry.setIndex(index)
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3))
-    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3))
-    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colour, 3))
-    geometry.setAttribute('wall', new THREE.Float32BufferAttribute(wall, 3))
-    geometry.setAttribute('look', new THREE.Float32BufferAttribute(looks, 4))
-    this.outlines = new THREE.Mesh(geometry, OUTLINE_WALLS)
-    this.outlines.receiveShadow = true
-    this.group.add(this.outlines)
+    const walls = new THREE.InstancedBufferGeometry()
+    walls.setIndex(WALL.index)
+    walls.setAttribute('position', WALL.attributes.position)
+    const roofs = new THREE.BufferGeometry()
+    roofs.setIndex(new THREE.BufferAttribute(index.slice(0, used), 1))
+    const each: [THREE.BufferGeometry, string, THREE.BufferAttribute][] = [
+      [walls, 'ends', new THREE.InstancedBufferAttribute(ends, 4)], [walls, 'rise', new THREE.InstancedBufferAttribute(rise, 4)],
+      [walls, 'sort', new THREE.InstancedBufferAttribute(sort, 2)], [walls, 'color', new THREE.InstancedBufferAttribute(tint, 3)],
+      [roofs, 'position', new THREE.BufferAttribute(position, 3)], [roofs, 'look', new THREE.BufferAttribute(look, 3)],
+      [roofs, 'color', new THREE.BufferAttribute(colour, 3)],
+    ]
+    for (const [geometry, name, attribute] of each) {
+      geometry.setAttribute(name, attribute)
+      handOver(attribute)
+    }
+    handOver(roofs.index)
+    walls.boundingSphere = box.getBoundingSphere(new THREE.Sphere())
+    roofs.boundingSphere = walls.boundingSphere.clone()
+    this.outlines = { walls: new THREE.Mesh(walls, WALLS), roofs: new THREE.Mesh(roofs, ROOFS) }
+    this.outlines.walls.customDepthMaterial = WALL_SHADOWS
+    for (const mesh of Object.values(this.outlines)) {
+      mesh.receiveShadow = true
+      this.group.add(mesh)
+    }
   }
 
   dropOutlines() {
     if (!this.outlines) return
-    this.group.remove(this.outlines)
-    this.outlines.geometry.dispose()
+    for (const mesh of Object.values(this.outlines)) {
+      this.group.remove(mesh)
+      mesh.geometry.dispose()
+    }
     this.outlines = null
   }
 
   /** Draw only the buildings big enough to see. Both lists run from large to small. */
-  cull() {
+  cull(changed = true) {
+    // From a little nearer or further it is all but the same.
+    if (!changed && Math.abs(this.distance - this.culledAt) < this.culledAt * 0.01) return
+    this.culledAt = this.distance
     const smallest = this.distance * MIN_SIZE
     const shadows = this.distance < SHADOWS_WITHIN
     if (this.boxes) {
@@ -604,17 +400,13 @@ export class Tile {
     }
     if (this.outlines) {
       const n = countAbove(this.outlineSizes, smallest)
-      this.outlines.visible = n > 0
-      this.outlines.geometry.setDrawRange(0, n ? this.outlineEnds[n - 1] : 0)
-      this.outlines.castShadow = shadows
+      const { walls, roofs } = this.outlines
+      walls.geometry.instanceCount = n ? this.wallEnds[n - 1] : 0
+      roofs.geometry.setDrawRange(0, n ? this.roofEnds[n - 1] : 0)
+      walls.visible = roofs.visible = n > 0
+      walls.castShadow = roofs.castShadow = shadows
     }
   }
-}
-
-function middle(ring: THREE.Vector2[]): [number, number] {
-  let [x, z] = [0, 0]
-  for (const p of ring) [x, z] = [x + p.x, z + p.y]
-  return [x / ring.length, z / ring.length]
 }
 
 function countAbove(sorted: Float32Array, limit: number): number {
@@ -628,140 +420,40 @@ function countAbove(sorted: Float32Array, limit: number): number {
   return lo
 }
 
-function nearest(x: number, z: number, ax: number, az: number, bx: number, bz: number) {
-  const [dx, dz] = [bx - ax, bz - az]
-  const t = THREE.MathUtils.clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1)
-  const [px, pz] = [ax + dx * t, az + dz * t]
-  return { x: px, z: pz, distance: Math.hypot(x - px, z - pz) }
-}
-
 const levelFor = (levels: { within: number }[], distance: number, current: number) =>
   // Hold on to the current level a little longer, so tiles on a boundary do not flicker.
   levels.findIndex((l, i) => distance < l.within * (i === current ? 1.12 : 1))
 
-export class City {
+export class City extends Survey<Tile> {
   group = new THREE.Group()
   tiles: Tile[] = []
   loaded = 0
   failed: Error | null = null
+  /** Sends a picture to the graphics card. Otherwise that waits until its tile is seen, and the canvas is kept till then. */
+  upload: ((texture: THREE.Texture) => void) | null = null
+  /** Packs the pictures of distant tiles, where the graphics card can read them. */
+  packer: Crew | null = null
+  onTile: ((tile: Tile, map: ArrayBuffer) => void) | null = null
+  private packing = 0
   private anisotropy: number
   private inFlight = 0
-  private world: World
-  private grid: Tile[] = [] // never reordered, unlike `tiles`
 
   constructor(world: World, anisotropy: number) {
+    super(world, (ix, iz) => new Tile(world, ix, iz))
     this.anisotropy = anisotropy
-    this.world = world
-    for (let ix = 0; ix < world.info.nx; ix++) {
-      for (let iz = 0; iz < world.info.nz; iz++) {
-        const tile = new Tile(world, ix, iz)
-        tile.buildTerrain(TERRAIN.length - 1)
-        this.tiles.push(tile)
-        this.grid.push(tile)
-        this.group.add(tile.group)
-      }
+    this.tiles = [...this.all]
+    for (const tile of this.tiles) {
+      tile.buildTerrain(TERRAIN.length - 1)
+      this.group.add(tile.group)
+      for (const event of ['childadded', 'childremoved'] as const) tile.group.addEventListener(event, () => { changed = true })
     }
-  }
-
-  get tileSize(): number {
-    return this.world.info.tile
-  }
-
-  tileAt(x: number, z: number): Tile | null {
-    const { tile, x0, z0, nx, nz } = this.world.info
-    const ix = Math.floor((x - x0) / tile)
-    const iz = Math.floor((z - z0) / tile)
-    return ix >= 0 && ix < nx && iz >= 0 && iz < nz ? this.grid[ix * nz + iz] : null
-  }
-
-  /** The cell holding a world position, or null if its tile has not loaded. */
-  cellAt(x: number, z: number): Cell | null {
-    const tile = this.tileAt(x, z)
-    if (!tile?.data) return null
-    const half = this.world.info.tile / 2
-    return tile.cell(Math.floor((x - tile.x + half) / CELL), Math.floor((z - tile.z + half) / CELL))
-  }
-
-  /** The cells within `rings` of a position. */
-  private *around(x: number, z: number, rings: number): Generator<Cell> {
-    for (let v = -rings; v <= rings; v++) {
-      for (let u = -rings; u <= rings; u++) {
-        const cell = this.cellAt(x + u * CELL, z + v * CELL)
-        if (cell) yield cell
-      }
+    // Tiles never move, so there is only something to work out when they have something new on them.
+    let changed = true
+    const place = this.group.updateMatrixWorld.bind(this.group)
+    this.group.updateMatrixWorld = () => {
+      if (changed) place(true)
+      changed = false
     }
-  }
-
-  /** Whether a building covers a position, or comes within `margin` metres of it. */
-  built(x: number, z: number, margin: number): boolean {
-    for (const { tile, boxes, outlines } of this.around(x, z, 2)) {
-      const [px, pz] = [x - tile.x, z - tile.z]
-      const b = tile.data!.boxes
-      for (const i of boxes) {
-        const [dx, dz] = [px - b[i * 6] / 10, pz - b[i * 6 + 1] / 10]
-        const [cos, sin] = [Math.cos(b[i * 6 + 4] / 10000), Math.sin(b[i * 6 + 4] / 10000)]
-        if (Math.abs(dx * cos - dz * sin) < b[i * 6 + 2] / 20 + margin &&
-          Math.abs(dx * sin + dz * cos) < b[i * 6 + 3] / 20 + margin) return true
-      }
-      for (const o of outlines) {
-        const p = tile.data!.outlines[o].points
-        let inside = false
-        for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
-          const [ax, az, bx, bz] = [p[i] / 10, p[i + 1] / 10, p[j] / 10, p[j + 1] / 10]
-          if (nearest(px, pz, ax, az, bx, bz).distance < margin) return true
-          if (az > pz !== bz > pz && px < ((bx - ax) * (pz - az)) / (bz - az) + ax) inside = !inside
-        }
-        if (inside) return true
-      }
-    }
-    return false
-  }
-
-  /** The closest point on a road that cars use, within about 500 m. Alleys and driveways count as further off.
-   * Flyovers are left out unless `raised`, as those below cannot reach them. */
-  nearestRoad(x: number, z: number, allowed: (x: number, z: number) => boolean, raised = false): RoadPoint | null {
-    let best = null as RoadPoint | null
-    for (const rings of [1, 4]) {
-      for (const { segments } of this.around(x, z, rings)) {
-        for (const segment of segments) {
-          if (segment.kind > 2 || segment.under || (segment.raised && !raised)) continue
-          const p = nearest(x, z, segment.ax, segment.az, segment.bx, segment.bz)
-          if (segment.width < 5) p.distance += 40
-          if (p.distance < (best?.distance ?? Infinity) && allowed(p.x, p.z)) best = { ...p, segment }
-        }
-      }
-      if (best) break
-    }
-    return best
-  }
-
-  /** Whether a position is in open water, and not on a bridge or a causeway. */
-  wet(x: number, z: number): boolean {
-    const tile = this.tileAt(x, z)
-    if (!tile?.data || !tile.wet(x, z)) return false
-    return !this.onRoad(x, z, 3)
-  }
-
-  /** Whether a road, or a path if `kinds` allows, runs through a position. */
-  onRoad(x: number, z: number, kinds: number): boolean {
-    return !!this.cellAt(x, z)?.segments.some((s) =>
-      s.kind <= kinds && nearest(x, z, s.ax, s.az, s.bx, s.bz).distance < s.width / 2 + 1.5)
-  }
-
-  /** The stretches of road, path and so on in the cell at a position. */
-  segmentsNear(x: number, z: number): Segment[] {
-    return this.cellAt(x, z)?.segments ?? []
-  }
-
-  /** Whether a position is on the surface of a road, or of a path if `kinds` allows, away from its edges. */
-  carriageway(x: number, z: number, kinds = 3): boolean {
-    // A wide road can reach into a cell that its middle never enters.
-    const cells = new Set([[-7, -7], [7, -7], [-7, 7], [7, 7]].map(([dx, dz]) => this.cellAt(x + dx, z + dz)))
-    for (const cell of cells) {
-      if (cell?.segments.some((s) => s.kind <= kinds && !s.under && !s.raised &&
-        nearest(x, z, s.ax, s.az, s.bx, s.bz).distance < s.width / 2 - (s.kind < 3 ? 0.05 : -0.3))) return true
-    }
-    return false
   }
 
   /** Bring tiles to the right detail, nearest first, spending at most `budget` ms. Returns true when all are done. */
@@ -770,19 +462,30 @@ export class City {
     for (const tile of this.tiles) tile.measure(camera)
     this.tiles.sort((a, b) => a.distance - b.distance)
     let settled = true
+    const packs = this.packer && !this.packer.failed
+    let sorted = 0
     for (const tile of this.tiles) {
       if (!tile.data) {
         settled = false
         if (!tile.loading && this.inFlight < 8 && !this.failed) this.fetch(tile)
       }
-      tile.cull()
+      tile.cull(false)
+      if (tile.sorted && ++sorted > SORTED) tile.forget()
       if (tile.outlines && tile.distance > OUTLINES_WITHIN * 1.15) tile.dropOutlines()
       const work: (() => void)[] = []
       const terrain = levelFor(TERRAIN, tile.distance, tile.terrainLevel)
       if (terrain !== tile.terrainLevel) work.push(() => tile.buildTerrain(terrain))
       if (tile.data) {
         const paint = levelFor(PAINT, tile.distance, tile.paintLevel)
-        if (paint !== tile.paintLevel) work.push(() => timed(`paint ${PAINT[paint].pixels}`, () => tile.paint(paint, this.anisotropy)))
+        // The first picture, or a finer one, is drawn here and now. To replace one that is as fine or finer, a packed one can take its time.
+        if (packs && paint >= PACKED && tile.paintLevel >= 0 && paint >= tile.paintLevel) {
+          if (paint !== tile.paintLevel || !tile.packed) this.pack(tile, paint)
+        } else if (paint !== tile.paintLevel) {
+          work.push(() => timed(`paint ${PAINT[paint].pixels}`, () => {
+            tile.paint(paint, this.anisotropy)
+            this.upload?.(tile.terrain.material.map!)
+          }))
+        }
         if (!tile.boxes && tile.data.boxCount) work.push(() => tile.buildBoxes())
         if (!tile.outlines && tile.data.outlines.length && tile.distance < OUTLINES_WITHIN) {
           work.push(() => timed('outlines', () => tile.buildOutlines()))
@@ -800,11 +503,32 @@ export class City {
     return settled
   }
 
+  /** Have the worker make the picture of a tile, unless it is already busy enough. */
+  private async pack(tile: Tile, level: number) {
+    if (tile.packing >= 0 || this.packing >= PACKING) return
+    tile.packing = level
+    this.packing++
+    try {
+      const bytes = await this.packer!.ask({ type: 'picture', tile: tile.index, level })
+      // It may have come close in the meantime, and been drawn finer.
+      if (levelFor(PAINT, tile.distance, level) !== level) return
+      tile.unpack(bytes, level, this.anisotropy)
+      this.upload?.(tile.terrain.material.map!)
+    } catch {
+      // The worker has failed and said so. Pictures are drawn here from now on.
+    } finally {
+      tile.packing = -1
+      this.packing--
+    }
+  }
+
   private async fetch(tile: Tile) {
     tile.loading = true
     this.inFlight++
     try {
-      tile.data = parse(await fetchBuffer(tile.file))
+      const map = await fetchBuffer(tile.file)
+      this.onTile?.(tile, map)
+      tile.data = parse(map)
       this.loaded++
     } catch (error) {
       this.failed = error as Error

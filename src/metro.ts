@@ -19,7 +19,7 @@ interface Site {
   /** Half the length of the platform and its ramps, and how far right of the mapped middle they are centred. */
   half: number
   middle: number
-  /** How far beyond them the grounds go. */
+  /** How far beyond them the grounds go. The bus lanes are in them too, so that taxis stay out. */
   beyond: number
   /** How much the bus lanes climb for each metre to the right, as in tools/build_metro.py. */
   fall: number
@@ -96,7 +96,7 @@ export class MetroStation extends Landmark {
 
   private constructor(scene: THREE.Group, anisotropy: number, site: Site) {
     const { centre, facing, street, half, middle } = site
-    super(scene, new THREE.Vector3(centre[0], street, centre[1]), facing, anisotropy, (material, surface) => {
+    super(scene, new THREE.Vector3(centre[0], street, centre[1]), facing, { kind: 'station', middle, half: half + site.beyond, deep: site.deep }, anisotropy, (material, surface) => {
       // Lit signs, and a ceiling that catches light from the floor.
       const glow = { yellow: 0.55, panel: 0.22, white: 0.12, posters: 0.3 }[surface]
       if (glow) Object.assign(material, { emissive: material.color.clone(), emissiveMap: material.map, emissiveIntensity: glow })
@@ -168,12 +168,6 @@ export class MetroStation extends Landmark {
     const along = THREE.MathUtils.clamp(right, from, to)
     const side = Math.sign(forward) || 1
     return { at: this.place(along, side * 2.1, FLOOR + 0.03 + this.site.fall * along), yaw: this.group.rotation.y + (side > 0 ? 0 : Math.PI) }
-  }
-
-  /** The bus lanes too, so that taxis stay out of them. */
-  contains(x: number, z: number): boolean {
-    const [right, forward] = this.local(x, z)
-    return Math.abs(right - this.site.middle) < this.site.half + this.site.beyond && Math.abs(forward) < this.site.deep
   }
 
   /** Where a bus passing (x, z) should be: alongside the platform, and level with it. `pull` and `lift`

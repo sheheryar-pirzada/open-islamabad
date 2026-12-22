@@ -1,6 +1,6 @@
 /** The files written by tools/build_map.py, and ground height lookups. */
-import type { Benches } from './benches.ts'
 import { Flyover, type FlyoverInfo } from './flyover.ts'
+import type { Levels } from './levels.ts'
 import { Underpass, type UnderpassInfo } from './underpass.ts'
 
 export interface MapInfo {
@@ -39,7 +39,7 @@ export class World {
   cols: number
   rows: number
   /** Levelled ground along hill roads. */
-  benches: Benches | null = null
+  benches: Levels | null = null
   underpasses: Underpass[]
   flyovers: Flyover[]
 

@@ -11,6 +11,7 @@ import type { MetroStation } from './metro.ts'
 import { GROUPS, type Physics } from './physics.ts'
 import { loadShapes, shiny, type Obstacle } from './traffic.ts'
 import type { World } from './world.ts'
+import { square, type Lanes } from './keepout.ts'
 
 // Metres behind the nose, as in tools/build_bus.py.
 const [AXLE_1, AXLE_2, JOINT, AXLE_3, LENGTH] = [2.9, 9.4, 11.6, 15.1, 18]
@@ -92,8 +93,8 @@ export class Buses {
   private half: number
   /** Where the two directions cross, as they keep right in Rawalpindi and left in Islamabad. */
   private cross: [number, number]
-  /** Which points of the route are near each square of ground. */
-  private near = new Map<number, number[]>()
+  /** For keeping trees and lamps off the lanes. */
+  lanes: Lanes
   /** Seconds from setting out to each point of the route, and to each stop, with nothing in the way. */
   private reached: Float32Array
   private called: number[] = []
@@ -113,6 +114,7 @@ export class Buses {
     this.cross = route.cross
     this.x = Float64Array.from(route.points, (p) => p[0])
     this.z = Float64Array.from(route.points, (p) => p[1])
+    this.lanes = { x: this.x, z: this.z, near: new Map() }
     this.deck = new Float32Array(n)
     this.lift = new Float32Array(n)
     // The map is a metre or two out in places, so draw in alongside the platforms that are there to see.
@@ -137,7 +139,7 @@ export class Buses {
     this.limit = this.limits()
     for (let i = 0; i < n; i++) {
       const squares = new Set([[-6, -6], [6, -6], [-6, 6], [6, 6]].map(([dx, dz]) => square(this.x[i] + dx, this.z[i] + dz)))
-      for (const key of squares) this.near.set(key, [...(this.near.get(key) ?? []), i])
+      for (const key of squares) this.lanes.near.set(key, [...(this.lanes.near.get(key) ?? []), i])
     }
 
     // Stand with the middle of the bus at the middle of the platform.
@@ -293,17 +295,6 @@ export class Buses {
   /** Whether one that has caught up with the next should wait for it to get ahead again. */
   private early(bus: Bus, gap: number): boolean {
     return bus.standing > 0 && bus.standing < 2 && gap < (this.length / this.buses.length) * 0.3
-  }
-
-  /** Whether a bus going by would pass over a point, for keeping trees and lamps off the lanes. */
-  passes(x: number, z: number): boolean {
-    for (const i of this.near.get(square(x, z)) ?? []) {
-      const j = (i + 1) % this.x.length
-      const [dx, dz] = [this.x[j] - this.x[i], this.z[j] - this.z[i]]
-      const t = clamp(((x - this.x[i]) * dx + (z - this.z[i]) * dz) / (dx * dx + dz * dz), 0, 1)
-      if (Math.hypot(x - this.x[i] - dx * t, z - this.z[i] - dz * t) < 1.6) return true
-    }
-    return false
   }
 
   /** Circles that cover the buses near the player, for taxis to stop at. */
@@ -501,7 +492,6 @@ export class Buses {
 }
 
 const LOG = 0.25 // seconds
-const square = (x: number, z: number) => Math.floor(x / 16) * 65536 + Math.floor(z / 16)
 const [SPOT, WAY, RIGHT, UP, SIZE] = Array.from({ length: 5 }, () => new THREE.Vector3())
 const AXLES = Array.from({ length: 3 }, () => new THREE.Vector3())
 const ENDS = Array.from({ length: 3 }, () => new THREE.Vector3())

@@ -170,6 +170,10 @@ export class Detail {
         if (tile) tiles.add(tile)
       }
     }
+    // Lawns and drives come from the worker. Ask for them all before giving up for now.
+    let planned = true
+    for (const [x, z] of around(at)) planned = (this.dressing?.planned(x, z) ?? true) && planned
+    if (!planned) return
     const sheet = this.shown === 0 ? 1 : 0
     const centre = new THREE.Vector2(at.x, at.z)
     this.job = { steps: draw(this.sheets[sheet].canvas, centre, tiles, this.city.tileSize, this.cells(at)), sheet, centre }
@@ -177,15 +181,18 @@ export class Detail {
 
   /** Every cell that shows on a sheet, with the drives and lawns in it. */
   private *cells(at: THREE.Vector3): Generator<Plan> {
-    const rings = Math.ceil(SIZE / 2 / CELL)
-    for (let v = -rings; v <= rings; v++) {
-      for (let u = -rings; u <= rings; u++) {
-        const [x, z] = [at.x + u * CELL, at.z + v * CELL]
-        const cell = this.city.cellAt(x, z)
-        if (cell) yield { cell, patches: this.dressing?.patches(x, z) ?? [] }
-      }
+    for (const [x, z] of around(at)) {
+      const cell = this.city.cellAt(x, z)
+      if (cell) yield { cell, patches: this.dressing?.patches(x, z) ?? [] }
     }
   }
+}
+
+/** A position in every cell that shows on a sheet. */
+function around({ x, z }: { x: number; z: number }): [x: number, z: number][] {
+  const rings = Math.ceil(SIZE / 2 / CELL)
+  const steps = Array.from({ length: rings * 2 + 1 }, (_, i) => (i - rings) * CELL)
+  return steps.flatMap((v) => steps.map((u): [number, number] => [x + u, z + v]))
 }
 
 interface Plan { cell: Cell; patches: Patch[] }
