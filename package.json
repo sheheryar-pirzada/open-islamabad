@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "data": "uv run tools/fetch_data.py",
     "map": "uv run tools/build_map.py",
-    "weather": "uv run tools/fetch_weather.py"
+    "weather": "uv run tools/fetch_weather.py",
+    "kit": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_kit.py"
   },
   "devDependencies": {
     "@gltf-transform/cli": "^4.5.1",

@@ -6,8 +6,8 @@
 import * as THREE from 'three'
 import { AREA_COLOURS, LINE_COLOURS, type City, type Tile } from './tiles.ts'
 
-const SIZE = 640 // metres
-const MOVE = 110 // redraw when the player is this far from the centre
+const SIZE = 420 // metres
+const MOVE = 70 // redraw when the player is this far from the centre
 const CEILING = 450 // no use above this height
 const LANE = 3.5
 
@@ -38,8 +38,12 @@ export const GROUND_FRAGMENT = `diffuseColor.rgb *= vColor.rgb;
   float edge = max( abs( detailAt.x ), abs( detailAt.y ) );
   diffuseColor.rgb = mix( diffuseColor.rgb, natural * ( 1.0 - fine.a ) + fine.rgb,
     detailOn * ( 1.0 - smoothstep( 0.42, 0.49, edge ) ) );
-  // Fine unevenness, so that movement can be felt over plain ground.
+  // Seen from afar, greenery breaks up into tree tops, where single trees are no longer drawn.
   float grainFar = length( vViewPosition );
+  float leafy = smoothstep( 1.06, 1.3, diffuseColor.g / max( diffuseColor.r, 0.01 ) ) * smoothstep( 500.0, 2200.0, grainFar );
+  float tops = grain( groundAt * 0.07 ) + 0.6 * grain( groundAt * 0.031 );
+  diffuseColor.rgb *= 1.0 - leafy * ( 0.2 - 0.75 * tops * ( 1.0 - 0.6 * smoothstep( 5000.0, 14000.0, grainFar ) ) );
+  // Fine unevenness, so that movement can be felt over plain ground.
   diffuseColor.rgb *= 1.0 + 0.16 * grain( groundAt * 2.3 ) * ( 1.0 - smoothstep( 15.0, 60.0, grainFar ) )
     + 0.12 * grain( groundAt * 0.35 ) * ( 1.0 - smoothstep( 80.0, 350.0, grainFar ) );`
 
@@ -161,7 +165,7 @@ function* draw(canvas: HTMLCanvasElement, centre: THREE.Vector2, tiles: Set<Tile
     }
     // All the kerbs first, so they never cut across a junction.
     for (const [i, { kind, width, points }] of visible.entries()) {
-      if (kind < 3) stroke(points, '#8d8a80', width * 10 + (kind < 2 ? 10 : 6))
+      if (kind < 3) stroke(points, '#b3afa2', width * 10 + (kind < 2 ? 9 : 6))
       if (i % 20 === 0) yield
     }
     for (const [i, { kind, width, points }] of visible.entries()) {

@@ -1,10 +1,12 @@
 import * as THREE from 'three'
 import './style.css'
 import { Detail } from './detail.ts'
+import { Dressing } from './dressing.ts'
 import { Drone } from './drone.ts'
 import { Kites } from './glider.ts'
 import { Hud, setStatus } from './hud.ts'
 import { Input } from './input.ts'
+import { blow, loadKit } from './kit.ts'
 import { Physics } from './physics.ts'
 import { Player } from './player.ts'
 import { HAZE, Light, makeHorizon, makeLandmarks, makeSky } from './scenery.ts'
@@ -28,12 +30,16 @@ async function start() {
   const sky = makeSky()
   const light = new Light()
   const { group: landmarks, courtyard } = makeLandmarks(world)
-  const physics = await Physics.create(world, city)
+  const [physics, kit] = await Promise.all([Physics.create(world, city), loadKit()])
+  const [mx, mz] = world.info.landmarks['Pakistan Monument'].centre
+  const dressing = new Dressing(world, city, kit.shapes, kit.material,
+    (x, z) => !!courtyard?.contains(x, z) || Math.hypot(x - mx, z - mz) < 48)
+  physics.dressing = dressing
   for (const landmark of landmarks.children) physics.addModel(landmark)
   if (courtyard) physics.addBarrier(courtyard.centre, courtyard.half, courtyard.angle)
   const player = new Player(world, city, physics, new Input(canvas), camera, drone, courtyard)
   const kites = new Kites(world)
-  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, player.group, kites.mesh)
+  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, player.group, kites.mesh, dressing.group)
   const hud = new Hud(world, drone, player)
 
   // Start above Blue Area, looking up the avenue to the mosque and the hills.
@@ -60,7 +66,7 @@ async function start() {
   let ready = false
   const was = new THREE.Vector3()
   const ahead = new THREE.Vector3()
-  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail }
+  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing }
   if (import.meta.env.DEV) Object.assign(window, { game: state })
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(Math.max(now - last, 0) / 1000, 0.1)
@@ -69,9 +75,11 @@ async function start() {
     player.update(dt)
     kites.update(player.position, now / 1000)
     state.settled = city.update(camera.position, ready ? 5 : 30)
+    blow(now / 1000)
+    if (ready) dressing.update(camera, dt)
     // Lead the player by a couple of seconds, unless they have just jumped somewhere.
     ahead.subVectors(player.position, was).multiplyScalar(2 / Math.max(dt, 0.001))
-    if (ahead.length() > 90) ahead.setLength(ahead.length() > 2000 ? 0 : 90)
+    if (ahead.length() > 70) ahead.setLength(ahead.length() > 2000 ? 0 : 70)
     detail.update(ahead.add(player.position), player.altitude, dt, 3)
     if (!ready && city.loaded >= 40) {
       ready = true

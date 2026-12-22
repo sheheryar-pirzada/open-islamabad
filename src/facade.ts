@@ -1,0 +1,150 @@
+/** What the walls and roofs of ordinary buildings look like. Drawn in the shader, so all of them can have it. */
+import * as THREE from 'three'
+
+export const HOUSE = 0
+export const FLATS = 1
+export const SHOPS = 2
+export const OFFICE = 3
+
+const PARAPET = 0.8
+
+/** How a wall is divided up. The shader does the same sums, so parts can be fixed to it. */
+export const floorsOf = (height: number) => Math.max(1, Math.floor((height - PARAPET) / 3.3 + 0.5))
+export const floorHeight = (height: number) => (height - PARAPET) / floorsOf(height)
+export const baysOf = (length: number) => Math.max(1, Math.floor(length / 3.4 + 0.5))
+
+const PLASTER = ['#dcd6c8', '#e4e0d6', '#d3c7b0', '#cfc9bd', '#d9c9ae', '#c9c4ba', '#dccfc0', '#bfb6a6', '#c7a48c', '#a8765c']
+  .map((c) => new THREE.Color(c))
+const STONE = ['#c9c6be', '#b9b5ab', '#d5d1c6', '#a9a9a6', '#c4b8a2'].map((c) => new THREE.Color(c))
+
+export interface Look { kind: number; seed: number; colour: THREE.Color }
+
+export function random(x: number, z: number): number {
+  const r = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453
+  return r - Math.floor(r)
+}
+
+export function lookOf(x: number, z: number, area: number, height: number, commercial: boolean): Look {
+  const seed = random(x, z)
+  const kind = height > 17 || (area > 1200 && height > 9) ? OFFICE : commercial ? SHOPS : area > 420 && height > 9 ? FLATS : HOUSE
+  const list = kind === OFFICE ? STONE : PLASTER
+  // The last colours, brick and terracotta, are less common.
+  const colour = list[Math.floor(seed ** 1.35 * list.length)].clone().multiplyScalar(0.8 + 0.2 * random(z, x))
+  return { kind, seed, colour }
+}
+
+/**
+ * Boxes work out their wall positions from their size. Outlined buildings carry them as `wall`:
+ * metres along the wall, metres above the ground, and the length of the wall.
+ * `look` is kind, seed, how far the ground is above the bottom of the walls, and height.
+ */
+export function wallMaterial(boxes: boolean): THREE.MeshLambertMaterial {
+  const material = new THREE.MeshLambertMaterial({ vertexColors: !boxes })
+  material.customProgramCacheKey = () => `walls-${boxes}`
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute vec4 look; ${boxes ? '' : 'attribute vec3 wall;'}
+        varying vec4 onWall; varying vec3 onLook; varying vec2 onRoof;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        ${boxes ? `
+        vec3 size = vec3( length( instanceMatrix[ 0 ].xyz ), length( instanceMatrix[ 1 ].xyz ), length( instanceMatrix[ 2 ].xyz ) );
+        bool endWall = abs( normal.x ) > 0.5;
+        float along = endWall ? size.z : size.x;
+        onWall = vec4( ( ( endWall ? -sign( normal.x ) * position.z : sign( normal.z ) * position.x ) + 0.5 ) * along, position.y * size.y - look.z, along, look.w );
+        onRoof = position.xz * size.xz;
+        onLook = vec3( look.x, look.y + ( endWall ? 0.31 : 0.0 ) + ( normal.x + normal.z ) * 0.07, normal.y );
+        ` : `
+        onWall = vec4( wall, look.w );
+        onRoof = position.xz;
+        onLook = vec3( look.x, look.y + fract( wall.z * 7.31 ) * 0.4, normal.y );`}`)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${PARS}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        diffuseColor.rgb = onLook.z > 0.5 ? roof( diffuseColor.rgb, length( vViewPosition ) ) : facade( diffuseColor.rgb );`)
+  }
+  return material
+}
+
+const PARS = /* glsl */`
+  varying vec4 onWall; varying vec3 onLook; varying vec2 onRoof;
+  float chance( vec2 p ) { p = fract( p * vec2( 0.1031, 0.1130 ) + 0.317 ); p += dot( p, p.yx + 33.33 ); return fract( ( p.x + p.y ) * p.x ); }
+  float speckle( vec2 p ) {
+    vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
+    return mix( mix( chance( i ), chance( i + vec2( 1, 0 ) ), f.x ), mix( chance( i + vec2( 0, 1 ) ), chance( i + vec2( 1, 1 ) ), f.x ), f.y );
+  }
+  // 1 inside a rectangle, with an edge as soft as a pixel.
+  float inside( vec2 p, vec2 halfSize, vec2 soft ) {
+    vec2 e = clamp( ( halfSize - abs( p ) ) / soft + 0.5, 0.0, 1.0 ); return e.x * e.y;
+  }
+  vec3 roof( vec3 plaster, float far ) {
+    float near = 1.0 - smoothstep( 60.0, 300.0, far );
+    vec3 c = mix( vec3( 0.42, 0.40, 0.36 ), plaster, 0.3 );
+    return c * ( 0.92 + 0.2 * speckle( onRoof * 0.4 + onLook.y * 50.0 ) + near * 0.12 * ( speckle( onRoof * 5.0 ) - 0.5 ) );
+  }
+  vec3 facade( vec3 plaster ) {
+    float kind = floor( onLook.x + 0.5 ), seed = onLook.y, u = onWall.x, v = onWall.y, h = onWall.w;
+    float floors = max( 1.0, floor( ( h - 0.8 ) / 3.3 + 0.5 ) ), tall = ( h - 0.8 ) / floors;
+    float bays = max( 1.0, floor( onWall.z / 3.4 + 0.5 ) ), wide = onWall.z / bays;
+    vec2 at = vec2( u / wide, v / tall ), id = floor( at ), m = ( at - id - vec2( 0.5, 0.52 ) ) * vec2( wide, tall );
+    vec2 soft = max( fwidth( onWall.xy ), vec2( 0.004 ) );
+    float blur = smoothstep( 0.35, 1.6, max( soft.x, soft.y ) ); // too far off to tell windows apart
+    float r = chance( id + floor( seed * 977.0 ) ), s = chance( vec2( floor( seed * 1531.0 ), kind ) );
+    bool office = kind > 2.5, shop = kind > 1.5 && ! office;
+    vec3 wall = plaster;
+    wall *= 0.94 + 0.12 * speckle( onWall.xy * vec2( 0.5, 0.12 ) + seed * 90.0 );          // weathering
+    wall *= 1.0 - 0.22 * ( 1.0 - smoothstep( 0.0, 1.3, v ) );                               // splashed at the bottom
+    wall *= 1.0 - 0.16 * smoothstep( h - 2.6, h - 0.8, v ) * speckle( vec2( u * 1.7 + seed * 70.0, 0.5 ) ); // streaks from the roof
+    if ( v > h - 0.8 ) {
+      wall *= 1.06;
+      return mix( wall * 0.72, wall, clamp( ( v - h + 0.8 ) / soft.y - 0.12 / soft.y + 0.5, 0.0, 1.0 ) );
+    }
+    vec2 size = office ? ( s < 0.45 ? vec2( wide * 0.5 - 0.06, tall * 0.34 ) : vec2( wide * 0.33, tall * 0.33 ) )
+      : vec2( mix( 0.55, 0.95, s ), mix( 0.62, 0.8, fract( s * 7.0 ) ) );
+    size.x = min( size.x, wide * 0.5 - 0.05 );
+    float there = office || onWall.z > 6.0 ? step( r, office ? 1.0 : 0.82 ) : step( r, 0.45 );
+    vec3 glass = mix( vec3( 0.025, 0.034, 0.042 ), vec3( 0.15, 0.19, 0.22 ), 0.25 + 0.5 * fract( r * 13.0 ) + 0.35 * m.y / tall );
+    if ( office ) glass = mix( glass, vec3( 0.05, 0.085, 0.105 ), 0.7 );
+    else if ( fract( r * 31.0 ) > 0.6 ) glass = mix( glass, vec3( 0.42, 0.37, 0.30 ), 0.45 ); // curtains
+    float pane = inside( m, size, soft ) * there, frame = inside( m, size + 0.07, soft ) * there;
+    // Glazing bars, and the shade a projecting slab throws over the top of the window.
+    float bar = 1.0 - inside( vec2( abs( m.x ) - size.x * 0.5, 0.0 ), vec2( size.x * 0.5 - 0.025, 1.0 ), soft );
+    vec3 c = wall;
+    if ( ! office ) {
+      float slab = inside( m - vec2( 0.0, size.y + 0.24 ), vec2( size.x + 0.28, 0.06 ), soft ) * there;
+      float under = inside( m - vec2( 0.0, size.y - 0.02 ), vec2( size.x + 0.28, 0.2 ), soft ) * there;
+      c *= 1.0 - 0.35 * under * ( 1.0 - blur );
+      c = mix( c, plaster * 1.12, slab );
+      glass *= 1.0 - 0.45 * under;
+    }
+    c = mix( c, vec3( s > 0.5 ? 0.5 : 0.09 ), frame );
+    c = mix( c, mix( glass, vec3( s > 0.5 ? 0.5 : 0.09 ), bar * 0.8 ), pane );
+    float cover = 4.0 * size.x * size.y / ( wide * tall ) * ( office ? 1.0 : onWall.z > 6.0 ? 0.82 : 0.45 );
+    c = mix( c, mix( wall, vec3( 0.10, 0.12, 0.13 ), cover ), blur );
+    // A line at each floor.
+    float line = inside( vec2( 0.0, ( at.y - floor( at.y + 0.5 ) ) * tall ), vec2( 1.0, 0.07 ), soft );
+    c = mix( c, wall * ( s > 0.4 ? 1.1 : 0.8 ), line * ( 1.0 - blur ) * step( tall * 0.5, v ) );
+    if ( shop && v < tall ) {
+      // Shutters and lit shopfronts under a row of painted signs.
+      vec3 paint = 0.5 + 0.5 * cos( 6.2832 * ( chance( id + seed * 311.0 ) + vec3( 0.0, 0.36, 0.64 ) ) );
+      paint = mix( vec3( dot( paint, vec3( 0.333 ) ) ), paint, 0.75 ) * 0.42 + 0.03;
+      vec2 q = vec2( m.x, v );
+      float front = inside( q - vec2( 0.0, 1.25 ), vec2( wide * 0.5 - 0.14, 1.25 ), soft );
+      float ribs = 0.8 + 0.2 * mix( cos( v * 48.0 ), 0.0, smoothstep( 0.02, 0.07, soft.y ) );
+      vec3 behind = r < 0.45 ? mix( vec3( 0.30, 0.31, 0.31 ), paint, 0.35 ) * ribs
+        : // goods on shelves, behind glass
+          mix( vec3( 0.07, 0.065, 0.055 ), mix( vec3( 0.34, 0.27, 0.17 ), paint, 0.3 ),
+            ( 0.35 + 0.65 * chance( floor( q * vec2( 5.0, 2.2 ) ) + floor( r * 60.0 ) ) * ( 1.0 - smoothstep( 0.1, 0.4, soft.x ) ) )
+            * smoothstep( 0.08, 0.2, fract( q.y * 2.2 ) ) * step( 0.45, q.y ) );
+      c = mix( wall * 0.85, behind, front );
+      float sign = inside( q - vec2( 0.0, 2.62 + ( tall - 2.62 ) * 0.42 - 0.05 ), vec2( wide * 0.5 - 0.06, 0.36 ), soft );
+      vec2 letter = vec2( m.x * 4.2, v * 3.0 );
+      float writing = step( 0.56, speckle( letter + r * 90.0 ) ) * inside( q - vec2( 0.0, 2.62 + ( tall - 2.62 ) * 0.42 - 0.05 ), vec2( wide * 0.34, 0.15 ), soft );
+      c = mix( c, mix( paint, vec3( 0.75, 0.72, 0.62 ), writing * ( 1.0 - smoothstep( 0.05, 0.2, soft.x ) ) ), sign );
+    } else if ( ! office && v < 2.3 && abs( id.x - floor( fract( seed * 5.7 ) * bays ) ) < 0.5 ) {
+      vec2 q = vec2( m.x, v - 1.1 );
+      c = mix( wall, vec3( 0.13, 0.08, 0.05 ), inside( q, vec2( 0.55, 1.1 ), soft ) );
+      c = mix( c, vec3( 0.2, 0.13, 0.085 ), inside( vec2( abs( q.x ) - 0.27, abs( q.y ) - 0.5 ), vec2( 0.18, 0.36 ), soft ) );
+    }
+    return c;
+  }`

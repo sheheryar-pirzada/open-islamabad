@@ -183,7 +183,7 @@ export class Player {
     for (let n = 0; n < 500; n++) {
       const r = 0.6 * n ** 1.25
       const [px, pz] = [x + Math.cos(n * 2.4) * r, z + Math.sin(n * 2.4) * r]
-      if (this.city.built(px, pz, 0.6) || this.city.wet(px, pz) || this.courtyard?.inHall(px, pz)) continue
+      if (this.city.built(px, pz, 0.6) || this.city.wet(px, pz) || this.physics.dressing?.blocked(px, pz, 0.5) || this.courtyard?.inHall(px, pz)) continue
       spot = new THREE.Vector3(px, 0, pz)
       break
     }
@@ -198,7 +198,7 @@ export class Player {
     for (const [right, back] of [[1.45, 0], [-1.45, 0], [0, 2.8], [0, -2.8]]) {
       const x = car.position.x + Math.cos(car.yaw) * right + Math.sin(car.yaw) * back
       const z = car.position.z - Math.sin(car.yaw) * right + Math.cos(car.yaw) * back
-      if (this.city.built(x, z, 0.4) || this.city.wet(x, z)) continue
+      if (this.city.built(x, z, 0.4) || this.city.wet(x, z) || this.physics.dressing?.blocked(x, z, 0.4)) continue
       this.walker.start(new THREE.Vector3(x, this.groundUnder(new THREE.Vector3(x, car.position.y, z)) + 0.02, z), car.yaw)
       return
     }

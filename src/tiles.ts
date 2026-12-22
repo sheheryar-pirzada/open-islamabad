@@ -1,6 +1,7 @@
 /** The city, in square tiles whose detail depends on distance from the camera. */
 import * as THREE from 'three'
 import { detailUniforms, GROUND_FRAGMENT, GROUND_PARS } from './detail.ts'
+import { lookOf, type Look, wallMaterial } from './facade.ts'
 import { fetchBuffer, World } from './world.ts'
 
 /** Segments per tile side at each terrain detail level, and the distance it is used up to. */
@@ -23,8 +24,9 @@ const OUTLINES_WITHIN = 11000
 const SHADOWS_WITHIN = 2500
 
 export const LINE_COLOURS = ['#4b4f53', '#5a5e61', '#6d7072', '#a39e92', '#57504a', '#5d7f8e']
+const COMMERCIAL = 1
 const WATER = 8 // the last of these area kinds
-export const AREA_COLOURS = ['#a5a49d', '#9b9a96', '#97938d', '#8c9a78', '#74895f', '#5f7651', '#b9b09a', '#839a6b', '#5d7f8e']
+export const AREA_COLOURS = ['#979a80', '#9b9a96', '#97938d', '#8c9a78', '#74895f', '#5f7651', '#b9b09a', '#839a6b', '#5d7f8e']
 
 interface Ring { points: Int16Array }
 interface Line { kind: number; width: number; points: Int16Array }
@@ -67,14 +69,10 @@ function parse(buffer: ArrayBuffer): TileData {
   return { boxes, boxCount, outlines, lines, areas }
 }
 
-/** A unit box standing on the ground, without a bottom. Walls darken towards the street. */
+/** A unit box standing on the ground, without a bottom. */
 function makeBox(): THREE.BufferGeometry {
   const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0)
   box.setIndex(Array.from(box.index!.array).filter((_, i) => i < 18 || i >= 24))
-  const pos = box.attributes.position
-  const colours = new Float32Array(pos.count * 3)
-  for (let i = 0; i < pos.count; i++) colours.fill(pos.getY(i) > 0.5 ? 1 : 0.72, i * 3, i * 3 + 3)
-  box.setAttribute('color', new THREE.BufferAttribute(colours, 3))
   return box
 }
 
@@ -88,7 +86,8 @@ export interface Cell { tile: Tile; boxes: number[]; outlines: number[]; segment
 interface Box { x: number; z: number; w: number; d: number; angle: number; base: number; top: number }
 
 const BOX = makeBox()
-const WALLS = new THREE.MeshLambertMaterial({ vertexColors: true })
+const BOX_WALLS = wallMaterial(true)
+const OUTLINE_WALLS = wallMaterial(false)
 
 const terrainIndex = TERRAIN.map(({ segments: n }) => {
   const index: number[] = []
@@ -124,6 +123,8 @@ export function groundColour(out: THREE.Color, height: number, slope: number): T
   return out.copy(DRY).lerp(GREEN, hill).lerp(ROCK, THREE.MathUtils.smoothstep(slope, 0.75, 1.2) * 0.6)
 }
 
+interface Zone { x0: number; z0: number; x1: number; z1: number; rings: Int16Array[] }
+
 export class Tile {
   x: number
   z: number
@@ -142,7 +143,7 @@ export class Tile {
   outlineEnds = new Uint32Array(0)
   file: string
   private cells: Cell[] | null = null
-  private water: { x0: number; z0: number; x1: number; z1: number; rings: Int16Array[] }[] = []
+  private zones = new Map<number, Zone[]>()
   private world: World
 
   constructor(world: World, ix: number, iz: number) {
@@ -320,7 +321,7 @@ export class Tile {
   }
 
   private sortIntoCells(n: number): Cell[] {
-    const { boxes, boxCount, outlines, lines, areas } = this.data!
+    const { boxes, boxCount, outlines, lines } = this.data!
     const cells = Array.from({ length: n * n }, (): Cell => ({ tile: this, boxes: [], outlines: [], segments: [] }))
     const half = this.world.info.tile / 2
     const at = (metres: number) => THREE.MathUtils.clamp(Math.floor((metres + half) / CELL), 0, n - 1)
@@ -338,26 +339,43 @@ export class Tile {
         }
       }
     }
-    for (const { kind, rings } of areas) {
-      if (kind !== WATER) continue
-      const bounds = { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity, rings }
-      for (let i = 0; i < rings[0].length; i += 2) {
-        bounds.x0 = Math.min(bounds.x0, rings[0][i])
-        bounds.x1 = Math.max(bounds.x1, rings[0][i])
-        bounds.z0 = Math.min(bounds.z0, rings[0][i + 1])
-        bounds.z1 = Math.max(bounds.z1, rings[0][i + 1])
-      }
-      this.water.push(bounds)
-    }
     return cells
+  }
+
+  /** The mapped areas of one kind. */
+  private zonesOf(kind: number): Zone[] {
+    let zones = this.zones.get(kind)
+    if (zones) return zones
+    zones = this.data!.areas.filter((area) => area.kind === kind).map(({ rings }) => {
+      const zone = { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity, rings }
+      for (let i = 0; i < rings[0].length; i += 2) {
+        zone.x0 = Math.min(zone.x0, rings[0][i])
+        zone.x1 = Math.max(zone.x1, rings[0][i])
+        zone.z0 = Math.min(zone.z0, rings[0][i + 1])
+        zone.z1 = Math.max(zone.z1, rings[0][i + 1])
+      }
+      return zone
+    })
+    this.zones.set(kind, zones)
+    return zones
   }
 
   /** Whether a world position is inside a mapped lake or pond. */
   wet(x: number, z: number): boolean {
-    this.cell(0, 0) // makes sure the water list is ready
+    return this.within(WATER, x, z)
+  }
+
+  /** What sort of building box `i` is, and its colour. */
+  look(i: number): Look {
+    const { boxes } = this.data!
+    const [x, z, w, d, , h] = boxes.subarray(i * 6, i * 6 + 6)
+    return lookOf(x, z, (w * d) / 100, h / 10, this.within(COMMERCIAL, this.x + x / 10, this.z + z / 10))
+  }
+
+  private within(kind: number, x: number, z: number): boolean {
     const px = (x - this.x) * 10
     const pz = (z - this.z) * 10
-    return this.water.some((w) => {
+    return this.zonesOf(kind).some((w) => {
       if (px < w.x0 || px > w.x1 || pz < w.z0 || pz > w.z1) return false
       let inside = false
       for (const r of w.rings) {
@@ -373,10 +391,10 @@ export class Tile {
   buildBoxes() {
     const { boxes, boxCount } = this.data!
     if (!boxCount) return
-    const mesh = new THREE.InstancedMesh(BOX, WALLS, boxCount)
+    const mesh = new THREE.InstancedMesh(BOX.clone(), BOX_WALLS, boxCount)
+    const looks = new Float32Array(boxCount * 4)
     this.boxSizes = new Float32Array(boxCount)
     const matrix = new THREE.Matrix4()
-    const colour = new THREE.Color()
     let low = Infinity
     let high = -Infinity
     for (let i = 0; i < boxCount; i++) {
@@ -385,11 +403,15 @@ export class Tile {
       const sin = Math.sin(angle)
       matrix.set(cos * w, 0, sin * d, x, 0, top - base, 0, base, -sin * w, 0, cos * d, z, 0, 0, 0, 1)
       mesh.setMatrixAt(i, matrix)
-      mesh.setColorAt(i, colour.setScalar(shade(boxes[i * 6], boxes[i * 6 + 1])))
+      const { kind, seed, colour } = this.look(i)
+      const height = boxes[i * 6 + 5] / 10
+      mesh.setColorAt(i, colour)
+      looks.set([kind, seed, top - height - base, height], i * 4)
       this.boxSizes[i] = Math.sqrt(w * d) + boxes[i * 6 + 5] / 10
       low = Math.min(low, base)
       high = Math.max(high, top)
     }
+    mesh.geometry.setAttribute('look', new THREE.InstancedBufferAttribute(looks, 4))
     mesh.boundingSphere = new THREE.Sphere(
       new THREE.Vector3(0, (low + high) / 2, 0),
       Math.hypot(this.world.info.tile * 0.75, (high - low) / 2),
@@ -414,11 +436,16 @@ export class Tile {
     const position: number[] = []
     const normal: number[] = []
     const colour: number[] = []
+    const wall: number[] = []
+    const looks: number[] = []
     const index: number[] = []
     outlines.forEach(({ points, height }, o) => {
       const { ring, area, base, top } = this.outline(o)
       const n = ring.length
-      const s = shade(points[0], points[1])
+      const [mx, mz] = middle(ring)
+      const { kind, seed, colour: c } = lookOf(points[0], points[1], area, height,
+        this.within(COMMERCIAL, this.x + mx, this.z + mz))
+      const ground = top - height
       for (let i = 0; i < n; i++) {
         const a = ring[i]
         const b = ring[(i + 1) % n]
@@ -428,8 +455,9 @@ export class Tile {
         position.push(a.x, base, a.y, b.x, base, b.y, b.x, top, b.y, a.x, top, a.y)
         for (let k = 0; k < 4; k++) {
           normal.push(nx, 0, nz)
-          const c = k < 2 ? s * 0.72 : s
-          colour.push(c, c, c)
+          colour.push(c.r, c.g, c.b)
+          looks.push(kind, seed, 0, height)
+          wall.push(k === 1 || k === 2 ? length : 0, k < 2 ? base - ground : height, length)
         }
         index.push(v, v + 2, v + 1, v, v + 3, v + 2)
       }
@@ -437,7 +465,9 @@ export class Tile {
       for (const p of ring) {
         position.push(p.x, top, p.y)
         normal.push(0, 1, 0)
-        colour.push(s, s, s)
+        colour.push(c.r, c.g, c.b)
+        looks.push(kind, seed, 0, height)
+        wall.push(0, 0, 0)
       }
       for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(ring, [])) index.push(v + a, v + c, v + b)
       this.outlineSizes[o] = Math.sqrt(area) + height
@@ -448,7 +478,9 @@ export class Tile {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3))
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3))
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colour, 3))
-    this.outlines = new THREE.Mesh(geometry, WALLS)
+    geometry.setAttribute('wall', new THREE.Float32BufferAttribute(wall, 3))
+    geometry.setAttribute('look', new THREE.Float32BufferAttribute(looks, 4))
+    this.outlines = new THREE.Mesh(geometry, OUTLINE_WALLS)
     this.outlines.receiveShadow = true
     this.group.add(this.outlines)
   }
@@ -482,12 +514,6 @@ function middle(ring: THREE.Vector2[]): [number, number] {
   let [x, z] = [0, 0]
   for (const p of ring) [x, z] = [x + p.x, z + p.y]
   return [x / ring.length, z / ring.length]
-}
-
-/** A light grey that varies a little from one building to the next. */
-function shade(x: number, z: number): number {
-  const r = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1
-  return 0.56 + r * 0.16
 }
 
 function countAbove(sorted: Float32Array, limit: number): number {

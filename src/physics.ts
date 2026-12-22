@@ -1,6 +1,7 @@
 /** Solid ground and buildings near the player, using Rapier. */
 import RAPIER from '@dimforge/rapier3d-compat'
 import * as THREE from 'three'
+import type { Dressing } from './dressing.ts'
 import { CELL, type City } from './tiles.ts'
 import type { World } from './world.ts'
 
@@ -8,13 +9,14 @@ export const STEP = 1 / 60
 const RINGS = 2 // cells kept solid on each side of the player's
 const REBASE = 1000
 
-const [SOLID, WALKER, CAR, BARRIER, PROBE] = [1, 2, 4, 8, 16]
+const [SOLID, WALKER, CAR, BARRIER, PROBE, THIN] = [1, 2, 4, 8, 16, 32]
 const groups = (is: number, meets: number) => (is << 16) | meets
 export const GROUPS = {
   solid: groups(SOLID, 0xffff),
-  walker: groups(WALKER, SOLID | CAR),
-  car: groups(CAR, SOLID | WALKER | BARRIER),
+  walker: groups(WALKER, SOLID | CAR | THIN),
+  car: groups(CAR, SOLID | WALKER | BARRIER | THIN),
   barrier: groups(BARRIER, CAR), // stops cars, and nothing else
+  thin: groups(THIN, WALKER | CAR), // trunks and garden walls, which the camera ignores
   wheels: groups(CAR, SOLID),
   probe: groups(PROBE, SOLID),
 }
@@ -27,6 +29,7 @@ export class Physics {
   origin = new THREE.Vector3()
   /** How far the picture is between the last step and the next, 0 to 1. */
   alpha = 1
+  dressing: Dressing | null = null
   private map: World
   private city: City
   private chunks = new Map<string, { body: RAPIER.RigidBody; complete: boolean }>()
@@ -197,6 +200,12 @@ export class Physics {
         RAPIER.ColliderDesc.cuboid(w / 2, (top - base) / 2, d / 2)
           .setTranslation(x + ox, (top + base) / 2, z + oz).setRotation(turn(angle))
           .setCollisionGroups(GROUPS.solid).setFriction(0.3), body)
+    }
+    for (const { x, z, w, d, angle, base, height } of this.dressing?.solids(ci, cj) ?? []) {
+      this.sim.createCollider(
+        (d ? RAPIER.ColliderDesc.cuboid(w / 2, height / 2, d / 2) : RAPIER.ColliderDesc.cylinder(height / 2, w))
+          .setTranslation(x - centre.x, base + height / 2, z - centre.z).setRotation(turn(angle))
+          .setCollisionGroups(GROUPS.thin).setFriction(0.3), body)
     }
     for (const o of place.outlines) {
       const { ring, base, top } = tile.outline(o)
