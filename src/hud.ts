@@ -26,7 +26,37 @@ const HELP: Record<Mode, string> = {
 
 const $ = (id: string) => document.getElementById(id)!
 
+const DEST_ICONS: Record<string, string> = {
+  'Faisal Mosque': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="M5 20V9l1.5-2L8 9v11"/><path d="M16 20V9l1.5-2L19 9v11"/><path d="M8 20v-6c0-3.2 1.8-5.5 4-5.5S16 10.8 16 14v6"/><path d="M12 8.5V6"/><path d="M10.5 20v-3.5h3V20"/></svg>',
+  'Daman-e-Koh': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19h18"/><path d="m3.5 19 6-10 3 4.5L16 8l4.5 11"/><path d="M14.2 11.2h3.2v2.2h-3.2z"/></svg>',
+  'Blue Area': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="M5 20V10h4v10"/><path d="M10 20V4h5v16"/><path d="M16 20V8h4v12"/><path d="M7 13h.01M12.5 8h.01M12.5 12h.01M18 12h.01"/></svg>',
+  'The Centaurus': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M8 20V7c0-2 1.6-3.5 4-3.5S16 5 16 7v13"/><path d="M8 10h8M8 14h8"/><path d="M12 3.5V20"/></svg>',
+  'Pakistan Monument': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M12 19c-1.2-4.5-4.8-6.2-6.5-5.2C7 16.2 9.2 18.2 12 19Z"/><path d="M12 19c1.2-4.5 4.8-6.2 6.5-5.2C17 16.2 14.8 18.2 12 19Z"/><path d="M12 19c-2.2-5.8-1.4-10.2 0-12 1.4 1.8 2.2 6.2 0 12Z"/></svg>',
+  'Constitution Avenue': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="M5 20V9h14v11"/><path d="M8 20v-7h3v7M13 20v-7h3v7"/><path d="M5 9 12 5l7 4"/></svg>',
+  'Saidpur Village': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="m4 20 4.5-7 3.2 4.2L15 12l5 8"/><path d="M7 20v-3.5h2.6V20"/><path d="M14.2 20v-3h2.4v3"/></svg>',
+  'Rawal Lake': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16c1.8 0 1.8-1.8 3.6-1.8S8.4 16 10.2 16s1.8-1.8 3.6-1.8 1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8"/><path d="M3 20c1.8 0 1.8-1.8 3.6-1.8S8.4 20 10.2 20s1.8-1.8 3.6-1.8 1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8"/><path d="M4 13c2.2-3.6 5-5.5 8-5.5S17.8 9.4 20 13"/></svg>',
+}
+
+const ICONS = {
+  height: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5"/><path d="m7.5 9.5 4.5-4.5 4.5 4.5"/><path d="M5 20h14"/></svg>',
+  sea: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5c1.8 0 1.8-1.8 3.6-1.8S8.4 9.5 10.2 9.5s1.8-1.8 3.6-1.8 1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8"/><path d="M3 15c1.8 0 1.8-1.8 3.6-1.8S8.4 15 10.2 15s1.8-1.8 3.6-1.8 1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8"/><path d="M3 20.5c1.8 0 1.8-1.8 3.6-1.8s1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8 1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8"/></svg>',
+  speed: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.2 16.8A8 8 0 1 1 18.8 16.8"/><path d="m12 13 4.2-4.2"/><circle class="fill" cx="12" cy="13" r="1.3"/></svg>',
+  climb: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6"/><path d="m7 11 5-5 5 5"/></svg>',
+  drop: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v13"/><path d="m7 13 5 5 5-5"/></svg>',
+  level: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16"/><path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/></svg>',
+} as const
+
 interface Label { element: HTMLElement; position: THREE.Vector3; landmark: boolean }
+
+function chip(icon: string, text: string) {
+  const item = document.createElement('span')
+  item.className = 'chip'
+  item.innerHTML = icon
+  const label = document.createElement('span')
+  label.textContent = text
+  item.append(label)
+  return item
+}
 
 export class Hud {
   private labels: Label[] = []
@@ -43,7 +73,10 @@ export class Hud {
     for (const [name, lat, lon, distance, height, from] of DESTINATIONS) {
       const [x, z] = world.fromLatLon(lat, lon)
       const button = document.createElement('button')
-      button.textContent = name
+      button.innerHTML = DEST_ICONS[name] ?? ''
+      const label = document.createElement('span')
+      label.textContent = name
+      button.append(label)
       button.onclick = () => {
         button.blur()
         player.visit(drone.viewOf(x, z, distance, height, from))
@@ -126,18 +159,20 @@ export class Hud {
       if (d < nearest) [best, nearest] = [name, d]
     }
     $('place').textContent = best || (this.world.ground(x, z) > 700 ? 'Margalla Hills' : 'Islamabad')
-    $('altitude').textContent = this.status()
+    $('altitude').replaceChildren(...this.status())
   }
 
-  private status(): string {
+  private status(): HTMLElement[] {
     const { mode, car, glider, altitude, position } = this.player
     const kmh = (speed: number) => `${Math.round(Math.abs(speed) * 3.6)} km/h`
-    if (mode === 'drive') return kmh(car.speed)
-    if (mode === 'walk') return `${Math.round(this.world.ground(position.x, position.z))} m above the sea`
-    const height = `${Math.round(altitude)} m above the ground`
-    if (mode === 'drone') return height
-    const climb = Math.abs(glider.climb) < 0.3 ? 'level' : `${glider.climb > 0 ? '▲' : '▼'} ${Math.abs(glider.climb).toFixed(1)} m/s`
-    return `${height} · ${kmh(glider.speed)} · ${climb}`
+    if (mode === 'drive') return [chip(ICONS.speed, kmh(car.speed))]
+    if (mode === 'walk') return [chip(ICONS.sea, `${Math.round(this.world.ground(position.x, position.z))} m above the sea`)]
+    const height = chip(ICONS.height, `${Math.round(altitude)} m above the ground`)
+    if (mode === 'drone') return [height]
+    const climb = Math.abs(glider.climb) < 0.3
+      ? chip(ICONS.level, 'level')
+      : chip(glider.climb > 0 ? ICONS.climb : ICONS.drop, `${Math.abs(glider.climb).toFixed(1)} m/s`)
+    return [height, chip(ICONS.speed, kmh(glider.speed)), climb]
   }
 }
 
