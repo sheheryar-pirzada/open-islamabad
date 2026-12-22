@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three'
 import { baysOf, floorHeight, floorsOf, FLATS, HOUSE, OFFICE, SHOPS } from './facade.ts'
+import { kerbed, SURFACE, type Patch } from './ground.ts'
 import { Places, Pool, type Shapes } from './kit.ts'
 import { CELL, type City, type Tile } from './tiles.ts'
 import type { World } from './world.ts'
@@ -15,7 +16,7 @@ const MARGIN = 10 // pixels round the plan
 
 const PLANTS = ['shade', 'eucalyptus', 'pine', 'palm', 'shrub']
 const [SHADE, EUCALYPTUS, PINE, PALM, SHRUB] = [0, 1, 2, 3, 4]
-const PARTS = ['tank', 'cooler', 'dish', 'solar', 'stairhead', 'balcony', 'porch', 'gate', 'wall', 'lamp']
+const PARTS = ['tank', 'cooler', 'dish', 'solar', 'stairhead', 'balcony', 'porch', 'gate', 'wall', 'lamp', 'kerb', 'edging']
 
 const GRID = 7 // metres between places a plant might grow
 /** Chance of a plant at each of those, for each kind of area on the map. */
@@ -27,10 +28,12 @@ const TRUNKS = [0.3, 0.25, 0.3, 0.28, 0]
 const TANKS = ['#2f64a8', '#3a72b8', '#e6e6e0', '#24282b', '#2f7d5b'].map((c) => new THREE.Color(c))
 const GATES = ['#6d757d', '#9a6f52', '#4f8272', '#a9adae', '#b8955a', '#f4f0e6'].map((c) => new THREE.Color(c))
 const WHITE = new THREE.Color('#ffffff')
+const YELLOW = new THREE.Color('#d9b04c')
+const KERB = 2 // metres in each piece
 
 /** Something thin that stops people and cars. A trunk has no depth, and its width is its radius. */
 export interface Solid { x: number; z: number; w: number; d: number; angle: number; base: number; height: number }
-interface Plot { x: number; y: number; z: number; plants: Places[]; parts: Places[]; solids: Solid[] }
+interface Plot { x: number; y: number; z: number; plants: Places[]; parts: Places[]; solids: Solid[]; patches: Patch[] }
 
 export class Dressing {
   group = new THREE.Group()
@@ -64,6 +67,14 @@ export class Dressing {
   solids(ci: number, cj: number): Solid[] {
     const plots = this.block(Math.floor(ci / BLOCK), Math.floor(cj / BLOCK))
     return plots?.[(cj % BLOCK) * BLOCK + (ci % BLOCK)].solids ?? []
+  }
+
+  /** Drives and front lawns in the cell at a position. */
+  patches(x: number, z: number): Patch[] {
+    const { x0, z0 } = this.world.info
+    const [ci, cj] = [Math.floor((x - x0) / CELL), Math.floor((z - z0) / CELL)]
+    const plots = this.block(Math.floor(ci / BLOCK), Math.floor(cj / BLOCK))
+    return plots?.[(cj % BLOCK) * BLOCK + (ci % BLOCK)].patches ?? []
   }
 
   /** Whether there is a trunk or a wall within `margin` metres. */
@@ -139,7 +150,7 @@ export class Dressing {
         })
         plot.parts.forEach((places, k) => {
           const name = PARTS[k]
-          const within = name === 'lamp' ? 700 : name === 'stairhead' || name === 'wall' || name === 'porch' ? 600 : name === 'tank' || name === 'solar' ? 380 : 170
+          const within = name === 'kerb' || name === 'edging' ? 150 : name === 'lamp' ? 700 : name === 'stairhead' || name === 'wall' || name === 'porch' ? 600 : name === 'tank' || name === 'solar' ? 380 : 170
           if (d < within * this.reach) this.parts[k].add(places)
         })
       }
@@ -166,7 +177,7 @@ export class Dressing {
     const plots = Array.from({ length: BLOCK * BLOCK }, (_, k): Plot => {
       const x = left + ((k % BLOCK) + 0.5) * CELL
       const z = top + (Math.floor(k / BLOCK) + 0.5) * CELL
-      return { x, y: world.ground(x, z), z, plants: PLANTS.map(() => new Places()), parts: PARTS.map(() => new Places()), solids: [] }
+      return { x, y: world.ground(x, z), z, plants: PLANTS.map(() => new Places()), parts: PARTS.map(() => new Places()), solids: [], patches: [] }
     })
     const plotAt = (x: number, z: number) => {
       const [i, j] = [Math.floor((x - left) / CELL), Math.floor((z - top) / CELL)]
@@ -215,6 +226,7 @@ export class Dressing {
 
     this.streets(tile, plotAt, read, grow, next)
     for (const plot of plots) this.dress(tile, plot, read, next)
+    this.kerbs(tile, plotAt, read, plots.flatMap((plot) => plot.patches).filter((patch) => patch.surface === SURFACE.paving))
     for (const plot of plots) for (const places of [...plot.plants, ...plot.parts]) places.pack()
     return plots
   }
@@ -256,6 +268,49 @@ export class Dressing {
           plot.solids.push({ x, z, w: 0.12, d: 0, angle: 0, base: this.world.ground(x, z) - 0.3, height: 5 })
         }
         light -= length
+      }
+    }
+  }
+
+  /** Raised kerbs, left out at junctions and across drives. */
+  private kerbs(tile: Tile, plotAt: (x: number, z: number) => Plot | null, read: Read, drives: Patch[]) {
+    const { world, city } = this
+    const crossed = (x: number, z: number) => drives.some((p) => {
+      const [dx, dz] = [x - p.x, z - p.z]
+      const [cos, sin] = [Math.cos(p.angle), Math.sin(p.angle)]
+      return Math.abs(dx * cos - dz * sin) < p.w / 2 + KERB / 2 && Math.abs(dx * sin + dz * cos) < p.d / 2 + 1
+    })
+    for (const line of tile.data!.lines) {
+      const { kind, width, points: p } = line
+      if (kind > 2 || !kerbed(kind, width, tile.hilly(line))) continue
+      const places = PARTS.indexOf(kind < 2 ? 'kerb' : 'edging')
+      for (const side of [-1, 1]) {
+        const off = side * (width / 2 + 0.09)
+        let from: [number, number] | null = null // where the next piece starts
+        let last: [number, number] = [0, 0]
+        for (let i = 0; i < p.length; i += 2) {
+          const [a, b] = [Math.max(i - 2, 0), Math.min(i + 2, p.length - 2)]
+          const [dx, dz] = [p[b] - p[a], p[b + 1] - p[a + 1]]
+          const k = off / (Math.hypot(dx, dz) || 1)
+          const to: [number, number] = [tile.x + p[i] / 10 - dz * k, tile.z + p[i + 1] / 10 + dx * k]
+          if (!from) {
+            from = last = to
+            continue
+          }
+          const length = Math.hypot(to[0] - last[0], to[1] - last[1])
+          const pieces = Math.max(1, Math.round(length / KERB))
+          for (let n = 1; n <= pieces && length > 0.05; n++) {
+            const [ax, az] = [last[0] + ((to[0] - last[0]) * (n - 1)) / pieces, last[1] + ((to[1] - last[1]) * (n - 1)) / pieces]
+            const [bx, bz] = [ax + (to[0] - last[0]) / pieces, az + (to[1] - last[1]) / pieces]
+            const [x, z] = [(ax + bx) / 2, (az + bz) / 2]
+            const plot = plotAt(x, z)
+            if (!plot || read(x, z).built || this.avoid(x, z) || city.carriageway(x, z) || crossed(x, z)) continue
+            const [ya, yb] = [world.ground(ax, az), world.ground(bx, bz)]
+            plot.parts[places].add(x, (ya + yb) / 2, z, Math.atan2(az - bz, bx - ax), length / pieces, 1, 1,
+              kind === 0 ? YELLOW : WHITE, yb - ya)
+          }
+          last = to
+        }
       }
     }
   }
@@ -380,6 +435,13 @@ export class Dressing {
     if (this.avoid(gx, gz) || read(gx, gz).road) return
     put('gate', gx, world.ground(gx, gz), gz, angle + front.turn, choose(GATES, next()), 1)
     plot.solids.push({ x: gx, z: gz, w: 4, d: 0.2, angle: angle + front.turn, base: world.ground(gx, gz) - 1, height: 3.1 })
+    // A lawn behind the wall, and a drive from the house out to the street.
+    const slab = (a: number, b0: number, b1: number, w: number, surface: string) => {
+      const [x, z] = at(a, (b0 + b1) / 2)
+      plot.patches.push({ x, z, w, d: b1 - b0, angle: angle + front.turn, surface })
+    }
+    slab(0, 0, out, span, next() < 0.6 ? SURFACE.grass(0.95) : SURFACE.paving)
+    slab(gate, 0, front.road + 1.5, 3.7, SURFACE.paving)
     if (gate - 2.05 > -half + 0.3) run(-half, out, gate - 2.05, out)
     if (gate + 2.05 < half - 0.3) run(gate + 2.05, out, half, out)
     run(-half, 0, -half, out)

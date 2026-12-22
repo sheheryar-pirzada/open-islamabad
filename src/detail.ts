@@ -1,25 +1,24 @@
 /**
  * Sharp ground close to the player. The picture on each tile is about a metre
  * per pixel, which is fine from the air but a blur at walking height. This draws
- * a finer square around the player, a little at a time so no frame is held up.
+ * a finer plan around the player, a little at a time so no frame is held up. It says
+ * what each surface is, and the shader in ground.ts gives them their texture.
  */
 import * as THREE from 'three'
-import { AREA_COLOURS, LINE_COLOURS, type City, type Tile } from './tiles.ts'
+import type { Dressing } from './dressing.ts'
+import { areaSurface, groundUniforms, kerbed, prepareGround, roadside, SURFACE, SURFACE_PARS, WILD, type Patch } from './ground.ts'
+import { CELL, type Cell, type City, type Tile } from './tiles.ts'
 
 const SIZE = 420 // metres
 const MOVE = 70 // redraw when the player is this far from the centre
 const CEILING = 450 // no use above this height
 const LANE = 3.5
-
-/** Shared by every terrain material. */
-export const detailUniforms = {
-  detailMap: { value: null as THREE.Texture | null },
-  detailCentre: { value: new THREE.Vector2() },
-  detailOn: { value: 0 },
-}
+const VERGE = 0.68 // thickness of the grass
+const APRON = 7 // decimetres of paving round a building
+const WATER = 8 // the kind of area
 
 export const GROUND_PARS = `varying vec2 groundAt;
-  uniform sampler2D detailMap; uniform vec2 detailCentre; uniform float detailOn;
+  ${SURFACE_PARS}
   float grainHash( vec2 p ) { p = fract( p * vec2( 0.1031, 0.1030 ) ); p += dot( p, p.yx + 33.33 ); return fract( ( p.x + p.y ) * p.x ); }
   float grain( vec2 p ) {
     vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
@@ -33,23 +32,23 @@ export const GROUND_FRAGMENT = `diffuseColor.rgb *= vColor.rgb;
     vec4 paint = texture2D( map, vMapUv );
     diffuseColor.rgb = natural * ( 1.0 - paint.a ) + paint.rgb;
   #endif
-  vec2 detailAt = ( groundAt - detailCentre ) / ${SIZE.toFixed(1)};
-  vec4 fine = texture2D( detailMap, vec2( detailAt.x + 0.5, 0.5 - detailAt.y ) );
-  float edge = max( abs( detailAt.x ), abs( detailAt.y ) );
-  diffuseColor.rgb = mix( diffuseColor.rgb, natural * ( 1.0 - fine.a ) + fine.rgb,
-    detailOn * ( 1.0 - smoothstep( 0.42, 0.49, edge ) ) );
+  vec2 detailAt = planAt( groundAt );
+  float edge = max( abs( detailAt.x - 0.5 ), abs( detailAt.y - 0.5 ) );
+  float close = detailOn * ( 1.0 - smoothstep( 0.42, 0.49, edge ) );
+  diffuseColor.rgb = mix( diffuseColor.rgb, surface( groundAt, texture2D( detailMap, detailAt ).rgb, natural ), close );
   // Seen from afar, greenery breaks up into tree tops, where single trees are no longer drawn.
   float grainFar = length( vViewPosition );
   float leafy = smoothstep( 1.06, 1.3, diffuseColor.g / max( diffuseColor.r, 0.01 ) ) * smoothstep( 500.0, 2200.0, grainFar );
   float tops = grain( groundAt * 0.07 ) + 0.6 * grain( groundAt * 0.031 );
   diffuseColor.rgb *= 1.0 - leafy * ( 0.2 - 0.75 * tops * ( 1.0 - 0.6 * smoothstep( 5000.0, 14000.0, grainFar ) ) );
   // Fine unevenness, so that movement can be felt over plain ground.
-  diffuseColor.rgb *= 1.0 + 0.16 * grain( groundAt * 2.3 ) * ( 1.0 - smoothstep( 15.0, 60.0, grainFar ) )
-    + 0.12 * grain( groundAt * 0.35 ) * ( 1.0 - smoothstep( 80.0, 350.0, grainFar ) );`
+  diffuseColor.rgb *= 1.0 + ( 1.0 - close ) * ( 0.16 * grain( groundAt * 2.3 ) * ( 1.0 - smoothstep( 15.0, 60.0, grainFar ) )
+    + 0.12 * grain( groundAt * 0.35 ) * ( 1.0 - smoothstep( 80.0, 350.0, grainFar ) ) );`
 
 interface Sheet { canvas: HTMLCanvasElement; texture: THREE.CanvasTexture }
 
 export class Detail {
+  dressing: Dressing | null = null
   private city: City
   private sheets: Sheet[]
   private shown = -1
@@ -63,17 +62,18 @@ export class Detail {
       const canvas = document.createElement('canvas')
       canvas.width = canvas.height = pixels
       const texture = new THREE.CanvasTexture(canvas)
-      texture.colorSpace = THREE.SRGBColorSpace
-      texture.premultiplyAlpha = true
       texture.anisotropy = anisotropy
       return { canvas, texture }
     })
-    detailUniforms.detailMap.value = this.sheets[0].texture
+    groundUniforms.detailMap.value = this.sheets[0].texture
+    groundUniforms.detailSize.value = SIZE
+    groundUniforms.detailTexel.value = SIZE / pixels
+    prepareGround(anisotropy)
   }
 
   /** `ahead` is where the player will be shortly, so the sharp area leads them. */
   update(ahead: THREE.Vector3, altitude: number, dt: number, budget: number) {
-    const { detailOn } = detailUniforms
+    const { detailOn } = groundUniforms
     const wanted = altitude < CEILING && this.shown >= 0
     detailOn.value = THREE.MathUtils.clamp(detailOn.value + (wanted ? dt : -dt) * 3, 0, 1)
     if (altitude > CEILING) return
@@ -86,8 +86,8 @@ export class Detail {
       const { sheet, centre } = this.job
       this.job = null
       this.sheets[sheet].texture.needsUpdate = true
-      detailUniforms.detailMap.value = this.sheets[sheet].texture
-      detailUniforms.detailCentre.value.copy(centre)
+      groundUniforms.detailMap.value = this.sheets[sheet].texture
+      groundUniforms.detailCentre.value.copy(centre)
       if (away > SIZE) detailOn.value = 0 // a jump, so fade in
       this.shown = sheet
       this.centre.copy(centre)
@@ -106,17 +106,37 @@ export class Detail {
     }
     const sheet = this.shown === 0 ? 1 : 0
     const centre = new THREE.Vector2(at.x, at.z)
-    this.job = { steps: draw(this.sheets[sheet].canvas, centre, tiles, this.city.tileSize), sheet, centre }
+    this.job = { steps: draw(this.sheets[sheet].canvas, centre, tiles, this.city.tileSize, this.cells(at)), sheet, centre }
+  }
+
+  /** Every cell that shows on a sheet, with the drives and lawns in it. */
+  private *cells(at: THREE.Vector3): Generator<Plan> {
+    const rings = Math.ceil(SIZE / 2 / CELL)
+    for (let v = -rings; v <= rings; v++) {
+      for (let u = -rings; u <= rings; u++) {
+        const [x, z] = [at.x + u * CELL, at.z + v * CELL]
+        const cell = this.city.cellAt(x, z)
+        if (cell) yield { cell, patches: this.dressing?.patches(x, z) ?? [] }
+      }
+    }
   }
 }
 
-function* draw(canvas: HTMLCanvasElement, centre: THREE.Vector2, tiles: Set<Tile>, tileSize: number): Generator<void> {
+interface Plan { cell: Cell; patches: Patch[] }
+
+function* draw(canvas: HTMLCanvasElement, centre: THREE.Vector2, tiles: Set<Tile>, tileSize: number, cells: Generator<Plan>): Generator<void> {
   const g = canvas.getContext('2d')!
   const size = canvas.width
   const scale = size / (SIZE * 10) // map coordinates are decimetres
   g.setTransform(1, 0, 0, 1, 0, 0)
-  g.clearRect(0, 0, size, size)
+  g.fillStyle = SURFACE.grass(WILD)
+  g.fillRect(0, 0, size, size)
   g.lineCap = g.lineJoin = 'round'
+  const plans: Plan[] = []
+  for (const plan of cells) {
+    plans.push(plan)
+    yield
+  }
   for (const tile of tiles) {
     const { areas, lines } = tile.data!
     const [ox, oz] = [(tile.x - centre.x) * 10, (tile.z - centre.y) * 10]
@@ -138,38 +158,107 @@ function* draw(canvas: HTMLCanvasElement, centre: THREE.Vector2, tiles: Set<Tile
     g.beginPath()
     g.rect(-half, -half, half * 2, half * 2)
     g.clip()
-    for (const { kind, rings } of areas) {
-      if (!near(rings[0])) continue
-      g.beginPath()
-      for (const ring of rings) {
-        trace(g, ring)
-        g.closePath()
-      }
-      g.fillStyle = AREA_COLOURS[kind]
-      g.globalAlpha = kind === 0 ? 0.6 : 1
-      g.fill('evenodd')
-      yield
-    }
-    g.globalAlpha = 1
-    const visible = []
+    const visible: typeof lines = []
     for (let i = 0; i < lines.length; i++) {
       if (near(lines[i].points)) visible.push(lines[i])
       if (i % 200 === 0) yield
     }
-    const stroke = (points: Int16Array, colour: string, width: number, offset = 0) => {
+    const stroke = (points: Int16Array, surface: string, width: number, offset = 0) => {
       g.beginPath()
       trace(g, points, offset)
-      g.strokeStyle = colour
+      g.strokeStyle = surface
       g.lineWidth = width
       g.stroke()
     }
-    // All the kerbs first, so they never cut across a junction.
-    for (const [i, { kind, width, points }] of visible.entries()) {
-      if (kind < 3) stroke(points, '#b3afa2', width * 10 + (kind < 2 ? 9 : 6))
+    const gravel = (points: Int16Array, width: number) => {
+      stroke(points, SURFACE.soil, width + 8)
+      stroke(points, SURFACE.gravel, width)
+    }
+    const fill = function* (kinds: (kind: number) => boolean) {
+      for (const { kind, rings } of areas) {
+        if (!kinds(kind) || !near(rings[0])) continue
+        g.beginPath()
+        for (const ring of rings) {
+          trace(g, ring)
+          g.closePath()
+        }
+        g.fillStyle = areaSurface(kind)
+        g.fill('evenodd')
+        yield
+      }
+    }
+    // One layer of strips at a time, so that a verge is never cut by the next road's footpath.
+    const border = function* (early: boolean) {
+      for (const layer of [0, 1]) {
+        for (const [i, line] of visible.entries()) {
+          const { kind, width, points } = line
+          const hilly = tile.hilly(line)
+          const strip = early === (kind === 2 && !hilly) && roadside(kind, width, hilly)[layer]
+          if (strip) {
+            const reach = (width + strip.out * 2) * 10
+            if (strip.surface === 'gravel') gravel(points, reach)
+            else stroke(points, strip.surface === 'paving' ? SURFACE.paving : SURFACE.grass(VERGE), reach)
+          }
+          if (i % 20 === 0) yield
+        }
+      }
+    }
+    // Markets are paved up to the street, but keep their distance from main roads.
+    yield* fill((kind) => kind === 0)
+    yield* border(true)
+    yield* fill((kind) => kind > 0 && kind < WATER)
+    yield* border(false)
+    yield* fill((kind) => kind === WATER)
+    // Front lawns, drives, and the paved edge round each building.
+    for (const { cell, patches } of plans) {
+      if (cell.tile !== tile) continue
+      const { boxes, outlines } = tile.data!
+      const block = (x: number, z: number, w: number, d: number, angle: number) => {
+        const [cos, sin] = [Math.cos(angle), Math.sin(angle)]
+        g.save()
+        g.transform(cos, -sin, sin, cos, x, z)
+        g.fillRect(-w / 2, -d / 2, w, d)
+        g.restore()
+      }
+      for (const { x, z, w, d, angle, surface } of patches) {
+        g.fillStyle = surface
+        block((x - tile.x) * 10, (z - tile.z) * 10, w * 10, d * 10, angle)
+      }
+      g.fillStyle = SURFACE.paving
+      for (const i of cell.boxes) {
+        const [x, z, w, d, angle] = boxes.subarray(i * 6, i * 6 + 5)
+        block(x, z, w + APRON * 2, d + APRON * 2, angle / 10000)
+      }
+      for (const o of cell.outlines) {
+        g.beginPath()
+        trace(g, outlines[o].points)
+        g.closePath()
+        g.fill()
+        g.strokeStyle = SURFACE.paving
+        g.lineWidth = APRON * 2
+        g.stroke()
+      }
+      yield
+    }
+    // Streams, railways and paths, then all the kerbs, so they never cut across a junction.
+    for (const [i, line] of visible.entries()) {
+      const { kind, width, points } = line
+      const worn = width === 3 || width === 1.5
+      if (kind === 5) stroke(points, SURFACE.water, width * 10)
+      else if (kind === 4) stroke(points, SURFACE.soil, width * 10)
+      // Tracks and hill paths are worn earth. Footways are paved.
+      else if (kind === 3 && worn && tile.hilly(line)) gravel(points, width * 10)
+      else if (kind === 3) stroke(points, worn ? SURFACE.soil : SURFACE.paving, width * 10)
+      if (i % 20 === 0) yield
+    }
+    for (const [i, line] of visible.entries()) {
+      const { kind, width, points } = line
+      if (kerbed(kind, width, tile.hilly(line))) stroke(points, SURFACE.paving, width * 10 + 4)
       if (i % 20 === 0) yield
     }
     for (const [i, { kind, width, points }] of visible.entries()) {
-      stroke(points, LINE_COLOURS[kind], width * 10)
+      // Its edge is hidden under the raised kerb.
+      if (kind < 3) stroke(points, SURFACE.asphalt, width * 10 + 2)
       if (i % 20 === 0) yield
     }
     g.lineCap = 'butt'
@@ -177,9 +266,11 @@ function* draw(canvas: HTMLCanvasElement, centre: THREE.Vector2, tiles: Set<Tile
     for (const { kind, width, points } of visible) {
       if (kind > 1) continue
       const lanes = Math.round(width / LANE)
-      for (let n = 1; n < lanes; n++) stroke(points, '#b9b8b0', 1.8, (n / lanes - 0.5) * width * 10)
+      for (let n = 1; n < lanes; n++) stroke(points, SURFACE.marking, 3, (n / lanes - 0.5) * width * 10)
       yield
     }
+    g.setLineDash([])
+    g.lineCap = 'round'
     g.restore()
   }
 }

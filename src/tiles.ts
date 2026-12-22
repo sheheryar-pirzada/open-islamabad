@@ -1,7 +1,8 @@
 /** The city, in square tiles whose detail depends on distance from the camera. */
 import * as THREE from 'three'
-import { detailUniforms, GROUND_FRAGMENT, GROUND_PARS } from './detail.ts'
+import { GROUND_FRAGMENT, GROUND_PARS } from './detail.ts'
 import { lookOf, type Look, wallMaterial } from './facade.ts'
+import { FAR_GRAVEL, FAR_PAVING, FAR_VERGE, groundUniforms, roadside } from './ground.ts'
 import { fetchBuffer, World } from './world.ts'
 
 /** Segments per tile side at each terrain detail level, and the distance it is used up to. */
@@ -26,10 +27,10 @@ const SHADOWS_WITHIN = 2500
 export const LINE_COLOURS = ['#4b4f53', '#5a5e61', '#6d7072', '#a39e92', '#57504a', '#5d7f8e']
 const COMMERCIAL = 1
 const WATER = 8 // the last of these area kinds
-export const AREA_COLOURS = ['#979a80', '#9b9a96', '#97938d', '#8c9a78', '#74895f', '#5f7651', '#b9b09a', '#839a6b', '#5d7f8e']
+export const AREA_COLOURS = ['#979a80', '#9b9a96', '#97938d', '#818d60', '#6f8450', '#617549', '#b9b09a', '#839a6b', '#5d7f8e']
 
 interface Ring { points: Int16Array }
-interface Line { kind: number; width: number; points: Int16Array }
+export interface Line { kind: number; width: number; points: Int16Array; hilly?: boolean }
 interface Area { kind: number; rings: Int16Array[] }
 export interface Outline extends Ring { height: number }
 
@@ -143,6 +144,7 @@ export class Tile {
   outlineEnds = new Uint32Array(0)
   file: string
   private cells: Cell[] | null = null
+  private holes = new Set<number>()
   private zones = new Map<number, Zone[]>()
   private world: World
 
@@ -152,12 +154,12 @@ export class Tile {
     this.file = `t_${ix}_${iz}.bin`
     this.x = x0 + (ix + 0.5) * tile
     this.z = z0 + (iz + 0.5) * tile
-    this.centreHeight = world.ground(this.x, this.z)
+    this.centreHeight = world.bed(this.x, this.z)
     this.group.position.set(this.x, 0, this.z)
     const material = new THREE.MeshLambertMaterial({ vertexColors: true })
     material.onBeforeCompile = (shader) => {
       // Paint sits over the natural ground colour, and close-up detail over that.
-      Object.assign(shader.uniforms, detailUniforms)
+      Object.assign(shader.uniforms, groundUniforms)
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec2 groundAt;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -226,6 +228,51 @@ export class Tile {
     this.terrain.geometry.dispose()
     this.terrain.geometry = geometry
     this.terrainLevel = level
+    if (this.holes.size) this.cutHoles()
+  }
+
+  /** Leave a cell out of the terrain, or put it back, where finer ground is drawn instead. */
+  cutOut(slot: number, out: boolean) {
+    if (out) this.holes.add(slot)
+    else this.holes.delete(slot)
+    this.cutHoles()
+  }
+
+  private cutHoles() {
+    if (this.terrainLevel !== 0) return
+    const { geometry } = this.terrain
+    const all = terrainIndex[0].attribute
+    if (geometry.index === all) {
+      geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(all.array.length), 1).setUsage(THREE.DynamicDrawUsage))
+    }
+    const index = geometry.index!
+    const n = TERRAIN[0].segments
+    const cells = this.world.info.tile / CELL
+    let used = 0
+    for (let k = 0; k < all.array.length; k += 6) {
+      const square = k / 6 // those past n * n are the skirt
+      const slot = Math.floor((Math.floor(square / n) * cells) / n) * cells + Math.floor(((square % n) * cells) / n)
+      if (square < n * n && this.holes.has(slot)) continue
+      index.array.set(all.array.subarray(k, k + 6), used)
+      used += 6
+    }
+    index.needsUpdate = true
+    geometry.setDrawRange(0, used)
+  }
+
+  /** Whether a road is up in the hills, where it has gravel shoulders in place of kerbs. */
+  hilly(line: Line): boolean {
+    if (line.hilly !== undefined) return line.hilly
+    const { world } = this
+    const { points: p } = line
+    let sum = 0
+    for (let i = 0; i < p.length; i += 2) {
+      const [x, z] = [this.x + p[i] / 10, this.z + p[i + 1] / 10]
+      const h = world.bed(x, z)
+      const slope = Math.hypot(world.bed(x + 40, z) - world.bed(x - 40, z), world.bed(x, z + 40) - world.bed(x, z - 40)) / 80
+      sum += Math.max(THREE.MathUtils.smoothstep(slope, 0.1, 0.28), THREE.MathUtils.smoothstep(h, 640, 760))
+    }
+    return (line.hilly = sum / (p.length / 2) > 0.4)
   }
 
   /** Draw roads, parks, water and building plots into the ground picture. */
@@ -242,7 +289,27 @@ export class Tile {
       g.moveTo(p[0], p[1])
       for (let i = 2; i < p.length; i += 2) g.lineTo(p[i], p[i + 1])
     }
-    for (const area of data.areas) {
+    g.lineCap = g.lineJoin = 'round'
+    // Verges and footpaths, in the same order as the close-up plan in detail.ts.
+    const border = (early: boolean) => {
+      if (level > 2) return
+      for (const layer of [0, 1]) {
+        for (const line of data.lines) {
+          const { kind, width, points } = line
+          if (kind > 2) continue
+          const hilly = this.hilly(line)
+          if (early !== (kind === 2 && !hilly)) continue
+          const strip = roadside(kind, width, hilly)[layer]
+          if (!strip) continue
+          g.beginPath()
+          trace(points)
+          g.strokeStyle = { paving: FAR_PAVING, verge: FAR_VERGE, gravel: FAR_GRAVEL }[strip.surface]
+          g.lineWidth = (width + strip.out * 2) * 10
+          g.stroke()
+        }
+      }
+    }
+    const fill = (area: Area) => {
       g.beginPath()
       for (const ring of area.rings) {
         trace(ring)
@@ -251,9 +318,14 @@ export class Tile {
       g.fillStyle = AREA_COLOURS[area.kind]
       g.globalAlpha = area.kind === 0 ? 0.6 : 1
       g.fill('evenodd')
+      g.globalAlpha = 1
     }
-    g.globalAlpha = 1
-    g.lineCap = g.lineJoin = 'round'
+    const { areas } = data
+    areas.filter(({ kind }) => kind === 0).forEach(fill)
+    border(true)
+    areas.filter(({ kind }) => kind > 0 && kind < WATER).forEach(fill)
+    border(false)
+    areas.filter(({ kind }) => kind === WATER).forEach(fill)
     const thinnest = 0.7 / scale // keep narrow streets visible from far away
     for (const line of data.lines) {
       g.beginPath()
@@ -292,7 +364,7 @@ export class Tile {
     const k = i * 6
     const [x, z, w, d] = [boxes[k] / 10, boxes[k + 1] / 10, boxes[k + 2] / 10, boxes[k + 3] / 10]
     const base = this.footing(x, z, Math.max(w, d) / 2)
-    const top = this.world.ground(this.x + x, this.z + z) + boxes[k + 5] / 10
+    const top = this.world.bed(this.x + x, this.z + z) + boxes[k + 5] / 10
     return { x, z, w, d, angle: boxes[k + 4] / 10000, base, top }
   }
 
@@ -309,7 +381,7 @@ export class Tile {
       ring,
       area: Math.abs(area),
       base: this.footing(cx, cz, radius),
-      top: this.world.ground(this.x + cx, this.z + cz) + height,
+      top: this.world.bed(this.x + cx, this.z + cz) + height,
     }
   }
 
@@ -425,8 +497,11 @@ export class Tile {
   private footing(x: number, z: number, r: number): number {
     x += this.x
     z += this.z
-    const g = (dx: number, dz: number) => this.world.ground(x + dx * r, z + dz * r)
-    return Math.min(g(0, 0), g(-1, -1), g(1, -1), g(-1, 1), g(1, 1)) - 0.3
+    const g = (dx: number, dz: number) => this.world.bed(x + dx * r, z + dz * r)
+    // On a slope the ground may be dug away for a road, so go deeper.
+    const slope = Math.hypot(this.world.bed(x + 20, z) - this.world.bed(x - 20, z),
+      this.world.bed(x, z + 20) - this.world.bed(x, z - 20)) / 40
+    return Math.min(g(0, 0), g(-1, -1), g(1, -1), g(-1, 1), g(1, 1)) - (slope > 0.05 ? 4 : 0.3)
   }
 
   buildOutlines() {
@@ -644,6 +719,17 @@ export class City {
   onRoad(x: number, z: number, kinds: number): boolean {
     return !!this.cellAt(x, z)?.segments.some((s) =>
       s.kind <= kinds && nearest(x, z, s.ax, s.az, s.bx, s.bz).distance < s.width / 2 + 1.5)
+  }
+
+  /** Whether a position is on the surface of a road or a path, away from its edges. */
+  carriageway(x: number, z: number): boolean {
+    // A wide road can reach into a cell that its middle never enters.
+    const cells = new Set([[-7, -7], [7, -7], [-7, 7], [7, 7]].map(([dx, dz]) => this.cellAt(x + dx, z + dz)))
+    for (const cell of cells) {
+      if (cell?.segments.some((s) => s.kind < 4 &&
+        nearest(x, z, s.ax, s.az, s.bx, s.bz).distance < s.width / 2 - (s.kind < 3 ? 0.05 : -0.3))) return true
+    }
+    return false
   }
 
   /** Bring tiles to the right detail, nearest first, spending at most `budget` ms. Returns true when all are done. */

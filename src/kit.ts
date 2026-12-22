@@ -1,10 +1,11 @@
 /** The models made by tools/build_kit.py, drawn many at a time. */
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
 export type Shapes = Map<string, THREE.BufferGeometry>
 
-const wind = { value: 0 }
+export const wind = { value: 0 }
 
 export async function loadKit(): Promise<{ shapes: Shapes; material: THREE.Material }> {
   const { scene } = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/city-kit.glb`)
@@ -15,6 +16,8 @@ export async function loadKit(): Promise<{ shapes: Shapes; material: THREE.Mater
     shapes.set(part.name, part.geometry)
     map ??= part.material.map
   })
+  const plain = shapes.get('wall')!.attributes.uv
+  for (const painted of [true, false]) shapes.set(painted ? 'kerb' : 'edging', makeKerb(painted, plain.getX(0), plain.getY(0)))
   const material = new THREE.MeshLambertMaterial({ map, vertexColors: true, alphaTest: 0.45, side: THREE.DoubleSide })
   material.onBeforeCompile = (shader) => {
     shader.uniforms.wind = wind
@@ -41,6 +44,19 @@ export async function loadKit(): Promise<{ shapes: Shapes; material: THREE.Mater
   return { shapes, material }
 }
 
+/** A run of kerb one unit long, half of it painted black. `u` and `v` are a plain part of the picture. */
+function makeKerb(painted: boolean, u: number, v: number): THREE.BufferGeometry {
+  const halves = [-0.25, 0.25].map((x) => {
+    const half = new THREE.BoxGeometry(0.5, 0.42, 0.18).translate(x, -0.07, 0) // stands 14 cm high
+    const { count } = half.attributes.position
+    const tone = new THREE.Color(!painted ? '#a5a198' : x < 0 ? '#d8d4c8' : '#33332f')
+    half.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => tone.toArray()).flat(), 3))
+    half.setAttribute('uv', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => [u, v]).flat(), 2))
+    return half
+  })
+  return mergeGeometries(halves)
+}
+
 export function blow(seconds: number) {
   wind.value = seconds * 1.1
 }
@@ -51,9 +67,10 @@ export class Places {
   colours: number[] | Float32Array = []
   count = 0
 
-  add(x: number, y: number, z: number, turn: number, sx: number, sy: number, sz: number, colour: THREE.Color) {
+  /** `rise` is how much higher one end along x is than the other. */
+  add(x: number, y: number, z: number, turn: number, sx: number, sy: number, sz: number, colour: THREE.Color, rise = 0) {
     const [cos, sin] = [Math.cos(turn), Math.sin(turn)]
-    ;(this.matrices as number[]).push(cos * sx, 0, -sin * sx, 0, 0, sy, 0, 0, sin * sz, 0, cos * sz, 0, x, y, z, 1)
+    ;(this.matrices as number[]).push(cos * sx, rise, -sin * sx, 0, 0, sy, 0, 0, sin * sz, 0, cos * sz, 0, x, y, z, 1)
     ;(this.colours as number[]).push(colour.r, colour.g, colour.b)
     this.count++
   }

@@ -189,7 +189,9 @@ export class Physics {
         if (i < n && j < n) index.push(a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2)
       }
     }
-    this.trimesh(new Float32Array(points), new Uint32Array(index), body)
+    const levelled = this.map.benches?.solid(ci, cj)
+    if (levelled) this.trimesh(levelled.points, levelled.index, body)
+    else this.trimesh(new Float32Array(points), new Uint32Array(index), body)
     const place = this.city.cellAt(centre.x, centre.z)
     if (!place) return body
     const { tile } = place

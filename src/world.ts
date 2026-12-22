@@ -1,4 +1,5 @@
 /** The files written by tools/build_map.py, and ground height lookups. */
+import type { Benches } from './benches.ts'
 
 export interface MapInfo {
   tile: number
@@ -31,6 +32,8 @@ export class World {
   horizon: Uint16Array
   cols: number
   rows: number
+  /** Levelled ground along hill roads. */
+  benches: Benches | null = null
 
   constructor(info: MapInfo, heights: Uint16Array, horizon: Uint16Array) {
     this.info = info
@@ -52,8 +55,13 @@ export class World {
     return this.heights[j * this.cols + i] / 10
   }
 
-  /** Ground height at a world position, matching the full-detail terrain triangles. */
+  /** Ground height at a world position, as drawn close up. */
   ground(x: number, z: number): number {
+    return this.benches?.height(x, z) ?? this.bed(x, z)
+  }
+
+  /** The same before roads were levelled, matching the full-detail terrain triangles. */
+  bed(x: number, z: number): number {
     const u = (x - this.info.x0) / this.info.cell
     const v = (z - this.info.z0) / this.info.cell
     const i = Math.floor(u)

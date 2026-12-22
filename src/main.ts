@@ -1,9 +1,11 @@
 import * as THREE from 'three'
 import './style.css'
+import { Benches } from './benches.ts'
 import { Detail } from './detail.ts'
 import { Dressing } from './dressing.ts'
 import { Drone } from './drone.ts'
 import { Kites } from './glider.ts'
+import { Grass } from './ground.ts'
 import { Hud, setStatus } from './hud.ts'
 import { Input } from './input.ts'
 import { blow, loadKit } from './kit.ts'
@@ -26,6 +28,7 @@ async function start() {
   const drone = new Drone(world, camera)
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
   const city = new City(world, anisotropy)
+  const benches = new Benches(world, city)
   const detail = new Detail(city, anisotropy)
   const sky = makeSky()
   const light = new Light()
@@ -34,12 +37,13 @@ async function start() {
   const [mx, mz] = world.info.landmarks['Pakistan Monument'].centre
   const dressing = new Dressing(world, city, kit.shapes, kit.material,
     (x, z) => !!courtyard?.contains(x, z) || Math.hypot(x - mx, z - mz) < 48)
-  physics.dressing = dressing
+  physics.dressing = detail.dressing = dressing
+  const grass = new Grass(world)
   for (const landmark of landmarks.children) physics.addModel(landmark)
   if (courtyard) physics.addBarrier(courtyard.centre, courtyard.half, courtyard.angle)
   const player = new Player(world, city, physics, new Input(canvas), camera, drone, courtyard)
   const kites = new Kites(world)
-  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, player.group, kites.mesh, dressing.group)
+  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, player.group, kites.mesh, dressing.group, grass.mesh)
   const hud = new Hud(world, drone, player)
 
   // Start above Blue Area, looking up the avenue to the mosque and the hills.
@@ -66,7 +70,7 @@ async function start() {
   let ready = false
   const was = new THREE.Vector3()
   const ahead = new THREE.Vector3()
-  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing }
+  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches }
   if (import.meta.env.DEV) Object.assign(window, { game: state })
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(Math.max(now - last, 0) / 1000, 0.1)
@@ -81,6 +85,8 @@ async function start() {
     ahead.subVectors(player.position, was).multiplyScalar(2 / Math.max(dt, 0.001))
     if (ahead.length() > 70) ahead.setLength(ahead.length() > 2000 ? 0 : 70)
     detail.update(ahead.add(player.position), player.altitude, dt, 3)
+    benches.update(camera.position)
+    grass.update(camera.position)
     if (!ready && city.loaded >= 40) {
       ready = true
       setStatus('')
