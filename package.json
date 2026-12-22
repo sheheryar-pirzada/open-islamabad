@@ -11,7 +11,8 @@
     "map": "uv run tools/build_map.py",
     "weather": "uv run tools/fetch_weather.py",
     "kit": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_kit.py",
-    "taxi": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_taxi.py && gltf-transform weld public/models/taxi.glb public/models/taxi.glb && gltf-transform quantize public/models/taxi.glb public/models/taxi.glb"
+    "taxi": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_taxi.py && gltf-transform weld public/models/taxi.glb public/models/taxi.glb && gltf-transform quantize public/models/taxi.glb public/models/taxi.glb",
+    "monument": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_monument.py && gltf-transform weld public/models/monument.glb public/models/monument.glb && gltf-transform quantize public/models/monument.glb public/models/monument.glb --quantize-position 16"
   },
   "devDependencies": {
     "@gltf-transform/cli": "^4.5.1",

@@ -9,9 +9,10 @@ import { Grass } from './ground.ts'
 import { Hud, setStatus } from './hud.ts'
 import { Input } from './input.ts'
 import { blow, loadKit } from './kit.ts'
+import { Monument } from './monument.ts'
 import { Physics } from './physics.ts'
 import { Player } from './player.ts'
-import { HAZE, Light, makeHorizon, makeLandmarks, makeSky } from './scenery.ts'
+import { HAZE, Light, makeHorizon, makeLandmarks, makeSky, type Grounds } from './scenery.ts'
 import { City } from './tiles.ts'
 import { Traffic } from './traffic.ts'
 import { World } from './world.ts'
@@ -34,16 +35,20 @@ async function start() {
   const sky = makeSky()
   const light = new Light()
   const { group: landmarks, courtyard } = makeLandmarks(world)
-  const [physics, kit] = await Promise.all([Physics.create(world, city), loadKit()])
-  const [mx, mz] = world.info.landmarks['Pakistan Monument'].centre
-  const dressing = new Dressing(world, city, kit.shapes, kit.material,
-    (x, z) => !!courtyard?.contains(x, z) || Math.hypot(x - mx, z - mz) < 48)
+  const [physics, kit, monument] = await Promise.all([Physics.create(world, city), loadKit(), Monument.load(world, anisotropy)])
+  landmarks.add(monument.group)
+  const grounds: Grounds = {
+    contains: (x, z) => !!courtyard?.contains(x, z) || monument.contains(x, z),
+    roofed: (x, z) => !!courtyard?.roofed(x, z) || monument.roofed(x, z),
+  }
+  const dressing = new Dressing(world, city, kit.shapes, kit.material, grounds.contains)
   physics.dressing = detail.dressing = dressing
   const grass = new Grass(world)
   for (const landmark of landmarks.children) physics.addModel(landmark)
   if (courtyard) physics.addBarrier(courtyard.centre, courtyard.half, courtyard.angle)
-  const traffic = await Traffic.create(world, city, physics, (x, z) => !courtyard?.contains(x, z))
-  const player = new Player(world, city, physics, new Input(canvas), camera, drone, courtyard)
+  physics.addBarrier(monument.steps.centre, monument.steps.half, monument.steps.angle)
+  const traffic = await Traffic.create(world, city, physics, (x, z) => !grounds.contains(x, z))
+  const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds)
   const kites = new Kites(world)
   scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, player.group, kites.mesh, dressing.group, grass.mesh, traffic.group)
   const hud = new Hud(world, drone, player)

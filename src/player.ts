@@ -5,7 +5,7 @@ import type { Drone, View } from './drone.ts'
 import { Glider } from './glider.ts'
 import type { Input } from './input.ts'
 import type { Physics } from './physics.ts'
-import type { Courtyard } from './scenery.ts'
+import type { Grounds } from './scenery.ts'
 import type { City } from './tiles.ts'
 import { Walker, wrap } from './walker.ts'
 import type { World } from './world.ts'
@@ -30,7 +30,7 @@ export class Player {
   private input: Input
   private camera: THREE.PerspectiveCamera
   private drone: Drone
-  private courtyard: Courtyard | null
+  private grounds: Grounds
   // The view behind the player.
   private yaw = 0
   private pitch = -0.2
@@ -41,14 +41,14 @@ export class Player {
   private gettingOut = false
 
   constructor(world: World, city: City, physics: Physics, input: Input, camera: THREE.PerspectiveCamera,
-    drone: Drone, courtyard: Courtyard | null) {
+    drone: Drone, grounds: Grounds) {
     this.world = world
     this.city = city
     this.physics = physics
     this.input = input
     this.camera = camera
     this.drone = drone
-    this.courtyard = courtyard
+    this.grounds = grounds
     this.walker = new Walker(physics, world, city)
     this.car = new Car(physics, world, city)
     this.glider = new Glider(physics, world, city)
@@ -183,7 +183,7 @@ export class Player {
     for (let n = 0; n < 500; n++) {
       const r = 0.6 * n ** 1.25
       const [px, pz] = [x + Math.cos(n * 2.4) * r, z + Math.sin(n * 2.4) * r]
-      if (this.city.built(px, pz, 0.6) || this.city.wet(px, pz) || this.physics.dressing?.blocked(px, pz, 0.5) || this.courtyard?.inHall(px, pz)) continue
+      if (this.city.built(px, pz, 0.6) || this.city.wet(px, pz) || this.physics.dressing?.blocked(px, pz, 0.5) || this.grounds.roofed(px, pz)) continue
       spot = new THREE.Vector3(px, 0, pz)
       break
     }
@@ -207,7 +207,7 @@ export class Player {
 
   /** Put the car on the left of the nearest road, pointing the way the player faces. */
   private bringCar(x: number, z: number, heading: number) {
-    const road = this.city.nearestRoad(x, z, (a, b) => !this.courtyard?.contains(a, b) && !this.city.built(a, b, 1.2))
+    const road = this.city.nearestRoad(x, z, (a, b) => !this.grounds.contains(a, b) && !this.city.built(a, b, 1.2))
     if (!road) {
       const p = this.openSpot(x, z)
       this.car.place(p.x, p.z, heading)
@@ -284,7 +284,7 @@ export class Player {
     const { position, yaw, speed } = this.glider
     const feet = position.clone()
     feet.y = this.groundUnder(feet) + 0.02
-    if (this.courtyard?.inHall(feet.x, feet.z)) feet.copy(this.openSpot(feet.x, feet.z))
+    if (this.grounds.roofed(feet.x, feet.z)) feet.copy(this.openSpot(feet.x, feet.z))
     const pace = Math.min(speed, 8)
     this.walker.start(feet, yaw, new THREE.Vector3(-Math.sin(yaw) * pace, 0, -Math.cos(yaw) * pace))
     this.walker.draw(0)

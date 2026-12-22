@@ -109,12 +109,13 @@ export class Physics {
     return hit ? ground + 400 - hit.distance : ground
   }
 
-  /** Make a model solid for good, as drawn or as the simpler shape in `userData.solid`. */
+  /** Make a model solid for good, as drawn or as the simpler shape in `userData.solid`.
+   * Parts where that is null are left out. */
   addModel(model: THREE.Object3D) {
     model.updateWorldMatrix(true, true)
     const body = this.fixed(model.position)
     model.traverse((part) => {
-      if (!(part instanceof THREE.Mesh)) return
+      if (!(part instanceof THREE.Mesh) || part.userData.solid === null) return
       const { index, attributes: { position } } = (part.userData.solid ?? part.geometry) as THREE.BufferGeometry
       const points = new Float32Array(position.count * 3)
       const p = new THREE.Vector3()

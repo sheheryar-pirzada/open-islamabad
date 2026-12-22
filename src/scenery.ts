@@ -1,4 +1,4 @@
-/** Sky, light, distant hills, and placeholder shapes for two landmarks. */
+/** Sky, light, distant hills, and a placeholder for the mosque. */
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { groundColour } from './tiles.ts'
@@ -115,13 +115,17 @@ function part(geometry: THREE.BufferGeometry, x: number, y: number, z: number, m
   return mesh
 }
 
-/** The mosque's raised platform. Nobody drives here, and nobody lands inside the hall. */
-export interface Courtyard {
+/** The grounds of a landmark. Nobody drives here, and nobody is set down where there is a roof. */
+export interface Grounds {
+  contains(x: number, z: number): boolean
+  roofed(x: number, z: number): boolean
+}
+
+/** The mosque's raised platform. */
+export interface Courtyard extends Grounds {
   centre: THREE.Vector3
   half: THREE.Vector3
   angle: number
-  contains(x: number, z: number): boolean
-  inHall(x: number, z: number): boolean
 }
 
 /** Stand-in until the Blender model in stage 3: podium, folded tent roof, four minarets. */
@@ -201,7 +205,7 @@ function faisalMosque(world: World): { group: THREE.Group; courtyard: Courtyard 
       const [u, v] = local(x, z)
       return Math.abs(u + out / 2) < half.x + 3 && Math.abs(v) < half.z + 3
     },
-    inHall(x, z) {
+    roofed(x, z) {
       const [u, v] = local(x, z)
       return Math.abs(u - hall) < r + 9 && Math.abs(v) < r + 9
     },
@@ -209,34 +213,9 @@ function faisalMosque(world: World): { group: THREE.Group; courtyard: Courtyard 
   return { group, courtyard }
 }
 
-/** Stand-in for the Pakistan Monument: four large and three small petals. */
-function monument(world: World): THREE.Group {
-  const [x, z] = world.info.landmarks['Pakistan Monument'].centre
-  const group = new THREE.Group()
-  group.position.set(x, world.ground(x, z), z)
-  group.add(part(new THREE.CylinderGeometry(42, 44, 5, 40), 0, 0, 0))
-  const petal = (angle: number, spread: number, height: number, radius: number) => {
-    const g = new THREE.PlaneGeometry(1, 1, 12, 8)
-    const p = g.attributes.position
-    for (let i = 0; i < p.count; i++) {
-      const u = p.getX(i) * 2
-      const v = p.getY(i) + 0.5
-      const t = angle + u * spread * (0.55 + 0.45 * v)
-      const out = radius + v * v * 9
-      p.setXYZ(i, Math.cos(t) * out, 2 + v * height * (1 - 0.35 * u * u), Math.sin(t) * out)
-    }
-    g.computeVertexNormals()
-    group.add(part(g, 0, 0, 0))
-  }
-  for (let i = 0; i < 4; i++) petal((i * Math.PI) / 2, 0.55, 20, 20)
-  for (let i = 0; i < 3; i++) petal(((i + 0.5) * Math.PI) / 2, 0.2, 11, 21)
-  return group
-}
-
 export function makeLandmarks(world: World): { group: THREE.Group; courtyard: Courtyard | null } {
   const group = new THREE.Group()
   const mosque = faisalMosque(world)
   if (mosque) group.add(mosque.group)
-  group.add(monument(world))
   return { group, courtyard: mosque?.courtyard ?? null }
 }
