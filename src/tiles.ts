@@ -721,6 +721,11 @@ export class City {
       s.kind <= kinds && nearest(x, z, s.ax, s.az, s.bx, s.bz).distance < s.width / 2 + 1.5)
   }
 
+  /** The stretches of road, path and so on in the cell at a position. */
+  segmentsNear(x: number, z: number): Segment[] {
+    return this.cellAt(x, z)?.segments ?? []
+  }
+
   /** Whether a position is on the surface of a road or a path, away from its edges. */
   carriageway(x: number, z: number): boolean {
     // A wide road can reach into a cell that its middle never enters.

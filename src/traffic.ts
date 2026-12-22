@@ -1,0 +1,427 @@
+/**
+ * Taxis going about the city: some all yellow, some black with a yellow roof. They keep to the
+ * left, slow for bends and for whatever is in front, and pick a turning at each junction. Only
+ * those near the player exist. One left far behind is put back on a road somewhere ahead.
+ */
+import RAPIER from '@dimforge/rapier3d-compat'
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GROUPS, type Physics } from './physics.ts'
+import type { City, Segment } from './tiles.ts'
+import type { World } from './world.ts'
+
+const [FRONT, REAR, TRACK, RADIUS] = [-1.02, 1.14, 0.6, 0.262] // as in tools/build_taxi.py
+const NEAREST = 45 // metres from the player that one may appear, once the first have been placed
+const FURTHEST = 700
+const GONE = 950
+const CLOSE_UP = 75 // metres within which the full model is drawn
+const SOLID = 60
+const CEILING = 900 // too high up to see them
+const PACE = [16, 12.5, 8.5] // metres a second on each kind of road
+const COLOURS = ['yellow', 'black'] as const
+
+/** One stretch of road being driven, from `from` metres along it. `way` is 1 if from a to b. */
+interface Leg { segment: Segment; way: number; from: number; length: number }
+
+interface Taxi {
+  colour: number
+  position: THREE.Vector3
+  yaw: number
+  pitch: number
+  roll: number
+  speed: number
+  spin: number
+  steer: number
+  /** The road ahead. `along` is how far along the first leg the point being steered for is. */
+  legs: Leg[]
+  along: number
+  lane: number // -1 for the outer lane of a one-way road, 1 for the inner
+  hurry: number
+  waiting: number
+  active: boolean
+}
+
+/** Someone taxis must not run into. */
+export interface Obstacle { x: number; z: number; radius: number }
+
+const { clamp } = THREE.MathUtils
+const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
+
+/** Paint and glass that catch the sun, and reflect the sky at a glancing angle. */
+function shiny(glass: boolean): THREE.Material {
+  const material = new THREE.MeshLambertMaterial(
+    { vertexColors: true, transparent: glass, opacity: glass ? 0.42 : 1, depthWrite: !glass, side: glass ? THREE.DoubleSide : THREE.FrontSide })
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float gloss;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ngloss = uv.x;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float gloss;')
+      .replace('#include <opaque_fragment>', /* glsl */`
+        vec3 look = normalize( vViewPosition ), facing = normalize( normal );
+        float glance = pow( 1.0 - clamp( dot( facing, look ), 0.0, 1.0 ), 4.0 );
+        vec3 away = inverseTransformDirection( reflect( - look, facing ), viewMatrix );
+        vec3 sky = mix( vec3( 0.16, 0.16, 0.14 ), mix( vec3( 0.55, 0.63, 0.7 ), vec3( 0.16, 0.3, 0.5 ), clamp( away.y, 0.0, 1.0 ) ), smoothstep( -0.06, 0.08, away.y ) );
+        float mirror = gloss * gloss * ( 0.05 + 0.55 * glance );
+        outgoingLight = mix( outgoingLight, sky, mirror );
+        #if NUM_DIR_LIGHTS > 0
+          vec3 halfway = normalize( directionalLights[ 0 ].direction + look );
+          outgoingLight += directLight.color * gloss * gloss * 0.35 * pow( max( dot( facing, halfway ), 0.0 ), 140.0 );
+        #endif
+        diffuseColor.a = min( 1.0, diffuseColor.a + mirror );
+        #include <opaque_fragment>`)
+  }
+  return material
+}
+
+export class Traffic {
+  group = new THREE.Group()
+  taxis: Taxi[] = []
+  private world: World
+  private city: City
+  private physics: Physics
+  private allowed: (x: number, z: number) => boolean
+  private meshes: Record<string, THREE.InstancedMesh>
+  private bodies: { body: RAPIER.RigidBody; taxi: Taxi | null }[] = []
+  private open = new WeakMap<Segment, boolean>()
+  private oneWay = new WeakMap<Segment, boolean>()
+  private settled = false
+
+  static async create(world: World, city: City, physics: Physics, allowed: (x: number, z: number) => boolean): Promise<Traffic> {
+    const { scene } = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/taxi.glb`)
+    scene.updateMatrixWorld(true)
+    const shapes = new Map<string, THREE.BufferGeometry>()
+    scene.traverse((part) => {
+      if (!(part instanceof THREE.Mesh)) return
+      // The file is packed small, so undo the scale it was packed with.
+      const geometry = part.geometry.clone() as THREE.BufferGeometry
+      const packed = geometry.attributes.position
+      const p = new THREE.Vector3()
+      const position = new Float32Array(packed.count * 3)
+      for (let i = 0; i < packed.count; i++) p.fromBufferAttribute(packed, i).applyMatrix4(part.matrixWorld).toArray(position, i * 3)
+      geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
+      shapes.set(part.name || part.parent!.name, geometry)
+    })
+    return new Traffic(world, city, physics, allowed, shapes)
+  }
+
+  private constructor(world: World, city: City, physics: Physics, allowed: (x: number, z: number) => boolean,
+    shapes: Map<string, THREE.BufferGeometry>) {
+    this.world = world
+    this.city = city
+    this.physics = physics
+    this.allowed = allowed
+    const count = matchMedia('(pointer: coarse)').matches ? 18 : 40
+    const [paint, glass] = [shiny(false), shiny(true)]
+    const mesh = (name: string, most: number) => {
+      const made = new THREE.InstancedMesh(shapes.get(name)!, name.endsWith('glass') ? glass : paint, most)
+      made.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+      made.frustumCulled = false
+      made.castShadow = !name.endsWith('glass')
+      made.receiveShadow = true
+      made.count = 0
+      this.group.add(made)
+      return made
+    }
+    this.meshes = { wheel: mesh('wheel', count * 4) }
+    for (const colour of COLOURS) for (const part of ['body', 'glass', 'far']) this.meshes[`${colour}-${part}`] = mesh(`${colour}-${part}`, count)
+    for (let i = 0; i < count; i++) {
+      this.taxis.push({
+        colour: i % 2, position: new THREE.Vector3(), yaw: 0, pitch: 0, roll: 0, speed: 0, spin: 0, steer: 0,
+        legs: [], along: 0, lane: 1, hurry: 1, waiting: 0, active: false,
+      })
+    }
+    // Something to bump into, for the few that are closest.
+    for (let i = 0; i < 6; i++) {
+      const body = physics.sim.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased())
+      physics.sim.createCollider(
+        RAPIER.ColliderDesc.cuboid(0.7, 0.56, 1.66).setTranslation(0, 0.78, 0).setCollisionGroups(GROUPS.solid).setFriction(0.2), body)
+      body.setEnabled(false)
+      this.bodies.push({ body, taxi: null })
+    }
+  }
+
+  update(camera: THREE.Vector3, player: THREE.Vector3, obstacles: Obstacle[], dt: number) {
+    const height = camera.y - this.world.bed(camera.x, camera.z)
+    this.group.visible = height < CEILING
+    if (!this.group.visible) {
+      this.settled = false
+      for (const taxi of this.taxis) taxi.active = false
+      this.touch(player)
+      return
+    }
+    let spare = this.settled ? 1 : 4 // new ones each frame
+    for (const taxi of this.taxis) {
+      const away = Math.hypot(taxi.position.x - player.x, taxi.position.z - player.z)
+      const stuck = taxi.waiting > 25 && away > NEAREST * 2
+      if (taxi.active && away < GONE && !stuck) continue
+      taxi.active = false
+      if (spare-- > 0) this.appear(taxi, player)
+    }
+    if (this.taxis.every((taxi) => taxi.active)) this.settled = true
+    for (const taxi of this.taxis) if (taxi.active) this.drive(taxi, obstacles, dt)
+    this.touch(player)
+    this.draw(camera)
+  }
+
+  /** Put a taxi on a road at random, out of the player's way. */
+  private appear(taxi: Taxi, player: THREE.Vector3) {
+    const least = this.settled ? 260 : NEAREST
+    const angle = Math.random() * Math.PI * 2
+    const out = least + (FURTHEST - least) * Math.sqrt(Math.random())
+    const [x, z] = [player.x + Math.sin(angle) * out, player.z + Math.cos(angle) * out]
+    const road = this.city.nearestRoad(x, z, (a, b) => this.allowed(a, b))
+    if (!road || road.segment.width < 5 || !this.usable(road.segment)) return
+    if (Math.hypot(road.x - player.x, road.z - player.z) < least * 0.8) return
+    if (this.taxis.some((other) => other.active && Math.hypot(other.position.x - road.x, other.position.z - road.z) < 14)) return
+    const { segment } = road
+    const way = this.isOneWay(segment) || Math.random() < 0.5 ? 1 : -1
+    const length = Math.hypot(segment.bx - segment.ax, segment.bz - segment.az)
+    const done = Math.hypot(road.x - segment.ax, road.z - segment.az)
+    taxi.legs = [{ segment, way, from: way > 0 ? done : length - done, length }]
+    taxi.along = taxi.legs[0].from
+    taxi.lane = Math.random() < 0.6 ? -1 : 1
+    taxi.hurry = 0.8 + Math.random() * 0.35
+    const at = this.spot(taxi, taxi.legs[0], taxi.along)
+    taxi.position.set(at.x, this.world.ground(at.x, at.z), at.z)
+    taxi.yaw = heading(taxi.legs[0])
+    taxi.speed = PACE[segment.kind] * 0.6
+    taxi.steer = taxi.waiting = 0
+    taxi.active = true
+    this.settle(taxi, 1)
+  }
+
+  /** Whether a stretch is clear of buildings, which now and then stand on a mapped road. */
+  private usable(segment: Segment): boolean {
+    let open = this.open.get(segment)
+    if (open === undefined) {
+      const { ax, az, bx, bz } = segment
+      const steps = Math.ceil(Math.hypot(bx - ax, bz - az) / 6)
+      open = true
+      for (let i = 0; i <= steps && open; i++) {
+        const [x, z] = [ax + ((bx - ax) * i) / steps, az + ((bz - az) * i) / steps]
+        open = this.allowed(x, z) && !this.city.built(x, z, 1.5)
+      }
+      this.open.set(segment, open)
+    }
+    return open
+  }
+
+  /**
+   * The tiles do not say which roads are one-way. The largest are, being mapped as two separate
+   * carriageways. So is any other main road with one running the opposite way alongside.
+   */
+  private isOneWay(segment: Segment): boolean {
+    if (segment.kind === 0) return true
+    if (segment.kind === 2) return false
+    let known = this.oneWay.get(segment)
+    if (known === undefined) {
+      const { ax, az, bx, bz } = segment
+      const [x, z] = [(ax + bx) / 2, (az + bz) / 2]
+      const length = Math.hypot(bx - ax, bz - az) || 1
+      known = this.city.segmentsNear(x, z).some((s) => {
+        if (s.kind !== 1) return false
+        const [dx, dz] = [s.bx - s.ax, s.bz - s.az]
+        if ((dx * (bx - ax) + dz * (bz - az)) / (length * (Math.hypot(dx, dz) || 1)) > -0.95) return false
+        const { distance, t } = closest(s, x, z)
+        return distance > 5 && distance < 32 && t > 0 && t < 1
+      })
+      this.oneWay.set(segment, known)
+    }
+    return known
+  }
+
+  /** The point in the lane some way along a leg. */
+  private spot(taxi: Taxi, { segment, way, length }: Leg, along: number) {
+    const { ax, az, bx, bz, width } = segment
+    const t = clamp(along / length, 0, 1)
+    const u = way > 0 ? t : 1 - t
+    const [dx, dz] = [((bx - ax) / length) * way, ((bz - az) / length) * way]
+    // Left is towards (dz, -dx). Two-way roads have one lane each way.
+    const left = this.isOneWay(segment) ? (width > 7 ? -taxi.lane * width * 0.22 : 0) : width * 0.25
+    return { x: ax + (bx - ax) * u + dz * left, z: az + (bz - az) * u - dx * left }
+  }
+
+  /** Choose where to go at the end of the last known leg. */
+  private extend(taxi: Taxi) {
+    const last = taxi.legs[taxi.legs.length - 1]
+    const { segment } = last
+    const [x, z] = last.way > 0 ? [segment.bx, segment.bz] : [segment.ax, segment.az]
+    const facing = heading(last)
+    const choices: { leg: Leg; weight: number }[] = []
+    for (const next of this.city.segmentsNear(x, z)) {
+      if (next === segment || next.kind > 2 || next.width < 5) continue
+      const { distance, t } = closest(next, x, z)
+      if (distance > 1.2) continue
+      const length = Math.hypot(next.bx - next.ax, next.bz - next.az)
+      for (const way of this.isOneWay(next) ? [1] : [1, -1]) {
+        const from = (way > 0 ? t : 1 - t) * length
+        if (length - from < 1.5) continue
+        const leg = { segment: next, way, from, length }
+        const turn = Math.abs(wrap(heading(leg) - facing))
+        if (turn > 2.3 || !this.usable(next)) continue
+        choices.push({ leg, weight: Math.exp(-1.1 * turn) * (next.kind === 2 ? 0.5 : 1) })
+      }
+    }
+    let pick = Math.random() * choices.reduce((sum, c) => sum + c.weight, 0)
+    const chosen = choices.find((c) => (pick -= c.weight) <= 0)
+    // Nowhere to go, so turn round. A one-way road that runs out can only be left by vanishing.
+    if (chosen) taxi.legs.push(chosen.leg)
+    else if (!this.isOneWay(segment)) taxi.legs.push({ segment, way: -last.way, from: 0, length: last.length })
+    else return false
+    return true
+  }
+
+  private drive(taxi: Taxi, obstacles: Obstacle[], dt: number) {
+    const { position } = taxi
+    // Keep the point being steered for a little way in front.
+    const lead = 4 + taxi.speed * 0.45
+    let at = this.spot(taxi, taxi.legs[0], taxi.along)
+    for (let i = 0; i < 40 && Math.hypot(at.x - position.x, at.z - position.z) < lead; i++) {
+      taxi.along += 0.5
+      if (taxi.along >= taxi.legs[0].length) {
+        if (taxi.legs.length < 2 && !this.extend(taxi)) {
+          taxi.waiting = 100
+          break
+        }
+        taxi.legs.shift()
+        taxi.along = taxi.legs[0].from
+      }
+      at = this.spot(taxi, taxi.legs[0], taxi.along)
+    }
+    // Look further on, to slow before a bend rather than in it.
+    let ahead = taxi.legs[0].length - taxi.along
+    let bend = Math.abs(wrap(heading(taxi.legs[0]) - taxi.yaw))
+    const sight = taxi.speed * 1.4 + 4
+    for (let i = 1; ahead < sight && i < 12; i++) {
+      if (!taxi.legs[i] && !this.extend(taxi)) break
+      bend = Math.max(bend, Math.abs(wrap(heading(taxi.legs[i]) - taxi.yaw)))
+      ahead += taxi.legs[i].length - taxi.legs[i].from
+    }
+    const { kind, width } = taxi.legs[0].segment
+    let want = PACE[kind] * taxi.hurry * (width < 6 ? 0.75 : 1)
+    want = Math.max(3.2, want * (1 - Math.min(bend, 1.2) * 0.72))
+
+    const room = this.room(taxi, obstacles)
+    want = Math.min(want, Math.max(0, (room - 1.6) * 0.9))
+    taxi.speed += clamp(want - taxi.speed, -9 * dt, 2.4 * dt)
+    if (taxi.speed < 0.05 && want === 0) taxi.speed = 0
+    taxi.waiting = taxi.waiting >= 100 ? 100 : taxi.speed < 0.3 ? taxi.waiting + dt : 0
+
+    const off = wrap(Math.atan2(position.x - at.x, position.z - at.z) - taxi.yaw)
+    const reach = Math.max(Math.hypot(at.x - position.x, at.z - position.z), 2)
+    const steer = clamp(Math.atan((2 * 2.16 * Math.sin(off)) / reach) * (Math.abs(off) > 1.6 ? 3 : 1), -0.68, 0.68)
+    taxi.steer += (steer - taxi.steer) * (1 - Math.exp(-dt * 9))
+    taxi.yaw = wrap(taxi.yaw + (taxi.speed * Math.tan(taxi.steer) * dt) / 2.16)
+    position.x -= Math.sin(taxi.yaw) * taxi.speed * dt
+    position.z -= Math.cos(taxi.yaw) * taxi.speed * dt
+    taxi.spin -= (taxi.speed * dt) / RADIUS
+    this.settle(taxi, 1 - Math.exp(-dt * 14))
+  }
+
+  /** Clear metres in front of the bumper. */
+  private room(taxi: Taxi, obstacles: Obstacle[]): number {
+    const { position, yaw } = taxi
+    const [fx, fz] = [-Math.sin(yaw), -Math.cos(yaw)]
+    let room = 60
+    const check = (x: number, z: number, wide: number, deep: number) => {
+      const [dx, dz] = [x - position.x, z - position.z]
+      const front = dx * fx + dz * fz
+      if (front < 0.5 || front > 60) return
+      if (Math.abs(dx * fz - dz * fx) < wide + 0.85) room = Math.min(room, front - 1.65 - deep)
+    }
+    for (const other of this.taxis) {
+      if (other === taxi || !other.active) continue
+      if (Math.abs(other.position.x - position.x) > 60 || Math.abs(other.position.z - position.z) > 60) continue
+      const along = Math.cos(other.yaw - yaw)
+      // Leave oncoming ones to pass. Of two that cross, one always gives way, so neither waits for the other.
+      if (along < -0.6 || (along < 0.6 && this.taxis.indexOf(other) > this.taxis.indexOf(taxi))) continue
+      check(other.position.x, other.position.z, 0.75, 1.65)
+    }
+    for (const { x, z, radius } of obstacles) check(x, z, radius, radius)
+    return room
+  }
+
+  /** Stand on the ground, tilted as it is. */
+  private settle(taxi: Taxi, ease: number) {
+    const { position: p, yaw } = taxi
+    const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)]
+    const g = (right: number, back: number) => this.world.ground(p.x + cos * right + sin * back, p.z - sin * right + cos * back)
+    const [front, rear, right, left] = [g(0, FRONT), g(0, REAR), g(TRACK, 0), g(-TRACK, 0)]
+    p.y += ((front + rear) / 2 - p.y) * ease
+    taxi.pitch += (Math.atan2(front - rear, REAR - FRONT) - taxi.pitch) * ease
+    taxi.roll += (Math.atan2(right - left, TRACK * 2) - taxi.roll) * ease
+  }
+
+  private pose(taxi: Taxi, out: THREE.Quaternion) {
+    return out.setFromEuler(EULER.set(taxi.pitch, taxi.yaw, taxi.roll, 'YXZ'))
+  }
+
+  /** Move the solid shapes to the closest taxis. */
+  private touch(player: THREE.Vector3) {
+    const near = this.taxis
+      .filter((t) => t.active && t.position.distanceToSquared(player) < SOLID * SOLID)
+      .sort((a, b) => a.position.distanceToSquared(player) - b.position.distanceToSquared(player))
+      .slice(0, this.bodies.length)
+    for (const slot of this.bodies) if (slot.taxi && !near.includes(slot.taxi)) slot.taxi = null
+    for (const taxi of near) {
+      if (this.bodies.some((slot) => slot.taxi === taxi)) continue
+      const slot = this.bodies.find((s) => !s.taxi)!
+      slot.taxi = taxi
+      slot.body.setTranslation(this.physics.toLocal(taxi.position), false)
+      slot.body.setRotation(this.pose(taxi, TURN), false)
+    }
+    for (const { body, taxi } of this.bodies) {
+      if (body.isEnabled() !== !!taxi) body.setEnabled(!!taxi)
+      if (!taxi) continue
+      body.setNextKinematicTranslation(this.physics.toLocal(taxi.position))
+      body.setNextKinematicRotation(this.pose(taxi, TURN))
+    }
+  }
+
+  private draw(camera: THREE.Vector3) {
+    const used: Record<string, number> = {}
+    const put = (name: string, matrix: THREE.Matrix4) => {
+      used[name] ??= 0
+      this.meshes[name].setMatrixAt(used[name]++, matrix)
+    }
+    for (const taxi of this.taxis) {
+      if (!taxi.active) continue
+      const colour = COLOURS[taxi.colour]
+      BODY.compose(taxi.position, this.pose(taxi, TURN), ONE)
+      if (taxi.position.distanceTo(camera) > CLOSE_UP) {
+        put(`${colour}-far`, BODY)
+        continue
+      }
+      put(`${colour}-body`, BODY)
+      put(`${colour}-glass`, BODY)
+      for (const z of [FRONT, REAR]) {
+        for (const side of [-1, 1]) {
+          // The hub faces outwards, so on the left the wheel is turned about and rolls the other way.
+          EULER.set(side * taxi.spin, (z === FRONT ? taxi.steer : 0) + (side < 0 ? Math.PI : 0), 0, 'YXZ')
+          WHEEL.compose(SPOT.set(side * TRACK, RADIUS, z), TURN.setFromEuler(EULER), ONE)
+          put('wheel', WHEEL.premultiply(BODY))
+        }
+      }
+    }
+    for (const [name, mesh] of Object.entries(this.meshes)) {
+      mesh.count = used[name] ?? 0
+      mesh.visible = mesh.count > 0
+      mesh.instanceMatrix.needsUpdate = true
+    }
+  }
+}
+
+const [EULER, TURN, SPOT] = [new THREE.Euler(), new THREE.Quaternion(), new THREE.Vector3()]
+const [BODY, WHEEL, ONE] = [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Vector3(1, 1, 1)]
+
+/** Facing -z at 0, turning left as it grows. */
+function heading({ segment, way }: Leg): number {
+  return Math.atan2((segment.ax - segment.bx) * way, (segment.az - segment.bz) * way)
+}
+
+function closest(s: Segment, x: number, z: number) {
+  const [dx, dz] = [s.bx - s.ax, s.bz - s.az]
+  const t = clamp(((x - s.ax) * dx + (z - s.az) * dz) / (dx * dx + dz * dz || 1), 0, 1)
+  return { t, distance: Math.hypot(x - s.ax - dx * t, z - s.az - dz * t) }
+}

@@ -13,6 +13,7 @@ import { Physics } from './physics.ts'
 import { Player } from './player.ts'
 import { HAZE, Light, makeHorizon, makeLandmarks, makeSky } from './scenery.ts'
 import { City } from './tiles.ts'
+import { Traffic } from './traffic.ts'
 import { World } from './world.ts'
 
 async function start() {
@@ -41,9 +42,10 @@ async function start() {
   const grass = new Grass(world)
   for (const landmark of landmarks.children) physics.addModel(landmark)
   if (courtyard) physics.addBarrier(courtyard.centre, courtyard.half, courtyard.angle)
+  const traffic = await Traffic.create(world, city, physics, (x, z) => !courtyard?.contains(x, z))
   const player = new Player(world, city, physics, new Input(canvas), camera, drone, courtyard)
   const kites = new Kites(world)
-  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, player.group, kites.mesh, dressing.group, grass.mesh)
+  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, player.group, kites.mesh, dressing.group, grass.mesh, traffic.group)
   const hud = new Hud(world, drone, player)
 
   // Start above Blue Area, looking up the avenue to the mosque and the hills.
@@ -70,7 +72,7 @@ async function start() {
   let ready = false
   const was = new THREE.Vector3()
   const ahead = new THREE.Vector3()
-  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches }
+  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic }
   if (import.meta.env.DEV) Object.assign(window, { game: state })
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(Math.max(now - last, 0) / 1000, 0.1)
@@ -86,6 +88,7 @@ async function start() {
     if (ahead.length() > 70) ahead.setLength(ahead.length() > 2000 ? 0 : 70)
     detail.update(ahead.add(player.position), player.altitude, dt, 3)
     benches.update(camera.position)
+    if (ready) traffic.update(camera.position, player.position, player.inTheWay(), dt)
     grass.update(camera.position)
     if (!ready && city.loaded >= 40) {
       ready = true

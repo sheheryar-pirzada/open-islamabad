@@ -235,6 +235,14 @@ export class Player {
     }
   }
 
+  /** What other drivers need to stop for: the car, and the person if on foot. */
+  inTheWay(): { x: number; z: number; radius: number }[] {
+    const out = []
+    if (this.car.placed) out.push({ x: this.car.position.x, z: this.car.position.z, radius: 1.3 })
+    if (this.mode === 'walk') out.push({ x: this.walker.position.x, z: this.walker.position.z, radius: 0.5 })
+    return out
+  }
+
   private updatePosition() {
     this.position.copy(this.mode === 'walk' ? this.walker.position : this.mode === 'drive' ? this.car.position
       : this.mode === 'glide' ? this.glider.position : this.camera.position)

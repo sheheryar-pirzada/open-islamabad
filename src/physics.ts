@@ -150,6 +150,7 @@ export class Physics {
     this.sim.forEachRigidBody((body) => {
       const t = body.translation()
       body.setTranslation({ x: t.x + shift.x, y: t.y, z: t.z + shift.z }, false)
+      if (body.isKinematic()) body.setNextKinematicTranslation({ x: t.x + shift.x, y: t.y, z: t.z + shift.z })
     })
     this.sim.propagateModifiedBodyPositionsToColliders()
   }
