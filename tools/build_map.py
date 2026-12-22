@@ -81,6 +81,10 @@ MODELLED = {  # and how far round each to clear, in metres
     "Metro Bus Terminal Stock Exchange": 3,
 }
 
+UNDERPASS = "7th Avenue Underpass"  # the one below Jinnah Avenue
+RAMP = 130  # length of the slope at each end
+UNDER, CUT = 8, 16  # added to the kind of a line: below a bridge, and ending square where that begins
+
 _start = time.time()
 
 
@@ -169,6 +173,7 @@ def tagged_height(t):
 
 def read_osm(path):
     lines, areas, buildings, places, landmarks, avenue = [], [], [], [], {}, []
+    sunk, bridges = [], []  # where they are in `lines`
     for o in osmium.FileProcessor(str(path)).with_locations().with_areas():
         t = o.tags
         if o.is_node():
@@ -193,6 +198,10 @@ def read_osm(path):
             pts = [(n.lon, n.lat) for n in o.nodes if n.location.valid()]
             if len(pts) > 1:
                 lines.append((*style, shapely.LineString(project(pts))))
+                if t.get("name") == UNDERPASS:
+                    sunk.append(len(lines) - 1)
+                elif t.get("bridge") == "yes":
+                    bridges.append(len(lines) - 1)
                 if "Jinnah Avenue" in (t.get("name:en") or t.get("name") or ""):
                     avenue.append(lines[-1][-1])
         elif o.is_area():
@@ -213,7 +222,56 @@ def read_osm(path):
                         landmarks[name] = poly
                 if cls is not None:
                     areas.append((cls, poly))
-    return lines, areas, buildings, places, landmarks, shapely.union_all(avenue).buffer(150)
+    return lines, areas, buildings, places, landmarks, shapely.union_all(avenue).buffer(150), sunk, bridges
+
+
+def cut_underpass(lines, sunk, bridges):
+    """Measure the underpass, and mark where its roads go below each bridge. Returns it, and the ground it takes up."""
+    ways = [shapely.get_coordinates(g) for g in shapely.get_parts(shapely.line_merge(shapely.union_all([lines[i][-1] for i in sunk])))]
+    a, b = sorted(ways, key=lambda w: -np.hypot(*(w[-1] - w[0])))[:2]  # shorter ones further along share the name
+    if (a[-1] - a[0]) @ (b[-1] - b[0]) < 0:
+        b = b[::-1]
+    start, end = (a[0] + b[0]) / 2, (a[-1] + b[-1]) / 2
+    along = (end - start) / np.hypot(*(end - start))
+    right = np.array([-along[1], along[0]])
+    local = lambda p: np.column_stack([(p - start) @ right, (p - start) @ along])
+    box = lambda half, s0, s1: shapely.Polygon([start + right * r + along * s for r, s in ((-half, s0), (half, s0), (half, s1), (-half, s1))])
+    width = max(lines[i][1] for i in sunk)
+
+    strip = box(14, 0, np.hypot(*(end - start)))
+    covers = []
+    for i in bridges:
+        over = shapely.get_coordinates(shapely.intersection(lines[i][-1], strip))
+        if len(over):
+            s = local(over)[:, 1]
+            covers.append([s.min() - lines[i][1] / 2 - 3.2, s.max() + lines[i][1] / 2 + 3.2])
+    covers.sort()
+    merged = covers[:1]
+    for s0, s1 in covers[1:]:
+        if s0 - merged[-1][1] < 15:
+            merged[-1][1] = max(merged[-1][1], s1)
+        else:
+            merged.append([s0, s1])
+    s0, s1 = merged[0][0] - RAMP, merged[-1][1] + RAMP
+
+    # How far each carriageway is from the middle, where the slopes start and end.
+    offsets = [[np.interp(s, *local(w)[:, ::-1].T) for s in (s0, s1)] for w in (a, b)]
+    half = max(abs(o) for pair in offsets for o in pair) + width / 2 + 1.3
+    for i in sunk:
+        kind, wide, line = lines[i]
+        roofs = shapely.union_all([box(30, c0 + .3, c1 - .3) for c0, c1 in merged])  # paint a little way in
+        below, rest = shapely.intersection(line, roofs), shapely.difference(line, roofs)
+        parts = [(kind | UNDER, wide, g) for g in shapely.get_parts(below) if g.length > .1]
+        parts += [(kind | (CUT if parts else 0), wide, g) for g in shapely.get_parts(rest) if g.length > .1]
+        lines[i] = parts[0]
+        lines += parts[1:]
+    at = lambda s: np.round(start + along * s, 2).tolist()
+    info = {
+        "name": UNDERPASS, "start": at(s0), "end": at(s1), "half": round(half, 2), "ramp": RAMP,
+        "covers": [[round(c - s0, 2) for c in pair] for pair in merged],
+        "roads": [{"from": round(p, 2), "to": round(q, 2), "width": width} for p, q in offsets],
+    }
+    return info, box(half + 1, s0, s1)
 
 
 # --- Microsoft footprints ----------------------------------------------------
@@ -327,7 +385,7 @@ def pack_features(items, polygons):
                         out[ix, iz].append((items[i][0], np.concatenate(data)))
                     elif not polygons and part.geom_type == "LineString":
                         p = shapely.get_coordinates(part)
-                        out[ix, iz].append((-items[i][0], np.concatenate(
+                        out[ix, iz].append((-(items[i][0] & 7), np.concatenate(
                             [[items[i][0], round(items[i][1] * 10), len(p)], dm(p - centre).ravel()])))
     # Draw order: areas by class, then lines from paths up to main roads.
     return {k: [d for _, d in sorted(v, key=lambda e: e[0])] for k, v in out.items()}
@@ -353,7 +411,7 @@ def main():
         terrain_job = pool.apply_async(build_terrain)
         osm_path = clip_osm()
         ms_jobs = pool.map_async(read_ms, sorted(DATA.glob("ms-buildings-Pakistan-*.csv.gz")), chunksize=1)
-        lines, areas, osm, places, landmarks, blue_area = read_osm(osm_path)
+        lines, areas, osm, places, landmarks, blue_area, sunk, bridges = read_osm(osm_path)
         log(f"OSM: {len(lines)} lines, {len(areas)} areas, {len(osm)} buildings")
         ground, horizon = terrain_job.get()
         ms = ms_jobs.get()
@@ -403,6 +461,11 @@ def main():
             hit = shapely.contains(landmarks[name].buffer(reach), shapely.centroid(polys))
             polys, heights = polys[~hit], heights[~hit]
 
+        underpass, trench = cut_underpass(lines, sunk, bridges)
+        hit = shapely.intersects(polys, trench)
+        polys, heights = polys[~hit], heights[~hit]
+        log(f"{UNDERPASS}: under {len(underpass['covers'])} bridges, {hit.sum()} buildings cleared")
+
         line_job = pool.apply_async(pack_features, (lines, False))
         area_job = pool.apply_async(pack_features, (areas, True))
         boxes, shapes = pack_buildings(polys, heights)
@@ -423,7 +486,7 @@ def main():
         "tile": TILE, "nx": NX, "nz": NZ, "x0": X0, "z0": Z0, "cell": CELL,
         "horizon": {"cell": HCELL, "halfX": HX, "halfZ": HZ},
         "origin": [LAT0, LON0], "metresPerDegree": [M_LAT, M_LON],
-        "landmarks": marks, "places": out_places,
+        "landmarks": marks, "underpasses": [underpass], "places": out_places,
     }, ensure_ascii=False))
     log(f"wrote {NX * NZ} tiles, {size / 1e6:.1f} MB, plus {(ground.size + horizon.size) * 2 / 1e6:.1f} MB of terrain")
 

@@ -121,7 +121,7 @@ export class Car {
     this.stuck = up.y < 0.35 && Math.hypot(v.x, v.y, v.z) < 2 ? this.stuck + STEP : 0
     const { x, y, z } = this.now.p
     const { x0, z0 } = this.map.info
-    return this.stuck > 1.5 || y < this.map.ground(x, z) - 3 || this.city.wet(x, z) ||
+    return this.stuck > 1.5 || y < this.map.ground(x, z, y) - 3 || this.city.wet(x, z) ||
       Math.abs(x) > -x0 - 400 || Math.abs(z) > -z0 - 400
   }
 

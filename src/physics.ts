@@ -192,8 +192,13 @@ export class Physics {
       }
     }
     const levelled = this.map.benches?.solid(ci, cj)
-    if (levelled) this.trimesh(levelled.points, levelled.index, body)
-    else this.trimesh(new Float32Array(points), new Uint32Array(index), body)
+    let ground = levelled ?? { points: new Float32Array(points), index: new Uint32Array(index) }
+    for (const underpass of this.map.underpasses) {
+      const reach = (underpass.length + CELL * 1.5) / 2 + underpass.info.half
+      const [mx, mz] = underpass.at(0, underpass.length / 2)
+      if (Math.hypot(centre.x - mx, centre.z - mz) < reach) ground = underpass.punch(ground.points, ground.index, [centre.x, centre.z])
+    }
+    if (ground.index.length) this.trimesh(ground.points, ground.index, body)
     const place = this.city.cellAt(centre.x, centre.z)
     if (!place) return body
     const { tile } = place

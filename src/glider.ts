@@ -100,7 +100,7 @@ export class Glider {
     this.bank += (x * 0.72 - this.bank) * ease(2.2)
     this.yaw -= ((9.81 * Math.tan(this.bank)) / Math.max(this.speed, 12)) * dt * 0.9
 
-    const altitude = p.y - this.map.ground(p.x, p.z)
+    const altitude = p.y - this.map.ground(p.x, p.z, p.y)
     const sink = 1.05 + Math.max(0, this.speed - TRIM) * 0.17 + this.bank ** 2 * 1.4
     // Folded, it falls through any lift, but still slows near the ground.
     const fall = -Math.min(7, 1.5 + altitude * 0.15)
@@ -126,7 +126,7 @@ export class Glider {
     const { x0, z0 } = this.map.info
     p.x = THREE.MathUtils.clamp(p.x, x0 + 600, -x0 - 600)
     p.z = THREE.MathUtils.clamp(p.z, z0 + 600, -z0 - 600)
-    const ground = this.map.ground(p.x, p.z)
+    const ground = this.map.ground(p.x, p.z, p.y)
     if (this.city.wet(p.x, p.z)) {
       // Skim over the lake rather than land in it.
       if (p.y < ground + 2.5) {

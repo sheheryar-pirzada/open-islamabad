@@ -115,7 +115,7 @@ export class Walker {
     const { x0, z0 } = this.map.info
     this.now.x = THREE.MathUtils.clamp(this.now.x, x0 + 500, -x0 - 500)
     this.now.z = THREE.MathUtils.clamp(this.now.z, z0 + 500, -z0 - 500)
-    const ground = this.map.ground(this.now.x, this.now.z)
+    const ground = this.map.ground(this.now.x, this.now.z, this.now.y)
     if (this.now.y < ground - 0.5) this.now.y = ground
     this.move()
   }

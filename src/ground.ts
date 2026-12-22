@@ -4,6 +4,7 @@
  * the same plan, so they stop where the grass does.
  */
 import * as THREE from 'three'
+import { trenchShader } from './underpass.ts'
 import { wind } from './kit.ts'
 import type { World } from './world.ts'
 
@@ -248,7 +249,7 @@ export class Grass {
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, groundUniforms, this.uniforms)
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', `#include <common>\n${GRASS_PARS}`)
+        .replace('#include <common>', `#include <common>\n${GRASS_PARS}\n${trenchShader(world.underpasses, 2.7)}`)
         .replace('#include <begin_vertex>', GRASS_VERTEX)
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying vec3 blade;')
@@ -302,6 +303,7 @@ const GRASS_VERTEX = /* glsl */`
   float patches = textureLod( groundNoise, patchAt( at ), 0.0 ).r, clumps = textureLod( groundNoise, clumpAt( at ), 1.0 ).r;
   float grown = growth( plan.r, patches, clumps ) * ( 1.0 - smoothstep( 0.05, 0.3, max( plan.g, plan.b ) ) );
   float size = step( 0.25 + 0.5 * luck.x, grown ) * ( 1.0 - smoothstep( 0.6, 1.0, distance( at, eye ) / reach ) );
+  if ( inTrench( at, false ) ) size = 0.0; // the heights there are too coarse to stand on
   // Parks are mown. Verges and rough ground are taller and more uneven.
   float tall = mix( 0.2, 0.1, smoothstep( 0.72, 0.9, plan.r ) ) * ( 0.55 + 0.9 * luck.y );
   float turn = luck.x * 40.0;

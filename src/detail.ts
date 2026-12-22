@@ -160,10 +160,12 @@ function* draw(canvas: HTMLCanvasElement, centre: THREE.Vector2, tiles: Set<Tile
     g.clip()
     const visible: typeof lines = []
     for (let i = 0; i < lines.length; i++) {
-      if (near(lines[i].points)) visible.push(lines[i])
+      if (!lines[i].under && near(lines[i].points)) visible.push(lines[i])
       if (i % 200 === 0) yield
     }
+    const cut = new Set(visible.filter((line) => line.cut).map((line) => line.points))
     const stroke = (points: Int16Array, surface: string, width: number, offset = 0) => {
+      g.lineCap = offset || cut.has(points) ? 'butt' : 'round'
       g.beginPath()
       trace(g, points, offset)
       g.strokeStyle = surface
@@ -261,7 +263,6 @@ function* draw(canvas: HTMLCanvasElement, centre: THREE.Vector2, tiles: Set<Tile
       if (kind < 3) stroke(points, SURFACE.asphalt, width * 10 + 2)
       if (i % 20 === 0) yield
     }
-    g.lineCap = 'butt'
     g.setLineDash([30, 60])
     for (const { kind, width, points } of visible) {
       if (kind > 1) continue

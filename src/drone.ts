@@ -24,7 +24,7 @@ export class Drone {
 
   altitude(): number {
     const { x, y, z } = this.camera.position
-    return y - this.world.ground(x, z)
+    return y - this.world.ground(x, z, y)
   }
 
   private speed(): number {
@@ -96,7 +96,7 @@ export class Drone {
     const p = camera.position
     p.x = THREE.MathUtils.clamp(p.x, x0 + 500, -x0 - 500)
     p.z = THREE.MathUtils.clamp(p.z, z0 + 500, -z0 - 500)
-    p.y = THREE.MathUtils.clamp(p.y, this.world.ground(p.x, p.z) + CLEARANCE, 9000)
+    p.y = THREE.MathUtils.clamp(p.y, this.world.ground(p.x, p.z, p.y) + CLEARANCE, 9000)
     camera.rotation.set(this.pitch, this.yaw, 0)
     // Close up, show nearby things; high up, spend the depth range on the distance.
     camera.near = THREE.MathUtils.clamp(this.altitude() * 0.04, 0.4, 40)

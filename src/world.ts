@@ -1,5 +1,6 @@
 /** The files written by tools/build_map.py, and ground height lookups. */
 import type { Benches } from './benches.ts'
+import { Underpass, type UnderpassInfo } from './underpass.ts'
 
 export interface MapInfo {
   tile: number
@@ -12,6 +13,7 @@ export interface MapInfo {
   origin: [number, number]
   metresPerDegree: [number, number]
   landmarks: Record<string, { centre: [number, number]; rect: [number, number][] }>
+  underpasses: UnderpassInfo[]
   places: [name: string, kind: string, x: number, z: number][]
 }
 
@@ -34,6 +36,7 @@ export class World {
   rows: number
   /** Levelled ground along hill roads. */
   benches: Benches | null = null
+  underpasses: Underpass[]
 
   constructor(info: MapInfo, heights: Uint16Array, horizon: Uint16Array) {
     this.info = info
@@ -41,6 +44,8 @@ export class World {
     this.horizon = horizon
     this.cols = (info.nx * info.tile) / info.cell + 1
     this.rows = (info.nz * info.tile) / info.cell + 1
+    if (!info.underpasses) throw new Error('The map is older than the underpass. Run "npm run map" again.')
+    this.underpasses = info.underpasses.map((it) => new Underpass(this, it))
   }
 
   static async load(): Promise<World> {
@@ -55,8 +60,13 @@ export class World {
     return this.heights[j * this.cols + i] / 10
   }
 
-  /** Ground height at a world position, as drawn close up. */
-  ground(x: number, z: number): number {
+  /** Ground height at a world position, as drawn close up. Under a bridge that depends on
+   * whether `y` is below it. Without `y` it is the top. */
+  ground(x: number, z: number, y = Infinity): number {
+    for (const underpass of this.underpasses) {
+      const height = underpass.ground(x, z, y)
+      if (height !== null) return height
+    }
     return this.benches?.height(x, z) ?? this.bed(x, z)
   }
 

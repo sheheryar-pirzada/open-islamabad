@@ -452,15 +452,16 @@ def station(ends, cover, roof, name, frames=(), posts=None, open_left=0, deck=No
 
 
 def raised(outline, run):
-    """Bus lanes on a bank with rough stone walls, coming down to the street at each end."""
+    """Bus lanes on a bank with rough stone walls, coming down to the street at each end.
+    They go no deeper than the bridge that 7th Avenue passes under."""
     behind, front = [(x, -b) for x, b, _ in outline], [(x, f) for x, _, f in outline]
-    slab([*behind, *front[::-1]], 0, -4.5, "asphalt", True, "stone")
+    slab([*behind, *front[::-1]], 0, -2.1, "asphalt", True, "stone")
     for s, k in ((-1, 0), (1, -1)):
         x, b, f = outline[k]
         p = [(x, -b, 0), (x, f, 0), (x + s * run, f, -.75), (x + s * run, -b, -.75)]
         thing(p, [(0, 1, 2, 3)], "asphalt", True)
         for y in (-b, f):
-            thing([(x, y, 0), (x + s * run, y, -.75), (x + s * run, y, -4.5), (x, y, -4.5)], [(0, 1, 2, 3)], "stone")
+            thing([(x, y, 0), (x + s * run, y, -.75), (x + s * run, y, -2.1), (x, y, -2.1)], [(0, 1, 2, 3)], "stone")
     for side in (behind, front):
         for (x0, y0), (x1, y1) in zip(side, side[1:]):
             long, turn = math.hypot(x1 - x0, y1 - y0), math.atan2(y1 - y0, x1 - x0)

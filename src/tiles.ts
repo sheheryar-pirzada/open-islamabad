@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { GROUND_FRAGMENT, GROUND_PARS } from './detail.ts'
 import { lookOf, type Look, wallMaterial } from './facade.ts'
 import { FAR_GRAVEL, FAR_PAVING, FAR_VERGE, groundUniforms, roadside } from './ground.ts'
+import { trenchShader, type Underpass } from './underpass.ts'
 import { fetchBuffer, World } from './world.ts'
 
 /** Segments per tile side at each terrain detail level, and the distance it is used up to. */
@@ -30,7 +31,8 @@ const WATER = 8 // the last of these area kinds
 export const AREA_COLOURS = ['#979a80', '#9b9a96', '#97938d', '#818d60', '#6f8450', '#617549', '#b9b09a', '#839a6b', '#5d7f8e']
 
 interface Ring { points: Int16Array }
-export interface Line { kind: number; width: number; points: Int16Array; hilly?: boolean }
+/** A line that is `under` passes below a bridge, so it is not drawn. One that is `cut` ends square, where that begins. */
+export interface Line { kind: number; width: number; points: Int16Array; under: boolean; cut: boolean; hilly?: boolean }
 interface Area { kind: number; rings: Int16Array[] }
 export interface Outline extends Ring { height: number }
 
@@ -58,7 +60,7 @@ function parse(buffer: ArrayBuffer): TileData {
   for (let i = 0; i < lineCount; i++) {
     const kind = s[p++]
     const width = s[p++] / 10
-    lines.push({ kind, width, points: take(s[p++]) })
+    lines.push({ kind: kind & 7, width, under: !!(kind & 8), cut: !!(kind & 16), points: take(s[p++]) })
   }
   const areas: Area[] = []
   for (let i = 0; i < areaCount; i++) {
@@ -81,7 +83,7 @@ function makeBox(): THREE.BufferGeometry {
 export const CELL = 125
 
 /** A stretch of road, path, railway or stream, in world metres. */
-export interface Segment { kind: number; width: number; ax: number; az: number; bx: number; bz: number }
+export interface Segment { kind: number; width: number; under: boolean; ax: number; az: number; bx: number; bz: number }
 export interface RoadPoint { x: number; z: number; distance: number; segment: Segment }
 export interface Cell { tile: Tile; boxes: number[]; outlines: number[]; segments: Segment[] }
 interface Box { x: number; z: number; w: number; d: number; angle: number; base: number; top: number }
@@ -124,6 +126,27 @@ export function groundColour(out: THREE.Color, height: number, slope: number): T
   return out.copy(DRY).lerp(GREEN, hill).lerp(ROCK, THREE.MathUtils.smoothstep(slope, 0.75, 1.2) * 0.6)
 }
 
+/** The ground, painted with roads and parks, less any trenches cut through it. */
+export function groundMaterial(trenches: Underpass[]): THREE.MeshLambertMaterial {
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true })
+  material.customProgramCacheKey = () => `ground ${trenches.map(({ info }) => info.name).join()}`
+  material.onBeforeCompile = (shader) => {
+    // Paint sits over the natural ground colour, and close-up detail over that.
+    Object.assign(shader.uniforms, groundUniforms)
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 groundAt;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        groundAt = ( modelMatrix * vec4( position, 1.0 ) ).xz;`)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${GROUND_PARS}\n${trenches.length ? trenchShader(trenches) : ''}`)
+      .replace('#include <map_fragment>', trenches.length ? `
+        vec3 slab = inverseTransformDirection( normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) ), viewMatrix );
+        if ( inTrench( groundAt, abs( slab.y ) < 0.5 ) ) discard;` : '')
+      .replace('#include <color_fragment>', GROUND_FRAGMENT)
+  }
+  return material
+}
+
 interface Zone { x0: number; z0: number; x1: number; z1: number; rings: Int16Array[] }
 
 export class Tile {
@@ -156,20 +179,10 @@ export class Tile {
     this.z = z0 + (iz + 0.5) * tile
     this.centreHeight = world.bed(this.x, this.z)
     this.group.position.set(this.x, 0, this.z)
-    const material = new THREE.MeshLambertMaterial({ vertexColors: true })
-    material.onBeforeCompile = (shader) => {
-      // Paint sits over the natural ground colour, and close-up detail over that.
-      Object.assign(shader.uniforms, groundUniforms)
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 groundAt;')
-        .replace('#include <begin_vertex>', `#include <begin_vertex>
-          groundAt = ( modelMatrix * vec4( position, 1.0 ) ).xz;`)
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${GROUND_PARS}`)
-        .replace('#include <map_fragment>', '')
-        .replace('#include <color_fragment>', GROUND_FRAGMENT)
-    }
-    this.terrain = new THREE.Mesh(new THREE.BufferGeometry(), material)
+    const trenches = world.underpasses.filter(({ info: { start, end } }) =>
+      Math.min(start[0], end[0]) < this.x + tile / 2 + 50 && Math.max(start[0], end[0]) > this.x - tile / 2 - 50 &&
+      Math.min(start[1], end[1]) < this.z + tile / 2 + 50 && Math.max(start[1], end[1]) > this.z - tile / 2 - 50)
+    this.terrain = new THREE.Mesh(new THREE.BufferGeometry(), groundMaterial(trenches))
     this.terrain.receiveShadow = true
     this.group.add(this.terrain)
   }
@@ -296,7 +309,7 @@ export class Tile {
       for (const layer of [0, 1]) {
         for (const line of data.lines) {
           const { kind, width, points } = line
-          if (kind > 2) continue
+          if (kind > 2 || line.under) continue
           const hilly = this.hilly(line)
           if (early !== (kind === 2 && !hilly)) continue
           const strip = roadside(kind, width, hilly)[layer]
@@ -305,6 +318,7 @@ export class Tile {
           trace(points)
           g.strokeStyle = { paving: FAR_PAVING, verge: FAR_VERGE, gravel: FAR_GRAVEL }[strip.surface]
           g.lineWidth = (width + strip.out * 2) * 10
+          g.lineCap = line.cut ? 'butt' : 'round'
           g.stroke()
         }
       }
@@ -328,6 +342,8 @@ export class Tile {
     areas.filter(({ kind }) => kind === WATER).forEach(fill)
     const thinnest = 0.7 / scale // keep narrow streets visible from far away
     for (const line of data.lines) {
+      if (line.under) continue
+      g.lineCap = line.cut ? 'butt' : 'round'
       g.beginPath()
       trace(line.points)
       g.strokeStyle = LINE_COLOURS[line.kind]
@@ -402,10 +418,10 @@ export class Tile {
       const [cx, cz] = middle(this.outline(o).ring)
       cells[at(cz) * n + at(cx)].outlines.push(o)
     })
-    for (const { kind, width, points: p } of lines) {
+    for (const { kind, width, under, points: p } of lines) {
       for (let i = 0; i + 3 < p.length; i += 2) {
         const [ax, az, bx, bz] = [p[i] / 10, p[i + 1] / 10, p[i + 2] / 10, p[i + 3] / 10]
-        const segment = { kind, width, ax: ax + this.x, az: az + this.z, bx: bx + this.x, bz: bz + this.z }
+        const segment = { kind, width, under, ax: ax + this.x, az: az + this.z, bx: bx + this.x, bz: bz + this.z }
         for (let v = at(Math.min(az, bz)); v <= at(Math.max(az, bz)); v++) {
           for (let u = at(Math.min(ax, bx)); u <= at(Math.max(ax, bx)); u++) cells[v * n + u].segments.push(segment)
         }
@@ -697,7 +713,7 @@ export class City {
     for (const rings of [1, 4]) {
       for (const { segments } of this.around(x, z, rings)) {
         for (const segment of segments) {
-          if (segment.kind > 2) continue
+          if (segment.kind > 2 || segment.under) continue
           const p = nearest(x, z, segment.ax, segment.az, segment.bx, segment.bz)
           if (segment.width < 5) p.distance += 40
           if (p.distance < (best?.distance ?? Infinity) && allowed(p.x, p.z)) best = { ...p, segment }
@@ -731,7 +747,7 @@ export class City {
     // A wide road can reach into a cell that its middle never enters.
     const cells = new Set([[-7, -7], [7, -7], [-7, 7], [7, 7]].map(([dx, dz]) => this.cellAt(x + dx, z + dz)))
     for (const cell of cells) {
-      if (cell?.segments.some((s) => s.kind < 4 &&
+      if (cell?.segments.some((s) => s.kind < 4 && !s.under &&
         nearest(x, z, s.ax, s.az, s.bx, s.bz).distance < s.width / 2 - (s.kind < 3 ? 0.05 : -0.3))) return true
     }
     return false

@@ -18,6 +18,7 @@ import { Player } from './player.ts'
 import { HAZE, Light, makeHorizon, makeSky, type Grounds } from './scenery.ts'
 import { City } from './tiles.ts'
 import { Traffic } from './traffic.ts'
+import { makeTunnel } from './tunnel.ts'
 import { World } from './world.ts'
 
 async function start() {
@@ -49,12 +50,13 @@ async function start() {
   const dressing = new Dressing(world, city, kit.shapes, kit.material, grounds.contains)
   physics.dressing = detail.dressing = dressing
   const grass = new Grass(world)
-  for (const landmark of landmarks.children) physics.addModel(landmark)
+  const tunnels = new THREE.Group().add(...world.underpasses.map((underpass) => makeTunnel(world, city, underpass)))
+  for (const model of [...landmarks.children, ...tunnels.children]) physics.addModel(model)
   for (const { steps } of modelled) physics.addBarrier(steps.centre, steps.half, steps.angle)
   const traffic = await Traffic.create(world, city, physics, (x, z) => !grounds.contains(x, z))
   const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds)
   const kites = new Kites(world)
-  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, player.group, kites.mesh, dressing.group, grass.mesh, traffic.group)
+  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, tunnels, player.group, kites.mesh, dressing.group, grass.mesh, traffic.group)
   const hud = new Hud(world, drone, player)
 
   // Start above Blue Area, looking up the avenue to the mosque and the hills.
@@ -104,7 +106,7 @@ async function start() {
       setStatus('')
     }
     if (city.failed) setStatus(city.failed.message)
-    light.follow(camera, world.ground(camera.position.x, camera.position.z))
+    light.follow(camera, world.ground(camera.position.x, camera.position.z, camera.position.y))
     hud.update()
     if (now > textDue) {
       textDue = now + 250

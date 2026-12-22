@@ -42,7 +42,7 @@ interface Taxi {
 }
 
 /** Someone taxis must not run into. */
-export interface Obstacle { x: number; z: number; radius: number }
+export interface Obstacle { x: number; y: number; z: number; radius: number }
 
 const { clamp } = THREE.MathUtils
 const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
@@ -193,6 +193,7 @@ export class Traffic {
 
   /** Whether a stretch is clear of buildings, which now and then stand on a mapped road. */
   private usable(segment: Segment): boolean {
+    if (segment.under) return true
     let open = this.open.get(segment)
     if (open === undefined) {
       const { ax, az, bx, bz } = segment
@@ -324,7 +325,8 @@ export class Traffic {
     const { position, yaw } = taxi
     const [fx, fz] = [-Math.sin(yaw), -Math.cos(yaw)]
     let room = 60
-    const check = (x: number, z: number, wide: number, deep: number) => {
+    const check = (x: number, y: number, z: number, wide: number, deep: number) => {
+      if (Math.abs(y - position.y) > 3.5) return // on a bridge, or under one
       const [dx, dz] = [x - position.x, z - position.z]
       const front = dx * fx + dz * fz
       if (front < 0.5 || front > 60) return
@@ -336,9 +338,9 @@ export class Traffic {
       const along = Math.cos(other.yaw - yaw)
       // Leave oncoming ones to pass. Of two that cross, one always gives way, so neither waits for the other.
       if (along < -0.6 || (along < 0.6 && this.taxis.indexOf(other) > this.taxis.indexOf(taxi))) continue
-      check(other.position.x, other.position.z, 0.75, 1.65)
+      check(other.position.x, other.position.y, other.position.z, 0.75, 1.65)
     }
-    for (const { x, z, radius } of obstacles) check(x, z, radius, radius)
+    for (const { x, y, z, radius } of obstacles) check(x, y, z, radius, radius)
     return room
   }
 
@@ -346,7 +348,7 @@ export class Traffic {
   private settle(taxi: Taxi, ease: number) {
     const { position: p, yaw } = taxi
     const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)]
-    const g = (right: number, back: number) => this.world.ground(p.x + cos * right + sin * back, p.z - sin * right + cos * back)
+    const g = (right: number, back: number) => this.world.ground(p.x + cos * right + sin * back, p.z - sin * right + cos * back, p.y)
     const [front, rear, right, left] = [g(0, FRONT), g(0, REAR), g(TRACK, 0), g(-TRACK, 0)]
     p.y += ((front + rear) / 2 - p.y) * ease
     taxi.pitch += (Math.atan2(front - rear, REAR - FRONT) - taxi.pitch) * ease

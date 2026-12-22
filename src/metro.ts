@@ -49,7 +49,8 @@ export class MetroStation extends Landmark {
       mirror(material, 1, 1, 0.16)
     })
     this.site = site
-    this.steps = { centre: this.place(middle, 0, 0), half: new THREE.Vector3(half, 12, 3.6), angle: this.group.rotation.y }
+    // Its foot is just below the street, so that cars can pass under a station on a bridge.
+    this.steps = { centre: this.place(middle, 0, 10.4), half: new THREE.Vector3(half, 12, 3.6), angle: this.group.rotation.y }
   }
 
   /** The bus lanes too, so that taxis stay out of them. */

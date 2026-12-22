@@ -190,7 +190,7 @@ export class Dressing {
 
     const grow = (kind: number, x: number, z: number, scale: number) => {
       const plot = plotAt(x, z)
-      if (!plot || this.avoid(x, z)) return
+      if (!plot || this.avoid(x, z) || world.underpasses.some((it) => it.within(x, z, 2))) return
       const s = scale * (0.75 + next() * 0.5)
       const warmth = next()
       shade.setRGB(0.95 + 0.4 * warmth, 1.02 + 0.25 * next(), 0.9 + 0.2 * (1 - warmth))
@@ -240,7 +240,7 @@ export class Dressing {
     grow: (kind: number, x: number, z: number, scale: number) => void, next: () => number) {
     for (const line of tile.data!.lines) {
       const { kind, width, points: p } = line
-      if (kind > 2 || width < 6) continue
+      if (kind > 2 || width < 6 || line.under) continue
       const main = kind < 2
       const lit = main && !tile.hilly(line)
       const row = (Math.abs(p[0] * 31 + p[1] * 17) % 10) / 10 // each road has its own sort of tree
@@ -283,7 +283,7 @@ export class Dressing {
     const { world, city } = this
     for (const line of tile.data!.lines) {
       const { kind, width, points: p } = line
-      if (kind > 2 || !kerbed(kind, width, tile.hilly(line))) continue
+      if (kind > 2 || line.under || !kerbed(kind, width, tile.hilly(line))) continue
       const places = PARTS.indexOf(kind < 2 ? 'kerb' : 'edging')
       for (const side of [-1, 1]) {
         const off = side * (width / 2 + 0.09)
@@ -307,6 +307,7 @@ export class Dressing {
             const plot = plotAt(x, z)
             if (!plot || read(x, z).built || this.avoid(x, z) || city.carriageway(x, z) || crossed(drives, x, z)) continue
             const [ya, yb] = [world.ground(ax, az), world.ground(bx, bz)]
+            if (Math.abs(yb - ya) > 1) continue // from an underpass to the bridge over it
             plot.parts[places].add(x, (ya + yb) / 2, z, Math.atan2(az - bz, bx - ax), length / pieces, 1, 1,
               kind === 0 ? YELLOW : WHITE, yb - ya)
           }
@@ -518,7 +519,8 @@ export class Dressing {
     }
     g.globalCompositeOperation = 'lighter'
     g.lineCap = g.lineJoin = 'round'
-    for (const { kind, width, points } of data.lines) { // green: roads and tracks
+    for (const { kind, width, points, under } of data.lines) { // green: roads and tracks
+      if (under) continue
       g.beginPath()
       trace(points)
       g.strokeStyle = kind < 3 ? '#00ff00' : '#006000'

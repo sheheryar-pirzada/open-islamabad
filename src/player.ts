@@ -8,6 +8,7 @@ import type { Physics } from './physics.ts'
 import type { Grounds } from './scenery.ts'
 import type { City } from './tiles.ts'
 import { Walker, wrap } from './walker.ts'
+import type { Obstacle } from './traffic.ts'
 import type { World } from './world.ts'
 
 export type Mode = 'walk' | 'drive' | 'glide' | 'drone'
@@ -69,7 +70,7 @@ export class Player {
   }
 
   get altitude(): number {
-    return this.position.y - this.world.ground(this.position.x, this.position.z)
+    return this.position.y - this.world.ground(this.position.x, this.position.z, this.position.y)
   }
 
   act() {
@@ -174,7 +175,7 @@ export class Player {
 
   private groundUnder(p: THREE.Vector3): number {
     this.physics.ensure(p)
-    return Math.max(this.world.ground(p.x, p.z), Math.min(this.physics.top(p.x, p.z), p.y + 1))
+    return Math.max(this.world.ground(p.x, p.z, p.y), Math.min(this.physics.top(p.x, p.z), p.y + 1))
   }
 
   /** The nearest place to stand that is outdoors and dry. */
@@ -236,10 +237,10 @@ export class Player {
   }
 
   /** What other drivers need to stop for: the car, and the person if on foot. */
-  inTheWay(): { x: number; z: number; radius: number }[] {
-    const out = []
-    if (this.car.placed) out.push({ x: this.car.position.x, z: this.car.position.z, radius: 1.3 })
-    if (this.mode === 'walk') out.push({ x: this.walker.position.x, z: this.walker.position.z, radius: 0.5 })
+  inTheWay(): Obstacle[] {
+    const out: Obstacle[] = []
+    if (this.car.placed) out.push({ x: this.car.position.x, y: this.car.position.y, z: this.car.position.z, radius: 1.3 })
+    if (this.mode === 'walk') out.push({ x: this.walker.position.x, y: this.walker.position.y, z: this.walker.position.z, radius: 0.5 })
     return out
   }
 
@@ -324,7 +325,7 @@ export class Player {
     // Pull in at once when something is in the way, and ease back out.
     this.distance = room < this.distance ? room : lerp(this.distance, room, ease(4))
     const position = target.addScaledVector(back, this.distance)
-    position.y = Math.max(position.y, this.world.ground(position.x, position.z) + 0.35)
+    position.y = Math.max(position.y, this.world.ground(position.x, position.z, position.y) + 0.35)
 
     if (this.blend) {
       const { blend } = this
@@ -332,7 +333,7 @@ export class Player {
       const s = smootherstep(blend.t, 0, 1)
       camera.position.lerpVectors(blend.position, position, s)
       camera.quaternion.slerpQuaternions(blend.turn, turn, s)
-      camera.position.y = Math.max(camera.position.y, this.world.ground(camera.position.x, camera.position.z) + 0.35)
+      camera.position.y = Math.max(camera.position.y, this.world.ground(camera.position.x, camera.position.z, camera.position.y) + 0.35)
       camera.fov = lerp(blend.fov, fov, s)
       if (blend.t === 1) this.blend = null
     } else {
@@ -340,7 +341,7 @@ export class Player {
       camera.quaternion.copy(turn)
       camera.fov += (fov - camera.fov) * ease(4)
     }
-    camera.near = clamp((camera.position.y - this.world.ground(camera.position.x, camera.position.z)) * 0.04, 0.3, 4)
+    camera.near = clamp((camera.position.y - this.world.ground(camera.position.x, camera.position.z, camera.position.y)) * 0.04, 0.3, 4)
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
   }
