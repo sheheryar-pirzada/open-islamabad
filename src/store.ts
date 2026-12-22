@@ -2,7 +2,7 @@
 import type { Mode } from './player.ts'
 
 const KEY = 'islamabad.save'
-const MODES: Mode[] = ['walk', 'drive', 'glide', 'drone']
+const MODES: Mode[] = ['walk', 'drive', 'glide', 'drone', 'fly']
 
 export type TimeChoice = 'live' | 'morning' | 'afternoon' | 'evening' | 'night'
 const TIMES: TimeChoice[] = ['live', 'morning', 'afternoon', 'evening', 'night']

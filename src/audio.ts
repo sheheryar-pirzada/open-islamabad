@@ -16,6 +16,8 @@ export interface Hear {
   footing?: () => Footing
   /** How many trees are about, from 0 to 1. */
   leaves: number
+  /** The engine of the jet, from 0 to 1, whether they are in the seat, and how many metres off it is. */
+  jet?: { power: number; burner: number; inside: boolean; away: number }
 }
 
 export interface Sky {
@@ -115,6 +117,9 @@ interface Bed {
   filter: BiquadFilterNode
 }
 
+/** A roar low down, a hiss above it, and the whine of the fan. */
+interface Turbine { roar: Bed; hiss: Bed; whine: GainNode; notes: [OscillatorNode, number][] }
+
 interface Engine extends Bed {
   /** Each with how many times the speed of the engine it turns. */
   parts: [OscillatorNode, number][]
@@ -129,6 +134,8 @@ export class Soundscape {
   private wind: Bed | null = null
   private road: Bed | null = null
   private engine: Engine | null = null
+  private turbine: Turbine | null = null
+  private pink: AudioBuffer | null = null
   /** Recordings, which come a little after the rest. */
   private rain: Bed | null = null
   private trees: Bed | null = null
@@ -201,10 +208,11 @@ export class Soundscape {
     master.connect(compress).connect(ctx.destination)
     fade(master.gain, this.muted ? 0 : VOLUME, ctx.currentTime, 1.4)
 
-    const pink = noise(ctx, 9)
+    const pink = this.pink = noise(ctx, 9)
     this.wind = this.bed(ctx, pink, master, 300)
     this.road = this.bed(ctx, pink, master, 180)
     this.engine = this.motor(ctx, master)
+    this.turbine = this.jet(ctx, pink, master)
     this.music = this.score(ctx, master)
     this.nextChord = ctx.currentTime + 0.4
     this.nextNote = ctx.currentTime + 5
@@ -233,7 +241,7 @@ export class Soundscape {
     const { ctx, wind, road, engine, music } = this
     if (!ctx || !wind || !road || !engine || !music) return
     const now = ctx.currentTime
-    const flying = hear.mode === 'glide' || hear.mode === 'drone'
+    const flying = hear.mode === 'glide' || hear.mode === 'drone' || hear.mode === 'fly'
     const driving = hear.mode === 'drive' || hear.mode === 'ride'
     const walking = hear.mode === 'walk'
     const pace = hear.speed
@@ -269,7 +277,9 @@ export class Soundscape {
     fade(engine.filter.frequency, 210 + wheels * 5, now, 0.5)
     for (const [part, times] of engine.parts) fade(part.frequency, turning * times, now, 0.55)
 
-    fade(music.gain, flying ? 0.17 : driving ? 0.14 : 0.15, now, 1.5)
+    if (this.turbine) this.spin(this.turbine, hear, now)
+
+    fade(music.gain, hear.jet ? 0.08 : flying ? 0.17 : driving ? 0.14 : 0.15, now, 1.5)
     if (now >= this.nextChord) this.shiftChord(now)
     if (now >= this.nextNote) this.melody(now)
 
@@ -286,6 +296,36 @@ export class Soundscape {
       this.lastStep = now
       // Faster feet are only a little louder, and quicker to leave the ground.
       this.foot(hear.footing(), hear.tread, 0.36 + 0.022 * Math.min(pace, 7), 0.97 + 0.012 * pace)
+    }
+  }
+
+  private spin({ roar, hiss, whine, notes }: Turbine, { jet, speed }: Hear, now: number) {
+    const { power, burner, inside, away } = jet ?? { power: 0, burner: 0, inside: false, away: 0 }
+    // Loudest close by, and through the canopy only the low part comes.
+    const near = jet ? 1 / (1 + Math.max(away - 20, 0) / 90) : 0
+    fade(roar.gain.gain, near * (0.16 + 0.24 * power + 0.42 * burner) * (inside ? 0.6 : 1), now, 0.3)
+    fade(roar.filter.frequency, (130 + 260 * power + 380 * burner) * (inside ? 0.6 : 1), now, 0.3)
+    fade(hiss.gain.gain, near * (0.03 + 0.05 * power + 0.07 * burner + Math.min(speed, 450) / 9000) * (inside ? 0.45 : 1), now, 0.3)
+    fade(hiss.filter.frequency, (1500 + 2200 * power) * (inside ? 0.5 : 1), now, 0.3)
+    fade(whine.gain, near * (0.006 + 0.007 * power) * (inside ? 1.2 : 1), now, 0.4)
+    for (const [note, times] of notes) fade(note.frequency, (620 + 780 * power) * times, now, 0.9)
+  }
+
+  /** The double thump of passing the speed of sound. */
+  boom() {
+    const { ctx, master, pink } = this
+    if (!ctx || !master || !pink) return
+    for (const [after, loud] of [[0.05, 1], [0.19, 0.75]]) {
+      const from = ctx.currentTime + after
+      const source = ctx.createBufferSource()
+      source.buffer = pink
+      const tone = filter(ctx, 'lowpass', 210, 0.6)
+      const level = gain(ctx, 0)
+      level.gain.setValueAtTime(0, from)
+      level.gain.linearRampToValueAtTime(loud * 1.6, from + 0.012)
+      level.gain.setTargetAtTime(0, from + 0.02, 0.16)
+      source.connect(tone).connect(level).connect(master)
+      source.start(from, between(0, 6), 1.4)
     }
   }
 
@@ -348,6 +388,20 @@ export class Soundscape {
       return [osc, times]
     })
     return { gain: level, filter: tone, parts }
+  }
+
+  private jet(ctx: AudioContext, pink: AudioBuffer, dest: AudioNode): Turbine {
+    const whine = gain(ctx, 0)
+    whine.connect(dest)
+    const notes = [1, 1.503, 2.01].map((times): [OscillatorNode, number] => {
+      const osc = ctx.createOscillator()
+      osc.type = 'sine'
+      osc.frequency.value = 620 * times
+      osc.connect(gain(ctx, 1 / times)).connect(whine)
+      osc.start()
+      return [osc, times]
+    })
+    return { roar: this.bed(ctx, pink, dest, 130), hiss: this.bed(ctx, pink, dest, 1500), whine, notes }
   }
 
   private score(ctx: AudioContext, dest: AudioNode) {

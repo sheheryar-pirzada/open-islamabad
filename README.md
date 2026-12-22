@@ -1,8 +1,8 @@
 # Open Islamabad
 
-**[Play it in your browser](https://open-islamabad.pages.dev)** (a first visit downloads about 46 MB)
+**[Play it in your browser](https://open-islamabad.pages.dev)** (a first visit downloads about 47 MB)
 
-Explore Islamabad in the browser: on foot, at the wheel, in a taxi, on the Metro Bus, under a paraglider or as a drone. The streets, buildings and hills are laid out from open map data. Faisal Mosque, the Pakistan Monument, the Centaurus, COMSATS University and the Metro stations are modelled by hand.
+Explore Islamabad in the browser: on foot, at the wheel, in a taxi, on the Metro Bus, under a paraglider, in an F-16 or as a drone. The streets, buildings and hills are laid out from open map data. Faisal Mosque, the Pakistan Monument, the Centaurus, COMSATS University and the Metro stations are modelled by hand.
 
 Made with Three.js, TypeScript, Vite, Rapier and Blender.
 
@@ -26,11 +26,28 @@ The map is not kept in Git, so the game does not start until `npm run map` has b
 
 | Key | |
 |---|---|
-| 1 to 7 | Walk, drive, paraglide, drone, drive a taxi, take a taxi, Metro Bus |
+| 1 to 8 | Walk, drive, paraglide, drone, drive a taxi, take a taxi, Metro Bus, F-16 |
 | Arrows | Move |
 | F | Get in, get out, or talk |
 | G | Go somewhere |
 | T, N, M | Time of day, minimap, sound |
+
+In the F-16:
+
+| Key | |
+|---|---|
+| ← → | Roll. Leaning over is enough to turn |
+| ↓ ↑ | Climb, dive |
+| W S | Faster, slower |
+| Shift | Afterburner, which takes it past the speed of sound |
+| A D | Rudder |
+| Q E | Barrel roll to the left or right |
+| R, V | Loop, or half of one to turn back over the top |
+| Space | Green and white smoke |
+| C | From behind, from the cockpit, or from outside as it goes past |
+| F | Eject |
+
+It pulls up by itself if it is about to fly into the ground, as the real one does.
 
 ## Models
 

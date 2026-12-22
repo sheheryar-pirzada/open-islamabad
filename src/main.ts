@@ -41,10 +41,11 @@ import { School } from './school.ts'
 import { Light, makeHorizon, makeSky, type Grounds } from './scenery.ts'
 import { City } from './tiles.ts'
 import { timed, timings } from './timing.ts'
-import { Traffic } from './traffic.ts'
+import { loadShapes, Traffic } from './traffic.ts'
 import { Trip, type Card } from './trip.ts'
 import { makeDeck } from './deck.ts'
 import { makeTunnel } from './tunnel.ts'
+import { Visor } from './visor.ts'
 import { Welcome } from './welcome.ts'
 import { World } from './world.ts'
 
@@ -75,9 +76,9 @@ async function start() {
   const sky = makeSky()
   const light = new Light()
   const red = loadRoute()
-  const [physics, kit, mosque, monument, centaurus, stations, school, campus] = await Promise.all([
+  const [physics, kit, mosque, monument, centaurus, stations, school, campus, jet] = await Promise.all([
     Physics.create(world, city), loadKit(), Mosque.load(world, anisotropy), Monument.load(world, anisotropy), Centaurus.load(world, anisotropy),
-    MetroStation.load(world, anisotropy, red), School.load(world, anisotropy), Campus.load(world, anisotropy)])
+    MetroStation.load(world, anisotropy, red), School.load(world, anisotropy), Campus.load(world, anisotropy), loadShapes('jet')])
   const modelled = [mosque, monument, centaurus, ...stations, school, campus]
   const planted = [...school.trees, ...campus.trees]
   const landmarks = new THREE.Group().add(...modelled.map(({ group }) => group))
@@ -97,7 +98,7 @@ async function start() {
   for (const { steps } of modelled) physics.addBarrier(steps.centre, steps.half, steps.angle)
   const traffic = await Traffic.create(world, city, physics, (x, z) => !grounds.contains(x, z))
   const people = await Pedestrians.load(world, city, physics, dressing, grounds, { mosque, monument, centaurus, stations, campus })
-  const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds, traffic.shapes)
+  const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds, traffic.shapes, jet)
   welcome.attach({
     wear: (look) => player.wear(look),
     // Come down to stand before the mosque, unless already out and about.
@@ -156,6 +157,18 @@ async function start() {
   const lights = new Headlights()
   scene.add(air.rain.mesh, lights.group)
   const sound = new Soundscape(saved.prefs.muted, (muted) => store.savePrefs({ ...store.load().prefs, muted }))
+  player.jet.onFeat = (title, note) => trip.tell(title, note, 3.5)
+  player.jet.onBoom = () => sound.boom()
+  // Too close to a building: it goes dark, and they are back up in the sky.
+  player.jet.onCrash = () => {
+    trip.tell('Too close', 'Back up to a safe height', 5)
+    const again = () => {
+      if (player.mode === 'fly') player.relaunch()
+    }
+    if (fade.busy) again()
+    else fade.through(again)
+  }
+  const visor = new Visor(player, camera)
   sound.mount(document.querySelector('#hud-right')!)
   air.mount(document.querySelector('#hud-right')!)
   const minimap = new Minimap(world, city, player, traffic, buses, guide, saved.prefs.map,
@@ -289,6 +302,7 @@ async function start() {
     lights.end(fog.density, renderer.domElement.height)
     light.follow(camera, world.ground(camera.position.x, camera.position.z, camera.position.y))
     hud.update()
+    visor.update()
     minimap.update(dt)
     trip.show(card())
     atlas.update()

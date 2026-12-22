@@ -4,6 +4,8 @@ import type { Look } from './avatar.ts'
 import { Car } from './car.ts'
 import type { Drone, View } from './drone.ts'
 import { Glider } from './glider.ts'
+import { Jet, type Stunt } from './jet.ts'
+import { EYE } from './jet-model.ts'
 import { MAKES } from './models.ts'
 import type { Input } from './input.ts'
 import type { Physics } from './physics.ts'
@@ -16,10 +18,10 @@ import type { World } from './world.ts'
 import type { Hear } from './audio.ts'
 import { leafy, underfoot, type Footing } from './footing.ts'
 
-export type Mode = 'walk' | 'drive' | 'glide' | 'drone' | 'ride'
+export type Mode = 'walk' | 'drive' | 'glide' | 'drone' | 'ride' | 'fly'
 /** What there is to choose from. Driving is in either car, and a ride is in someone else's taxi, or on the metro. */
 export type Way = Mode | 'taxi' | 'metro'
-export const WAYS: Record<string, Way> = { Digit1: 'walk', Digit2: 'drive', Digit3: 'glide', Digit4: 'drone', Digit5: 'taxi', Digit6: 'ride', Digit7: 'metro' }
+export const WAYS: Record<string, Way> = { Digit1: 'walk', Digit2: 'drive', Digit3: 'glide', Digit4: 'drone', Digit5: 'taxi', Digit6: 'ride', Digit7: 'metro', Digit8: 'fly' }
 const ORBIT = [1.5, 0.9] // radians a second round and over, from the keyboard
 const REACH = 4 // how close to the car to get in
 /** Somewhere to look out from, and the way to look to begin with. `back` is for the back part of a bus. */
@@ -31,7 +33,12 @@ const BUS_SEATS: (Seat | null)[] = [
   { at: new THREE.Vector3(-0.92, 2.02, -5.7), yaw: 0.75 }, { at: new THREE.Vector3(-0.32, 2.2, -6.95), yaw: 0 },
   { at: new THREE.Vector3(0.92, 2.02, 4.95), yaw: -0.75, back: true }, null]
 const TWIST = 2.3 // radians a passenger can look round either way
+/** In the jet: from behind it, from the seat, or from somewhere that it goes past. */
+const JET_VIEWS = ['chase', 'cockpit', 'passing'] as const
+const STUNTS: Record<string, Stunt> = { KeyQ: 'left', KeyE: 'right', KeyR: 'loop', KeyV: 'turn' }
+const LAUNCH = 450 // metres above the ground at which to start flying
 const { lerp, clamp, smootherstep } = THREE.MathUtils
+const COAST = { roll: 0, pull: 0, yaw: 0, throttle: 0, burner: false, brake: false }
 
 export class Player {
   mode: Mode = 'drone'
@@ -41,6 +48,8 @@ export class Player {
   car: Car
   cars: { own: Car; cab: Car }
   glider: Glider
+  jet: Jet
+  jetView: (typeof JET_VIEWS)[number] = 'chase'
   /** The taxi they are a passenger in. */
   taxi: Taxi | null = null
   /** Or the bus. */
@@ -82,9 +91,14 @@ export class Player {
   private leafy = 0
   private leavesDue = 0
   private listening = false
+  /** How the camera behind the jet is turned, which is a little after the jet, and which way the pilot looks from there. */
+  private rig = new THREE.Quaternion()
+  private glance = { yaw: 0, pitch: 0 }
+  private setback = 0
+  private post: THREE.Vector3 | null = null // where the camera stands as the jet goes past
 
   constructor(world: World, city: City, physics: Physics, input: Input, camera: THREE.PerspectiveCamera,
-    drone: Drone, grounds: Grounds, shapes: Map<string, THREE.BufferGeometry>) {
+    drone: Drone, grounds: Grounds, shapes: Map<string, THREE.BufferGeometry>, jet: Map<string, THREE.BufferGeometry>) {
     this.world = world
     this.city = city
     this.physics = physics
@@ -96,13 +110,19 @@ export class Player {
     this.cars = { own: new Car(physics, world, city, shapes, MAKES.own), cab: new Car(physics, world, city, shapes, MAKES.cab) }
     this.car = this.cars.own
     this.glider = new Glider(physics, world, city)
+    this.jet = new Jet(jet, world, physics)
     this.walker.person.group.visible = false
-    this.group.add(this.walker.person.group, this.cars.own.model.group, this.cars.cab.model.group, this.glider.wing)
+    this.group.add(this.walker.person.group, this.cars.own.model.group, this.cars.cab.model.group, this.glider.wing, this.jet.model.group, this.jet.model.trails)
     input.onKey = (code) => {
       if (WAYS[code]) this.take(WAYS[code])
       else if (code === 'KeyF') this.act()
       else if (code === 'KeyR' && this.mode === 'drive') this.recover()
       else if (code === 'Space' && this.mode === 'walk') this.walker.wantJump()
+      else if (this.mode === 'fly') {
+        if (STUNTS[code]) this.jet.perform(STUNTS[code])
+        else if (code === 'Space') this.jet.smoking = !this.jet.smoking
+        else if (code === 'KeyC') this.changeSeat()
+      }
     }
   }
 
@@ -116,6 +136,7 @@ export class Player {
   get action(): string {
     if (this.bus) return this.metro?.open(this.bus) ? 'Get off' : this.metro?.asked(this.bus) ? '' : 'Get off at the next stop'
     if (this.mode === 'drive' || this.mode === 'ride') return this.gettingOut ? '' : 'Get out'
+    if (this.mode === 'fly') return 'Eject'
     if (this.mode !== 'walk') return ''
     if (this.chat?.busy) return 'Ask more'
     return this.nearCar() ? 'Get in' : this.metro?.near() ? 'Get on the bus' : this.rank?.near() ? 'Get in the taxi' : this.chat?.near() ? 'Talk' : ''
@@ -129,6 +150,7 @@ export class Player {
   get course(): { heading: number; pace: number } {
     if (this.mode === 'walk') return { heading: this.walker.yaw, pace: Math.hypot(this.walker.velocity.x, this.walker.velocity.z) }
     if (this.mode === 'glide') return { heading: this.glider.yaw, pace: this.glider.speed }
+    if (this.mode === 'fly') return { heading: this.jet.heading, pace: this.jet.speed }
     if (this.mode === 'ride') return { heading: this.carriage.yaw, pace: this.carriage.speed }
     if (this.mode === 'drive') return { heading: this.car.yaw, pace: Math.abs(this.car.speed) }
     return { heading: this.drone.yaw, pace: this.drone.pace() }
@@ -150,6 +172,10 @@ export class Player {
   act() {
     if (this.mode === 'drive' || this.mode === 'ride') {
       this.go('walk')
+      return
+    }
+    if (this.mode === 'fly') {
+      this.go('glide') // down under a canopy
       return
     }
     if (this.mode !== 'walk') return
@@ -221,8 +247,16 @@ export class Player {
     this.updatePosition()
   }
 
-  /** Look out from somewhere else in the taxi or the bus. */
+  /** Look out from somewhere else in the taxi, the bus or the jet. */
   changeSeat() {
+    if (this.mode === 'fly') {
+      this.jetView = JET_VIEWS[(JET_VIEWS.indexOf(this.jetView) + 1) % JET_VIEWS.length]
+      this.glance = { yaw: 0, pitch: 0 }
+      this.post = null
+      this.rig.copy(this.jet.turn)
+      if (this.jetView === 'chase') this.zoom = 1
+      return
+    }
     if (this.mode !== 'ride') return
     const { seats } = this
     const inside = !!seats[this.seat]
@@ -271,6 +305,13 @@ export class Player {
     if (this.mode === 'glide') {
       return { mode: 'glide', speed: this.glider.speed, altitude: this.altitude, grounded: false, moving: true, running: false, tread: 0, leaves: this.leaves(dt) }
     }
+    if (this.mode === 'fly') {
+      const { jet } = this
+      return {
+        mode: 'fly', speed: jet.held ? 0 : jet.speed, altitude: this.altitude, grounded: false, moving: true, running: false, tread: 0, leaves: 0,
+        jet: { power: jet.held ? 0 : jet.thrust, burner: jet.held ? 0 : jet.afterburner, inside: this.jetView === 'cockpit', away: this.camera.position.distanceTo(jet.position) },
+      }
+    }
     const speed = Math.max(this.drone.pace(), moved)
     return { mode: 'drone', speed, altitude: this.altitude, grounded: false, moving: speed > 1, running: false, tread: 0, leaves: this.leaves(dt) }
   }
@@ -296,6 +337,7 @@ export class Player {
   view(): { yaw: number; pitch: number } {
     if (this.mode === 'drone') return { yaw: this.drone.yaw, pitch: this.drone.pitch }
     if (this.mode === 'ride') return this.look()
+    if (this.mode === 'fly') return { yaw: this.jet.heading, pitch: 0 }
     return { yaw: this.yaw, pitch: this.pitch }
   }
 
@@ -311,7 +353,8 @@ export class Player {
     else if (mode === 'drive') {
       this.physics.ensure(new THREE.Vector3(x, y, z))
       this.car.place(x, z, yaw, y)
-    } else this.glider.start(new THREE.Vector3(x, Math.max(y, this.world.ground(x, z) + 8), z), yaw, 12)
+    } else if (mode === 'fly') this.jet.start(new THREE.Vector3(x, Math.max(y, this.world.ground(x, z) + LAUNCH), z), yaw, 220)
+    else this.glider.start(new THREE.Vector3(x, Math.max(y, this.world.ground(x, z) + 8), z), yaw, 12)
     this.enter(mode, yaw)
     this.yaw = yaw
     this.pitch = pitch
@@ -353,9 +396,14 @@ export class Player {
     } else if (mode === 'drive') {
       if (!(from === 'walk' && this.nearCar() === this.car)) this.bringCar(spot.x, spot.z, heading)
       yaw = this.car.yaw
+    } else if (mode === 'fly') {
+      const at = from === 'drone' ? cameraWas.clone() : spot.clone()
+      at.y = Math.max(at.y, this.world.ground(at.x, at.z) + LAUNCH)
+      this.jet.start(at, heading, 220)
     } else if (mode === 'glide') {
-      const start = from === 'drone' && this.drone.altitude() > 25 ? cameraWas : spot.setY(this.groundUnder(spot) + (this.bus ? 4.5 : 1.3))
-      const pace = from === 'drive' || from === 'ride' ? this.course.pace : from === 'drone' ? 15 : Math.hypot(this.walker.velocity.x, this.walker.velocity.z)
+      const start = from === 'fly' ? spot.setY(Math.max(spot.y + 6, this.world.ground(spot.x, spot.z) + 70))
+        : from === 'drone' && this.drone.altitude() > 25 ? cameraWas : spot.setY(this.groundUnder(spot) + (this.bus ? 4.5 : 1.3))
+      const pace = from === 'drive' || from === 'ride' || from === 'fly' ? this.course.pace : from === 'drone' ? 15 : Math.hypot(this.walker.velocity.x, this.walker.velocity.z)
       this.glider.start(start, heading, pace)
     } else {
       // Rise gently out of the view the player already has.
@@ -385,10 +433,18 @@ export class Player {
       this.metro?.leave(bus)
     }
     if (from === 'glide') this.glider.stop()
+    if (from === 'fly') this.jet.leave()
     this.walker.person.group.visible = mode === 'walk' || mode === 'glide'
     this.showDriver()
     this.input.capture = mode === 'walk'
-    if (mode !== 'drone') {
+    if (mode === 'fly') {
+      this.rig.copy(this.jet.turn)
+      this.glance = { yaw: 0, pitch: 0 }
+      this.setback = this.idle = 0
+      this.zoom = 1
+      this.post = null
+      if (this.jetView === 'passing') this.jetView = 'chase'
+    } else if (mode !== 'drone') {
       const now = this.look()
       this.yaw = from === 'drone' || mode === 'walk' ? now.yaw : yaw + wrap(now.yaw - yaw)
       this.pitch = clamp(now.pitch, -0.6, 0.1)
@@ -416,6 +472,7 @@ export class Player {
   private heading(): number {
     if (this.mode === 'drive') return this.car.yaw
     if (this.mode === 'glide') return this.glider.yaw
+    if (this.mode === 'fly') return this.jet.heading
     if (this.mode === 'ride') return this.carriage.yaw
     return this.look().yaw
   }
@@ -516,7 +573,7 @@ export class Player {
 
   private updatePosition() {
     this.position.copy(this.mode === 'walk' ? this.walker.position : this.mode === 'drive' ? this.car.position
-      : this.mode === 'glide' ? this.glider.position : this.mode === 'ride' ? this.carriage.position : this.camera.position)
+      : this.mode === 'glide' ? this.glider.position : this.mode === 'fly' ? this.jet.position : this.mode === 'ride' ? this.carriage.position : this.camera.position)
   }
 
   update(dt: number) {
@@ -530,7 +587,10 @@ export class Player {
     if (!keys.x && Math.abs(this.orbit.yaw) < 0.01) this.orbit.yaw = 0
     if (!keys.y && Math.abs(this.orbit.pitch) < 0.01) this.orbit.pitch = 0
     const orbit = { yaw: this.orbit.yaw * dt, pitch: this.orbit.pitch * dt }
-    if (mode !== 'drone' || this.drone.altitude() < 250) this.physics.follow(this.position)
+    // At speed, what is solid has to be worked out further ahead.
+    if (mode === 'fly') {
+      if (this.altitude < 400) this.physics.follow(this.position.clone().addScaledVector(this.jet.velocity, 0.45))
+    } else if (mode !== 'drone' || this.drone.altitude() < 250) this.physics.follow(this.position)
 
     const cars = Object.values(this.cars)
     let lost = false
@@ -546,6 +606,16 @@ export class Player {
     })
     if (lost) this.recover()
     for (const car of cars) car.draw()
+    if (mode === 'fly') {
+      // The stick is pushed with the arrows, so back, or down, is up. The other hand has the throttle, and the feet the rudder.
+      this.jet.update(dt, {
+        roll: x, pull: -y, yaw: keys.x, throttle: keys.y, burner: input.held('ShiftLeft', 'ShiftRight'), brake: keys.y < 0,
+      })
+      this.updatePosition()
+      this.escort(dt, look)
+      return
+    }
+    this.jet.update(dt, COAST)
 
     if (mode === 'drone') {
       this.drone.update(dt, input, look, orbit)
@@ -582,6 +652,78 @@ export class Player {
     this.walker.start(feet, yaw, new THREE.Vector3(-Math.sin(yaw) * pace, 0, -Math.cos(yaw) * pace))
     this.walker.draw(0)
     this.enter('walk', yaw)
+  }
+
+  /** Go up again after flying into something. */
+  relaunch() {
+    const { x, y, z } = this.jet.position
+    this.jet.start(new THREE.Vector3(x, Math.max(y, this.world.ground(x, z)) + LAUNCH, z), this.jet.heading, 220)
+    this.rig.copy(this.jet.turn)
+    this.post = this.blend = null
+    this.updatePosition()
+  }
+
+  /** The views of the jet, which may be any way up. */
+  private escort(dt: number, look: { yaw: number; pitch: number; wheel: number }) {
+    const { camera, jet, glance, input } = this
+    const ease = (rate: number) => 1 - Math.exp(-dt * rate)
+    const inside = this.jetView === 'cockpit'
+    glance.yaw += look.yaw
+    glance.pitch += look.pitch
+    if (inside) glance.yaw = clamp(glance.yaw, -TWIST, TWIST)
+    glance.pitch = clamp(glance.pitch, inside ? -0.8 : -1.3, 1.3)
+    this.zoom = clamp(this.zoom * Math.exp(look.wheel * 0.004), 0.75, 3)
+    this.idle = look.yaw || look.pitch || input.touching ? 0 : this.idle + dt
+    if (this.idle > 1.2) {
+      glance.yaw = wrap(glance.yaw) * (1 - ease(3))
+      glance.pitch *= 1 - ease(3)
+    }
+    jet.model.inside = inside && !this.blend
+    const { speed, mach, load, afterburner } = jet
+    const looking = new THREE.Quaternion().setFromEuler(new THREE.Euler(glance.pitch, glance.yaw, 0, 'YXZ'))
+    // It shakes with the afterburner, in tight turns, near the speed of sound, and low down.
+    const shake = jet.held ? 0 : 0.0012 * (afterburner + Math.max(load - 5, 0) * 0.5 + 2 * jet.model.pose.cone + Math.max(1 - jet.altitude / 150, 0) * mach * 1.5)
+    const now = performance.now() / 1000
+    looking.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(
+      Math.sin(now * 47) * Math.sin(now * 13.3) * shake, Math.sin(now * 41) * Math.sin(now * 11.7) * shake, Math.sin(now * 37) * Math.sin(now * 9.1) * shake)))
+    const rush = THREE.MathUtils.smoothstep(speed, 130, 420)
+
+    if (this.jetView === 'passing') {
+      this.watchPass()
+      const turn = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(this.post!, jet.position, new THREE.Vector3(0, 1, 0)))
+      const away = this.post!.distanceTo(jet.position)
+      camera.position.copy(this.post!)
+      camera.quaternion.copy(turn)
+      camera.fov = clamp(THREE.MathUtils.radToDeg(Math.atan(19 / away) * 2), 9, 62)
+      this.blend = null
+    } else if (inside) {
+      const turn = jet.turn.clone().multiply(looking)
+      this.show(dt, EYE.clone().applyQuaternion(jet.turn).add(jet.position), turn, 68 + rush * 10)
+    } else {
+      this.rig.slerp(jet.turn, ease(5.2))
+      const turn = this.rig.clone().multiply(looking)
+      this.setback += (rush * 5 + afterburner * 3 - this.setback) * ease(1.6)
+      const position = new THREE.Vector3(0, 0, (17 + this.setback) * this.zoom).applyQuaternion(turn)
+        .add(new THREE.Vector3(0, 3.6, 0).applyQuaternion(this.rig)).add(jet.position)
+      position.y = Math.max(position.y, this.world.ground(position.x, position.z, position.y) + 2)
+      this.show(dt, position, turn, 58 + rush * 22 + afterburner * 5)
+    }
+    camera.near = jet.model.inside ? 0.2 : clamp(jet.altitude * 0.04, 0.5, 3)
+    camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
+  }
+
+  /** Stand somewhere ahead of the jet, and move on once it has gone by. */
+  private watchPass() {
+    const { jet, post } = this
+    if (post) {
+      const away = jet.position.clone().sub(post)
+      if (away.length() < 500 || away.dot(jet.velocity) < 0 && away.length() < 1500) return
+    }
+    const way = jet.velocity.clone().normalize()
+    const side = new THREE.Vector3(-way.z, 0, way.x).normalize().multiplyScalar(post && Math.random() < 0.5 ? -32 : 32)
+    this.post = jet.position.clone().addScaledVector(way, jet.speed * 1.9).add(side)
+    this.post.y = Math.max(this.post.y - 9, this.world.ground(this.post.x, this.post.z) + 14)
   }
 
   private follow(dt: number, look: { yaw: number; pitch: number; wheel: number }) {

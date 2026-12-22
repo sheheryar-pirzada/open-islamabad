@@ -91,7 +91,7 @@ export class Minimap {
     const driving = mode === 'drive' || mode === 'ride'
     const facing = mode === 'walk' ? player.view().yaw : heading
     const speed = mode === 'walk' ? 0 : pace
-    const goal = mode === 'walk' ? 130 : driving ? Math.min(170 + speed * 11, 520) : Math.min(380 + player.altitude * 0.8, 800)
+    const goal = mode === 'walk' ? 130 : driving ? Math.min(170 + speed * 11, 520) : mode === 'fly' ? Math.min(1100 + speed * 3, 2300) : Math.min(380 + player.altitude * 0.8, 800)
     if (this.mode === 'drone') {
       this.up = facing
       this.view = goal
@@ -175,7 +175,7 @@ export class Minimap {
       g.stroke()
     }
     const { route, place, leg, along } = this.guide
-    if (route && this.mode !== 'glide') {
+    if (route && this.mode !== 'glide' && this.mode !== 'fly') {
       g.lineCap = g.lineJoin = 'round'
       traceRoute(g, route.legs, leg, along, (px, pz) => middle + across(px, pz), (px, pz) => middle + down(px, pz))
       g.lineWidth = 7 * pixel

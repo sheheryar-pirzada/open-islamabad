@@ -9,6 +9,8 @@ p { margin: 0; }
   position: absolute; left: 0; top: 0; white-space: nowrap; font-weight: 600; font-size: 13px;
   text-shadow: 0 0 4px #0009, 0 1px 2px #000c; will-change: transform;
 }
+#visor { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#visor[hidden] { display: none; }
 #labels .landmark { font-size: 14px; color: #ffe9b8; }
 #where { position: fixed; left: 18px; top: 14px; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 #where .signpost { pointer-events: none; }
@@ -214,7 +216,6 @@ button:focus-visible { outline: 2px solid #ffe9b8; }
 #modes .hud-panel-head { grid-column: 1 / -1; }
 #modes .hud-panel-body > button { padding: 8px 8px; gap: 6px; }
 #modes .hud-panel-body > button span { flex: 1; }
-#modes .hud-panel-body > button[data-mode="metro"] { grid-column: 1 / -1; }
 #modes .hud-panel-body > button[aria-pressed="true"] {
   background: #f4f7f2; color: #0b6434; text-shadow: none; border-color: #f4f7f2;
 }
@@ -224,6 +225,7 @@ button:focus-visible { outline: 2px solid #ffe9b8; }
 #destinations .hud-panel-body > button.find:hover { background: #ffd968; }
 #action { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); }
 #action:empty { display: none; }
+[data-mode="fly"] #action { bottom: 92px; } /* clear of what the keys do, which is long */
 #minimap {
   position: fixed; right: 16px; bottom: 42px; width: 196px; height: 196px; padding: 0; overflow: hidden; z-index: 1; cursor: pointer;
   border: 4px solid #f4f7f2e6; border-radius: 50%; background: #1d4a34;
@@ -260,10 +262,20 @@ button:focus-visible { outline: 2px solid #ffe9b8; }
     transform: translate3d(12px, 8px, 0) scale(.94);
   }
   #help { display: none; }
-  #action { bottom: 224px; } /* above the map */
+  #action, [data-mode="fly"] #action { bottom: 224px; } /* above the map */
 }
+#pad { display: none; }
 /* It is all about keys. */
 @media (pointer: coarse) {
+  [data-mode="fly"] #action { bottom: 12px; }
+  [data-mode="fly"] #pad {
+    position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%); z-index: 2; display: flex; gap: 6px; touch-action: none;
+  }
+  #pad button {
+    min-width: 44px; height: 44px; padding: 0 8px; font: 600 13px/1 Barlow, sans-serif; color: #f7faf6; touch-action: none;
+    background: #0b6434b0; border: 2px solid #f4f7f2c0; border-radius: 22px;
+  }
+  #pad button:active { background: #f4f7f2; color: #0b6434; }
   #help { display: none; }
   #action { padding: 11px 16px; }
 }
@@ -271,6 +283,10 @@ button:focus-visible { outline: 2px solid #ffe9b8; }
 @media (max-height: 580px) {
   #minimap { right: 84px; bottom: 56px; width: 128px; height: 128px; }
   #hud-right:has(.hud-sheet.open) ~ #minimap { transform: none; opacity: 0; pointer-events: none; }
+}
+@media (pointer: coarse) and (max-width: 700px) and (min-height: 581px) {
+  [data-mode="fly"] #pad { left: 12px; bottom: 268px; width: calc(100vw - 96px); transform: none; flex-wrap: wrap; }
+  [data-mode="fly"] #action { bottom: 224px; }
 }
 @media (max-width: 700px) and (min-height: 581px) {
   #minimap { right: auto; left: 12px; bottom: 84px; width: 128px; height: 128px; }

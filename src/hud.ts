@@ -20,7 +20,7 @@ export const DESTINATIONS: [string, number, number, number, number, number][] = 
   ['Rawal Lake', 33.7015, 73.1255, 3200, 900, 200],
 ]
 
-const NAMES: Record<Way, string> = { walk: 'Walk', drive: 'Drive', glide: 'Paraglide', drone: 'Drone', taxi: 'Drive a taxi', ride: 'Take a taxi', metro: 'Metro Bus' }
+const NAMES: Record<Way, string> = { walk: 'Walk', drive: 'Drive', glide: 'Paraglide', drone: 'Drone', taxi: 'Drive a taxi', ride: 'Take a taxi', metro: 'Metro Bus', fly: 'Fly an F-16' }
 const HELP: Record<Way, string> = {
   walk: 'Arrows to walk · WASD orbit · Shift run · Space jump · F talk · Click to look with the mouse',
   drive: 'Arrows to go, brake and steer · WASD orbit · Space handbrake · F get out · R back to the road',
@@ -28,6 +28,7 @@ const HELP: Record<Way, string> = {
   ride: 'Drag or WASD to look about · C change seat · F get out · G go somewhere else',
   metro: 'Drag or WASD to look about · C change seat · F get off · G choose a stop',
   glide: '← / → turn · ↑ faster · ↓ slower · WASD orbit · Space come down · Circle under the kites, or fly along the hills, to climb',
+  fly: '← / → roll · ↓ climb · ↑ dive · W / S faster, slower · Shift afterburner · Q / E barrel roll · R loop · V half a loop · Space smoke · C change view · F eject',
   drone: 'Drag to look · Arrows to fly · WASD orbit · E / Q up and down · Shift faster',
 }
 
@@ -54,6 +55,7 @@ export const MODE_ICONS: Record<Way, string> = {
   walk: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="5" r="2"/><path d="M8 21l2.2-6.2L8 12.5 10.5 9H14l2 3.5 3 1.5"/><path d="m10.2 14.8 3.3 1.4L16 21"/></svg>',
   drive: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16h16v-3.2L17.5 9H6.5L4 12.8V16Z"/><path d="M7 16v2M17 16v2"/><circle cx="7.5" cy="16" r="1.4"/><circle cx="16.5" cy="16" r="1.4"/><path d="M7 12.2h10"/></svg>',
   glide: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.5c4-5.2 15-5.2 19 0"/><path d="M4.5 10 12 14.2 19.5 10"/><circle cx="12" cy="16.6" r="1.5"/><path d="M12 18.1V21"/></svg>',
+  fly: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 10.6 8v3L3.5 16v1.8l7.1-1.6.3 2.8-2.4 1.8v1.2L12 21l3.5 1v-1.2L13.1 19l.3-2.8 7.1 1.6V16l-7.1-5V8L12 2.5Z"/></svg>',
   drone: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="6" height="6" rx="1.2"/><path d="M9 12H5M15 12h4M12 9V5M12 15v4"/><circle cx="5" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="12" cy="19" r="2"/></svg>',
 }
 
@@ -67,6 +69,12 @@ const ICONS = {
   weather: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5a4 4 0 0 1-.4-8 5.5 5.5 0 0 1 10.6 1.2 3.5 3.5 0 0 1-.4 6.8H7Z"/></svg>',
   level: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16"/><path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/></svg>',
 } as const
+
+/** For flying the jet without keys: what each button says, which key it stands for, and what it does. */
+const PAD: [string, string, string][] = [
+  ['−', 'KeyS', 'Slower'], ['+', 'KeyW', 'Faster'], ['Burner', 'ShiftLeft', 'Afterburner'], ['Roll', 'KeyE', 'Barrel roll'],
+  ['Loop', 'KeyR', 'Loop'], ['Smoke', 'Space', 'Smoke'], ['View', 'KeyC', 'Change view'],
+]
 
 interface Label { element: HTMLElement; position: THREE.Vector3; landmark: boolean; reach: number }
 
@@ -145,6 +153,7 @@ export class Hud {
       $('action').blur()
       player.act()
     }
+    if (TOUCH) this.addPad()
     player.onMode = () => this.showMode(player.way)
     this.showMode(player.way)
     this.bindSheets()
@@ -158,12 +167,33 @@ export class Hud {
   }
 
   private showMode(mode: Way) {
+    document.body.dataset.mode = mode
     for (const button of $('modes').querySelectorAll('button[data-mode]')) {
       button.setAttribute('aria-pressed', String((button as HTMLButtonElement).dataset.mode === mode))
     }
     const fab = $('modes').querySelector('.hud-fab')
     if (fab) fab.innerHTML = MODE_ICONS[mode]
     $('help').textContent = `${HELP[mode]}${mode === 'drone' ? '' : ' · N map'}${mode === 'ride' || mode === 'metro' ? '' : ' · G go somewhere'} · L labels · M sound · T time of day`
+  }
+
+  private addPad() {
+    const pad = document.createElement('div')
+    pad.id = 'pad'
+    for (const [text, code, label] of PAD) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = text
+      button.setAttribute('aria-label', label)
+      const press = (type: 'keydown' | 'keyup') => dispatchEvent(new KeyboardEvent(type, { code }))
+      button.onpointerdown = (event) => {
+        button.setPointerCapture(event.pointerId)
+        press('keydown')
+      }
+      button.onpointerup = button.onpointercancel = () => press('keyup')
+      button.oncontextmenu = (event) => event.preventDefault()
+      pad.append(button)
+    }
+    $('action').before(pad)
   }
 
   private bindSheets() {
@@ -267,6 +297,7 @@ export class Hud {
     if (mode === 'walk') return [chip(ICONS.sea, `${Math.round(this.world.ground(position.x, position.z))} m above the sea`)]
     const height = chip(ICONS.height, `${Math.round(altitude)} m above the ground`)
     if (mode === 'drone') return [height]
+    if (mode === 'fly') return [height, chip(ICONS.speed, kmh(this.player.jet.speed))]
     const climb = Math.abs(glider.climb) < 0.3
       ? chip(ICONS.level, 'level')
       : chip(glider.climb > 0 ? ICONS.climb : ICONS.drop, `${Math.abs(glider.climb).toFixed(1)} m/s`)

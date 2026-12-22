@@ -118,7 +118,7 @@ export class Guide {
     }
     this.left = direct
     this.turn = null
-    if (this.route && mode !== 'drone' && mode !== 'glide') this.progress(this.route, x, z, dt)
+    if (this.route && mode !== 'drone' && mode !== 'glide' && mode !== 'fly') this.progress(this.route, x, z, dt)
     const { ring, route } = this
     const at = mode === 'drive' && route ? route.end : place
     ring.position.set(at.x, this.world.ground(at.x, at.z), at.z)
@@ -126,7 +126,7 @@ export class Guide {
     ring.scale.y = 1 + 0.12 * Math.sin(performance.now() / 350)
     if (this.held || player.bus) return // a bus may go close by on its way to a stop
     const there = mode === 'drive' && route ? Math.hypot(route.end.x - x, route.end.z - z) < THERE
-      : direct < (mode === 'walk' ? THERE : 70) || (mode === 'walk' && route !== null && this.left < 3 && direct < 45)
+      : direct < (mode === 'walk' ? THERE : mode === 'fly' ? 350 : 70) || (mode === 'walk' && route !== null && this.left < 3 && direct < 45)
     if (!there) return
     this.clear()
     this.onArrive(place)
@@ -176,6 +176,7 @@ export class Guide {
     const { route, left, player } = this
     if (player.mode === 'walk') return left / ON_FOOT
     if (player.mode === 'glide') return left / 11
+    if (player.mode === 'fly') return left / player.course.pace
     return route ? (route.seconds * left) / Math.max(route.length, 1) : left / 12
   }
 
