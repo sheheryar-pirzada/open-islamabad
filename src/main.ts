@@ -17,6 +17,7 @@ import { Monument } from './monument.ts'
 import { Mosque } from './mosque.ts'
 import { Physics } from './physics.ts'
 import { Player } from './player.ts'
+import { School } from './school.ts'
 import { HAZE, Light, makeHorizon, makeSky, type Grounds } from './scenery.ts'
 import { City } from './tiles.ts'
 import { Traffic } from './traffic.ts'
@@ -43,17 +44,17 @@ async function start() {
   const detail = new Detail(city, anisotropy)
   const sky = makeSky()
   const light = new Light()
-  const [physics, kit, mosque, monument, centaurus, stations] = await Promise.all([
+  const [physics, kit, mosque, monument, centaurus, stations, school] = await Promise.all([
     Physics.create(world, city), loadKit(), Mosque.load(world, anisotropy), Monument.load(world, anisotropy), Centaurus.load(world, anisotropy),
-    MetroStation.load(world, anisotropy)])
-  const modelled = [mosque, monument, centaurus, ...stations]
+    MetroStation.load(world, anisotropy), School.load(world, anisotropy)])
+  const modelled = [mosque, monument, centaurus, ...stations, school]
   const landmarks = new THREE.Group().add(...modelled.map(({ group }) => group))
   const grounds: Grounds = {
     contains: (x, z) => modelled.some((it) => it.contains(x, z)),
     roofed: (x, z) => modelled.some((it) => it.roofed(x, z)),
   }
   const buses = await Buses.load(world, physics, stations)
-  const dressing = new Dressing(world, city, kit.shapes, kit.material, (x, z) => grounds.contains(x, z) || buses.passes(x, z) || world.flyovers.some((it) => it.within(x, z, 0.5)))
+  const dressing = new Dressing(world, city, kit.shapes, kit.material, (x, z) => grounds.contains(x, z) || buses.passes(x, z) || world.flyovers.some((it) => it.within(x, z, 0.5)), school.trees)
   physics.dressing = detail.dressing = dressing
   const grass = new Grass(world)
   const tunnels = new THREE.Group().add(...world.underpasses.map((underpass) => makeTunnel(world, city, underpass)), ...world.flyovers.map((flyover) => makeDeck(world, flyover)))

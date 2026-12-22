@@ -35,6 +35,8 @@ const DROP = 1.2 // metres of fall beyond a hill road that call for a parapet
 
 /** Something thin that stops people and cars. A trunk has no depth, and its width is its radius. */
 export interface Solid { x: number; z: number; w: number; d: number; angle: number; base: number; height: number }
+/** A plant whose place is known. */
+export interface Planted { kind: 'shade' | 'eucalyptus' | 'pine' | 'palm' | 'shrub'; x: number; z: number; size: number }
 interface Plot { x: number; y: number; z: number; plants: Places[]; parts: Places[]; solids: Solid[]; patches: Patch[] }
 
 export class Dressing {
@@ -42,6 +44,7 @@ export class Dressing {
   private world: World
   private city: City
   private avoid: (x: number, z: number) => boolean
+  private planted: Planted[]
   private blocks = new Map<string, Plot[]>()
   private plants: Pool[][]
   private parts: Pool[]
@@ -52,10 +55,11 @@ export class Dressing {
   private wait = 0
   private reach: number
 
-  constructor(world: World, city: City, shapes: Shapes, material: THREE.Material, avoid: (x: number, z: number) => boolean) {
+  constructor(world: World, city: City, shapes: Shapes, material: THREE.Material, avoid: (x: number, z: number) => boolean, planted: Planted[] = []) {
     this.world = world
     this.city = city
     this.avoid = avoid
+    this.planted = planted
     this.reach = matchMedia('(pointer: coarse)').matches ? 0.5 : 1
     this.plants = PLANTS.map((name) => [0, 1, 2].map((level) => new Pool(shapes.get(`${name}-${level}`)!, material, level < 2)))
     this.parts = PARTS.map((name) => new Pool(shapes.get(name)!, material, true))
@@ -188,9 +192,9 @@ export class Dressing {
     const read = this.drawPlan(tile, left, top)
     const shade = new THREE.Color()
 
-    const grow = (kind: number, x: number, z: number, scale: number) => {
+    const grow = (kind: number, x: number, z: number, scale: number, known = false) => {
       const plot = plotAt(x, z)
-      if (!plot || this.avoid(x, z) || world.underpasses.some((it) => it.within(x, z, 2))) return
+      if (!plot || (!known && this.avoid(x, z)) || world.underpasses.some((it) => it.within(x, z, 2))) return
       const s = scale * (0.75 + next() * 0.5)
       const warmth = next()
       shade.setRGB(0.95 + 0.4 * warmth, 1.02 + 0.25 * next(), 0.9 + 0.2 * (1 - warmth))
@@ -227,6 +231,7 @@ export class Dressing {
     }
 
     this.streets(tile, plotAt, read, grow, next)
+    for (const { kind, x, z, size } of this.planted) grow(PLANTS.indexOf(kind), x, z, size, true)
     for (const plot of plots) this.dress(tile, plot, read, next)
     const drives = plots.flatMap((plot) => plot.patches).filter((patch) => patch.surface === SURFACE.paving)
     this.kerbs(tile, plotAt, read, drives)
