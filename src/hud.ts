@@ -21,7 +21,7 @@ export const DESTINATIONS: [string, number, number, number, number, number][] = 
 
 const NAMES: Record<Way, string> = { walk: 'Walk', drive: 'Drive', glide: 'Paraglide', drone: 'Drone', taxi: 'Drive a taxi', ride: 'Take a taxi', metro: 'Metro Bus' }
 const HELP: Record<Way, string> = {
-  walk: 'Arrows to walk · WASD orbit · Shift run · Space jump · Click to look with the mouse',
+  walk: 'Arrows to walk · WASD orbit · Shift run · Space jump · F talk · Click to look with the mouse',
   drive: 'Arrows to go, brake and steer · WASD orbit · Space handbrake · F get out · R back to the road',
   taxi: 'Arrows to go, brake and steer · Stop beside your passenger · F get out · R back to the road',
   ride: 'Drag or WASD to look about · C change seat · F get out · G go somewhere else',

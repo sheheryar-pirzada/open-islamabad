@@ -56,6 +56,8 @@ export class Player {
     near: () => Bus | null; call: () => void; open: (bus: Bus) => boolean; request: () => void; asked: (bus: Bus) => boolean; leave: (bus: Bus) => void
     platform: (bus: Bus) => { at: THREE.Vector3; yaw: number }
   } | null = null
+  /** Talking to someone on foot. */
+  chat: { near: () => boolean; busy: boolean; start: () => void; more: () => void } | null = null
   private seat = 0
   private turned = { yaw: 0, pitch: 0, wheel: 0 }
   private world: World
@@ -112,7 +114,8 @@ export class Player {
     if (this.bus) return this.metro?.open(this.bus) ? 'Get off' : this.metro?.asked(this.bus) ? '' : 'Get off at the next stop'
     if (this.mode === 'drive' || this.mode === 'ride') return this.gettingOut ? '' : 'Get out'
     if (this.mode !== 'walk') return ''
-    return this.nearCar() ? 'Get in' : this.metro?.near() ? 'Get on the bus' : this.rank?.near() ? 'Get in the taxi' : ''
+    if (this.chat?.busy) return 'Ask more'
+    return this.nearCar() ? 'Get in' : this.metro?.near() ? 'Get on the bus' : this.rank?.near() ? 'Get in the taxi' : this.chat?.near() ? 'Talk' : ''
   }
 
   get way(): Way {
@@ -147,6 +150,10 @@ export class Player {
       return
     }
     if (this.mode !== 'walk') return
+    if (this.chat?.busy) {
+      this.chat.more()
+      return
+    }
     const [car, bus, taxi] = [this.nearCar(), this.metro?.near(), this.rank?.near()]
     if (car) {
       this.car = car
@@ -155,7 +162,7 @@ export class Player {
     else if (taxi) {
       this.sit(taxi, null)
       this.rank?.board(taxi)
-    }
+    } else this.chat?.start()
   }
 
   /** Start getting about some way. */

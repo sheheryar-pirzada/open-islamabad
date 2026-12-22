@@ -6,6 +6,7 @@ import { Soundscape } from './audio.ts'
 import { Benches } from './benches.ts'
 import { Buses, loadRoute } from './buses.ts'
 import { Centaurus } from './centaurus.ts'
+import { Chat } from './chat.ts'
 import { HAZE } from './daylight.ts'
 import { Detail } from './detail.ts'
 import { Dressing } from './dressing.ts'
@@ -107,6 +108,7 @@ async function start() {
   const rides = new Rides(player, traffic, guide, net, atlas, trip, camera, fade)
   const line = new Line(player, buses, stations, atlas, trip, fade)
   const jobs = new Jobs(world, city, physics, player, guide, net, trip)
+  const chat = new Chat(people, player, world)
   guide.onArrive = (place) => trip.tell('You have arrived', place.name)
   const find = () => {
     if (player.bus) line.ask()
@@ -123,7 +125,7 @@ async function start() {
       other: guide.place && !jobs.busy ? { label: 'Stop showing the way', pick: () => guide.clear() } : undefined,
     })
   }
-  const card = (): Card | null => rides.card ?? jobs.card ?? line.card ?? (guide.place && {
+  const card = (): Card | null => chat.card ?? rides.card ?? jobs.card ?? line.card ?? (guide.place && {
     pointer: guide.pointer, title: guide.words, note: `${guide.place.name} · ${far(guide.left)} · ${lasting(guide.seconds)}`,
     choices: [{ label: 'Cancel', key: 'X', pick: () => guide.clear() }],
   })
@@ -193,7 +195,7 @@ async function start() {
   const was = new THREE.Vector3()
   const ahead = new THREE.Vector3()
   const chassis = new THREE.Matrix4()
-  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses, people, sound, air, lights, minimap, pace, timings, net, guide, atlas, rides, jobs, trip, line, stations }
+  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses, people, sound, air, lights, minimap, pace, timings, net, guide, atlas, rides, jobs, trip, line, chat, stations }
   if (import.meta.env.DEV) Object.assign(window, { game: state })
   renderer.setAnimationLoop((now) => {
     pace.frame((now - last) / 1000, ready && state.settled)
@@ -224,6 +226,7 @@ async function start() {
       rides.update(dt)
       jobs.update(dt)
       line.update()
+      chat.update()
     }
     guide.update(dt)
     // Join the roads up, a little each frame, once the whole city is here.

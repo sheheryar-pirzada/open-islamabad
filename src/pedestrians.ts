@@ -7,6 +7,7 @@ import type { Landmark } from './landmark.ts'
 import { GROUPS, type Physics } from './physics.ts'
 import type { Grounds } from './scenery.ts'
 import type { City, Segment } from './tiles.ts'
+import { type Who } from './talk.ts'
 import type { Obstacle } from './traffic.ts'
 import type { World } from './world.ts'
 
@@ -27,6 +28,7 @@ interface Way { to: Stop; length: number; heights: number[] }
 
 interface Place {
   mark: Landmark
+  kind: 'mosque' | 'monument' | 'centaurus' | 'metro'
   /** Metres right and forward of its middle, and how far up to look down from. */
   area: [number, number, number, number]
   above: number
@@ -70,6 +72,18 @@ interface Person extends Figure {
   stop: Stop | null
   route: Way | null
   tick: number
+  /** Who they sound like when spoken to. */
+  role: Who
+  talking: boolean
+}
+
+/** Someone the player can walk up to. */
+export interface Folk {
+  active: boolean
+  talking: boolean
+  fleeing: number
+  role: Who
+  position: THREE.Vector3
 }
 
 /** Something on wheels to look out for. */
@@ -113,18 +127,19 @@ export class Pedestrians {
     this.grounds = grounds
     this.crowd = crowd
     this.group = crowd.group
-    const place = (mark: Landmark, area: Place['area'], above: number, below: number, share: number, linger: number, wait: number): Place =>
-      ({ mark, area, above, below, most: Math.round(most * share), linger, wait, stops: [], tries: null })
+    const place = (mark: Landmark, kind: Place['kind'], area: Place['area'], above: number, below: number, share: number, linger: number, wait: number): Place =>
+      ({ mark, kind, area, above, below, most: Math.round(most * share), linger, wait, stops: [], tries: null })
     this.places = [
-      place(mosque, [-84, 82, -68, 214], 2.4, 2.6, 0.26, 0.4, 16),
-      place(monument, [-30, 30, -36, 104], 3, 6.6, 0.14, 0.45, 18),
-      place(centaurus, [-96, 94, 41, 51], 3, 4, 0.16, 0.35, 12),
-      ...stations.map((it) => place(it, [it.platform[0], it.platform[1], -3.2, 3.2], 2.6, 1, 0.12, 0.85, 45)),
+      place(mosque, 'mosque', [-84, 82, -68, 214], 2.4, 2.6, 0.26, 0.4, 16),
+      place(monument, 'monument', [-30, 30, -36, 104], 3, 6.6, 0.14, 0.45, 18),
+      place(centaurus, 'centaurus', [-96, 94, 41, 51], 3, 4, 0.16, 0.35, 12),
+      ...stations.map((it) => place(it, 'metro', [it.platform[0], it.platform[1], -3.2, 3.2], 2.6, 1, 0.12, 0.85, 45)),
     ]
     for (let i = 0; i < most; i++) {
       this.people.push({
         ...crowd.dress(i), active: false, rest: 0, pace: 1.2, speed: 0, leg: null, along: 0, aside: 0, dodge: null, drift: 0, friend: null, standing: 0, facing: 0,
         waiting: 0, onRoad: false, blocked: false, fleeing: 0, away: new THREE.Vector2(), place: null, stop: null, route: null, tick: i % 12,
+        role: 'anyone', talking: false,
       })
     }
     // Something to bump into, for the few that are closest.
@@ -177,9 +192,45 @@ export class Pedestrians {
       .map(({ position: { x, y, z } }) => ({ x, y, z, radius: 0.4 }))
   }
 
+  /** The closest person near enough to talk to. */
+  near(player: THREE.Vector3, reach = 3.4): Person | null {
+    let best: Person | null = null
+    let nearest = reach
+    for (const it of this.people) {
+      if (!it.active || it.fleeing > 0) continue
+      const away = Math.hypot(it.position.x - player.x, it.position.z - player.z)
+      if (away < nearest && Math.abs(it.position.y - player.y) < 2.2) [best, nearest] = [it, away]
+    }
+    return best
+  }
+
+  /** Keep them standing and looking at the player. */
+  hold(it: Folk, player: THREE.Vector3) {
+    const person = it as Person
+    if (!person.active) return
+    person.talking = true
+    person.standing = 1
+    person.speed = 0
+    person.facing = Math.atan2(person.position.x - player.x, person.position.z - player.z)
+    if (person.friend?.active) {
+      person.friend.standing = Math.max(person.friend.standing, 1)
+      person.friend.facing = Math.atan2(person.friend.position.x - player.x, person.friend.position.z - player.z)
+    }
+  }
+
+  /** Let them go on their way. */
+  release(it: Folk | null) {
+    if (!it) return
+    const person = it as Person
+    person.talking = false
+    if (person.friend) person.friend.standing = Math.min(person.friend.standing, 1.2)
+    person.standing = Math.min(person.standing, 1.2)
+  }
+
   private leave(it: Person, rest: number) {
     it.active = false
     it.rest = rest
+    it.talking = false
     it.friend = it.leg = it.place = it.stop = it.route = null
     it.onRoad = false
   }
@@ -202,6 +253,7 @@ export class Pedestrians {
       this.begin(it, stop.at)
       it.place = place
       it.stop = stop
+      it.role = this.roleOf(it)
       if (chance(place.linger)) this.stand(it, place)
       return true
     }
@@ -228,6 +280,7 @@ export class Pedestrians {
     it.along = along
     it.drift = this.drift(leg)
     it.yaw = heading(leg)
+    it.role = this.roleOf(it)
     // Some go about in twos, and some have stopped to talk.
     const other = chance(0.34) ? this.people.find((p) => !p.active && p !== it) : undefined
     if (other) {
@@ -237,6 +290,7 @@ export class Pedestrians {
       other.yaw = it.yaw
       other.friend = it
       other.pace = it.pace
+      other.role = this.roleOf(other)
       if (chance(0.3)) {
         it.standing = other.standing = between(15, 70)
         it.facing = Math.atan2(it.position.x - other.position.x, it.position.z - other.position.z)
@@ -251,7 +305,7 @@ export class Pedestrians {
   private begin(it: Person, at: THREE.Vector3) {
     Object.assign(it, {
       active: true, pace: between(1.05, 1.55), speed: 0, leg: null, along: 0, aside: 0, dodge: null, drift: 0, friend: null, standing: 0,
-      waiting: 0, onRoad: false, blocked: false, fleeing: 0, place: null, stop: null, route: null,
+      waiting: 0, onRoad: false, blocked: false, fleeing: 0, place: null, stop: null, route: null, talking: false, role: 'anyone',
     })
     it.position.copy(at)
     it.yaw = it.facing = Math.random() * Math.PI * 2
@@ -427,12 +481,40 @@ export class Pedestrians {
     it.facing = Math.random() * Math.PI * 2
   }
 
+  /** Who they sound like, from where they are and how they are dressed. */
+  private roleOf(it: Person): Who {
+    const woman = it.outfit.startsWith('woman')
+    const { x, z } = it.position
+    if (it.place?.kind === 'metro') return chance(0.72) ? 'metro' : woman ? 'anyone' : 'student'
+    if (it.place?.kind === 'mosque' || it.place?.kind === 'monument') return chance(0.28) ? 'visitor' : 'anyone'
+    if (it.place?.kind === 'centaurus') return chance(0.34) ? 'shop' : chance(0.4) ? 'student' : 'anyone'
+    if (this.world.ground(x, z) > 680) return chance(0.62) ? 'hiker' : 'visitor'
+    if (this.city.tileAt(x, z)?.commercial(x, z)) {
+      const roll = Math.random()
+      if (roll < 0.18) return 'shop'
+      if (roll < 0.32) return 'chai'
+      if (roll < 0.48) return woman ? 'anyone' : 'office'
+      if (roll < 0.62) return 'student'
+    }
+    if (woman) return chance(0.38) ? 'auntie' : chance(0.12) ? 'visitor' : 'anyone'
+    if (/shirt|tshirt|kurta/.test(it.outfit)) {
+      if (chance(0.28)) return 'student'
+      if (chance(0.22)) return 'office'
+    }
+    if (/waistcoat|shawl/.test(it.outfit) && chance(0.45)) return 'uncle'
+    if (chance(0.08)) return 'taxi'
+    if (chance(0.08)) return 'driver'
+    if (chance(0.1)) return 'uncle'
+    return 'anyone'
+  }
+
   // --- moving --------------------------------------------------------------------------------------
 
   private move(it: Person, player: THREE.Vector3, onFoot: boolean, cars: Vehicle[], driving: Vehicle | null, rain: number, dt: number) {
     const { position: p } = it
     if (driving) this.beware(it, driving)
     if (it.fleeing > 0) {
+      it.talking = false
       it.fleeing -= dt
       it.speed = 4.4
       this.face(it, Math.atan2(-it.away.x, -it.away.y), 14, dt)
@@ -440,6 +522,20 @@ export class Pedestrians {
         p.x += it.away.x * it.speed * dt
         p.z += it.away.y * it.speed * dt
       }
+      this.finish(it, dt)
+      return
+    }
+    if (it.talking) {
+      it.standing = 1
+      it.speed = 0
+      this.face(it, it.facing, 6, dt)
+      this.finish(it, dt)
+      return
+    }
+    if (it.friend?.talking) {
+      it.standing = Math.max(it.standing, 1)
+      it.speed = 0
+      this.face(it, it.facing, 5, dt)
       this.finish(it, dt)
       return
     }
