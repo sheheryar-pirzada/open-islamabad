@@ -1,5 +1,7 @@
 # Open Islamabad
 
+**[Play it in your browser](https://open-islamabad.pages.dev)** (a first visit downloads about 42 MB)
+
 Explore Islamabad in the browser: on foot, at the wheel, in a taxi, on the Metro Bus, under a paraglider or as a drone. The streets, buildings and hills are laid out from open map data. Faisal Mosque, the Pakistan Monument, the Centaurus and the Metro stations are modelled by hand.
 
 Made with Three.js, TypeScript, Vite, Rapier and Blender.
