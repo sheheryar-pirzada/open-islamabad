@@ -147,6 +147,12 @@ export class Atmosphere {
     this.rain.update(dt, camera, open ? air.rain : 0, air.snow, air.windX, air.windZ)
   }
 
+  /** The time of day, from 0 to 24. */
+  get hour(): number {
+    const { hour, minute } = localTime(new Date(this.clock))
+    return hour + minute / 60
+  }
+
   /** Metres a second. */
   get wind() {
     return Math.hypot(this.air.windX, this.air.windZ)

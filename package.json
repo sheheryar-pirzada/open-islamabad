@@ -19,7 +19,8 @@
     "school": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_school.py && gltf-transform weld public/models/imcb-f73.glb public/models/imcb-f73.glb && gltf-transform quantize public/models/imcb-f73.glb public/models/imcb-f73.glb --quantize-position 16",
     "metro": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_metro.py && for f in public/models/metro-*.glb; do gltf-transform weld $f $f && gltf-transform quantize $f $f --quantize-position 16 || exit 1; done",
     "bus": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_bus.py && gltf-transform weld public/models/metro-bus.glb public/models/metro-bus.glb && gltf-transform quantize public/models/metro-bus.glb public/models/metro-bus.glb",
-    "person": "uv run tools/fetch_person.py && /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_person.py && node tools/pack_person.mjs",
+    "person": "uv run tools/fetch_person.py && /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_person.py && node tools/pack_person.mjs && npm run crowd",
+    "crowd": "node tools/build_crowd.mjs",
     "route": "uv run tools/build_route.py"
   },
   "devDependencies": {

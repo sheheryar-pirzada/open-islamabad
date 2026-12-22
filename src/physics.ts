@@ -16,6 +16,7 @@ export const GROUPS = {
   walker: groups(WALKER, SOLID | CAR | THIN),
   car: groups(CAR, SOLID | WALKER | BARRIER | THIN),
   barrier: groups(BARRIER, CAR), // stops cars, and nothing else
+  person: groups(THIN, WALKER), // others on foot. Cars never touch them.
   thin: groups(THIN, WALKER | CAR), // trunks and garden walls, which the camera ignores
   wheels: groups(CAR, SOLID),
   probe: groups(PROBE, SOLID),

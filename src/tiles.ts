@@ -465,6 +465,11 @@ export class Tile {
     return lookOf(x, z, (w * d) / 100, h / 10, this.within(COMMERCIAL, this.x + x / 10, this.z + z / 10))
   }
 
+  /** Whether a world position is among shops and offices. */
+  commercial(x: number, z: number): boolean {
+    return this.within(COMMERCIAL, x, z)
+  }
+
   private within(kind: number, x: number, z: number): boolean {
     const px = (x - this.x) * 10
     const pz = (z - this.z) * 10
@@ -748,12 +753,12 @@ export class City {
     return this.cellAt(x, z)?.segments ?? []
   }
 
-  /** Whether a position is on the surface of a road or a path, away from its edges. */
-  carriageway(x: number, z: number): boolean {
+  /** Whether a position is on the surface of a road, or of a path if `kinds` allows, away from its edges. */
+  carriageway(x: number, z: number, kinds = 3): boolean {
     // A wide road can reach into a cell that its middle never enters.
     const cells = new Set([[-7, -7], [7, -7], [-7, 7], [7, 7]].map(([dx, dz]) => this.cellAt(x + dx, z + dz)))
     for (const cell of cells) {
-      if (cell?.segments.some((s) => s.kind < 4 && !s.under && !s.raised &&
+      if (cell?.segments.some((s) => s.kind <= kinds && !s.under && !s.raised &&
         nearest(x, z, s.ax, s.az, s.bx, s.bz).distance < s.width / 2 - (s.kind < 3 ? 0.05 : -0.3))) return true
     }
     return false

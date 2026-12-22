@@ -22,6 +22,7 @@ import { Monument } from './monument.ts'
 import { Mosque } from './mosque.ts'
 import { Pace } from './pace.ts'
 import { Picture } from './picture.ts'
+import { Pedestrians, type Vehicle } from './pedestrians.ts'
 import { Physics } from './physics.ts'
 import { Player } from './player.ts'
 import { School } from './school.ts'
@@ -72,6 +73,7 @@ async function start() {
   for (const model of [...landmarks.children, ...tunnels.children]) physics.addModel(model)
   for (const { steps } of modelled) physics.addBarrier(steps.centre, steps.half, steps.angle)
   const traffic = await Traffic.create(world, city, physics, (x, z) => !grounds.contains(x, z))
+  const people = await Pedestrians.load(world, city, physics, dressing, grounds, { mosque, monument, centaurus, stations })
   const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds, traffic.shapes)
   welcome.attach({
     wear: (look) => player.wear(look),
@@ -87,7 +89,7 @@ async function start() {
   })
   player.onCar = (at) => traffic.clear(at)
   const kites = new Kites(world)
-  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, tunnels, player.group, kites.mesh, dressing.group, grass.mesh, traffic.group, buses.group)
+  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, tunnels, player.group, kites.mesh, dressing.group, grass.mesh, traffic.group, buses.group, people.group)
   const saved = store.load()
   // ?time=night and ?weather=65 (a WMO weather code) show a particular sky.
   const asked = new URLSearchParams(location.search)
@@ -148,7 +150,7 @@ async function start() {
   const was = new THREE.Vector3()
   const ahead = new THREE.Vector3()
   const chassis = new THREE.Matrix4()
-  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses, sound, air, lights, pace, timings }
+  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses, people, sound, air, lights, pace, timings }
   if (import.meta.env.DEV) Object.assign(window, { game: state })
   renderer.setAnimationLoop((now) => {
     pace.frame((now - last) / 1000, ready && state.settled)
@@ -167,7 +169,11 @@ async function start() {
     detail.update(ahead.add(player.position), player.altitude, dt, 3)
     benches.update(camera.position)
     if (ready) {
-      const inTheWay = player.inTheWay()
+      const cars: Vehicle[] = traffic.taxis.filter((it) => it.active).map(({ position, yaw, speed, kind }) => ({ position, yaw, speed, wide: kind.wide, long: kind.long }))
+      const own = player.mode === 'drive' ? { position: player.car.position, yaw: player.car.yaw, speed: player.car.speed, wide: SALOON.wide, long: SALOON.long } : null
+      if (own) cars.push(own)
+      people.update(camera, player.position, player.mode === 'walk', cars, own, air.hour, air.wet, dt)
+      const inTheWay = [...player.inTheWay(), ...people.inTheWay()]
       buses.update(camera.position, player.position, inTheWay, traffic.taxis, dt)
       traffic.update(camera.position, player.position, [...inTheWay, ...buses.inTheWay(player.position)], dt)
     }

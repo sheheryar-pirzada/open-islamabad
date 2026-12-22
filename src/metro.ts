@@ -29,6 +29,8 @@ const SITES: Site[] = [
 export class MetroStation extends Landmark {
   /** The platform, which cars keep off. */
   steps: { centre: THREE.Vector3; half: THREE.Vector3; angle: number }
+  /** How far left and right people wait on it. */
+  platform: [number, number]
   private site: Site
 
   static load(world: World, anisotropy: number): Promise<MetroStation[]> {
@@ -51,6 +53,7 @@ export class MetroStation extends Landmark {
       mirror(material, 1, 1, 0.16)
     })
     this.site = site
+    this.platform = [middle - half + 14, middle + half - 14]
     // Its foot is just below the street, so that cars can pass under a station on a bridge.
     this.steps = { centre: this.place(middle, 0, 10.4), half: new THREE.Vector3(half, 12, 3.6), angle: this.group.rotation.y }
   }
