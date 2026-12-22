@@ -36,6 +36,7 @@ from scipy import ndimage
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA, OUT = ROOT / "data", ROOT / "public" / "map"
+ROUTE = ROOT / "public" / "routes" / "red-line.json"
 
 LAT0, LON0 = 33.70, 73.06
 _p = math.radians(LAT0)
@@ -52,14 +53,15 @@ HX, HZ = 45000.0, 33000.0  # half extents of the horizon grid
 WEST, EAST = LON0 + X0 / M_LON, LON0 - X0 / M_LON
 NORTH, SOUTH = LAT0 - Z0 / M_LAT, LAT0 + Z0 / M_LAT
 
-ROADS = {  # class, width in metres (one carriageway)
-    "motorway": (0, 12), "trunk": (0, 11), "primary": (0, 10.5),
+ROADS = {  # class, width in metres (one carriageway). Main roads go by their lanes instead: see lanes_of
+    "motorway": (0, 10.5), "trunk": (0, 10.5), "primary": (0, 7.2),
     "motorway_link": (1, 6), "trunk_link": (1, 6), "primary_link": (1, 6),
-    "secondary": (1, 9.5), "secondary_link": (1, 6), "tertiary": (1, 8), "tertiary_link": (1, 5.5),
+    "secondary": (1, 7.2), "secondary_link": (1, 6), "tertiary": (1, 7.2), "tertiary_link": (1, 5.5),
     "busway": (1, 7), "unclassified": (2, 6), "residential": (2, 6), "living_street": (2, 5),
     "service": (2, 4), "road": (2, 6), "pedestrian": (3, 4), "track": (3, 3), "footway": (3, 2),
     "path": (3, 1.5), "steps": (3, 2), "cycleway": (3, 2.5),
 }
+LANE_WIDTHS = {1: 5, 2: 7.2, 3: 10.5, 4: 14, 5: 17.5, 6: 21}  # 7 m is the busway's alone, which the game knows it by
 RAIL, WATERWAY = 4, 5
 WATERWAYS = {"river": 14, "canal": 8, "stream": 4, "drain": 3}
 AREAS = {
@@ -171,7 +173,40 @@ def tagged_height(t):
     return h if h and 1 < h < 400 else math.nan
 
 
+def one_way(t):
+    return t.get("oneway") in ("yes", "-1") or t.get("junction") == "roundabout" or t.get("highway") == "motorway"
+
+
+def tagged_lanes(t):
+    lanes = int(number(t.get("lanes")) or 0)
+    # A single lane both ways is a slip of the mapper's on roads this big.
+    return lanes if lanes in LANE_WIDTHS and (lanes > 1 or one_way(t)) else None
+
+
+def usual_lanes(path):
+    """How many lanes most of each named road is tagged with, for the stretches that are not."""
+    found = defaultdict(lambda: defaultdict(float))
+    for o in osmium.FileProcessor(str(path), osmium.osm.NODE | osmium.osm.WAY).with_locations():
+        if not o.is_way() or ROADS.get(o.tags.get("highway"), (9,))[0] > 1 or not o.tags.get("name"):
+            continue
+        lanes, pts = tagged_lanes(o.tags), [(n.lon, n.lat) for n in o.nodes if n.location.valid()]
+        if lanes and len(pts) > 1:
+            found[o.tags["name"], one_way(o.tags)][lanes] += shapely.LineString(project(pts)).length
+    return {road: max(lengths, key=lengths.get) for road, lengths in found.items()}
+
+
+def lanes_of(t, usual):
+    """Lanes of a main road, or None to go by its class. Links differ from the road they are named after."""
+    lanes = tagged_lanes(t)
+    if not lanes and not t["highway"].endswith("_link"):
+        lanes = usual.get((t.get("name"), one_way(t)))
+        if not lanes and t["highway"] == "trunk" and not one_way(t):
+            lanes = 2
+    return lanes
+
+
 def read_osm(path):
+    usual = usual_lanes(path)
     lines, areas, buildings, places, landmarks, avenue = [], [], [], [], {}, []
     sunk, bridges = [], []  # where they are in `lines`
     for o in osmium.FileProcessor(str(path)).with_locations().with_areas():
@@ -184,9 +219,8 @@ def read_osm(path):
         elif o.is_way():
             style = ROADS.get(t.get("highway"))
             if style and t.get("area") != "yes":
-                lanes = number(t.get("lanes"))
-                width = max(style[1], lanes * 3.4) if lanes and lanes < 8 and style[0] < 2 else style[1]
-                style = (style[0], width)
+                lanes = lanes_of(t, usual) if style[0] < 2 and t["highway"] != "busway" else None
+                style = (style[0], LANE_WIDTHS[lanes] if lanes else style[1])
             elif t.get("railway") == "rail":
                 style = (RAIL, 3)
             elif t.get("waterway") in WATERWAYS:
@@ -272,6 +306,27 @@ def cut_underpass(lines, sunk, bridges):
         "roads": [{"from": round(p, 2), "to": round(q, 2), "width": width} for p, q in offsets],
     }
     return info, box(half + 1, s0, s1)
+
+
+def clear_lanes(polys, heights):
+    """Trim buildings back from where the metro buses run, as traced by build_route.py. Most are stations between the lanes."""
+    if not ROUTE.exists():
+        return polys, heights
+    points = json.loads(ROUTE.read_text())["points"]
+    track = shapely.LineString([*points, points[0]])
+    lanes = track.buffer(2.6)
+    hit = shapely.intersects(polys, lanes)
+    left, high = [], []
+    for poly, height in zip(shapely.difference(polys[hit], lanes), heights[hit]):
+        for part in shapely.get_parts(poly):
+            if part.geom_type != "Polygon" or part.buffer(-1).area < 20:  # just a sliver
+                continue
+            # It may be drawn as the box round it, so that has to be out of the way too.
+            if not shapely.oriented_envelope(part).intersects(track):
+                left.append(part)
+                high.append(height)
+    log(f"{hit.sum()} buildings on the bus lanes, trimmed to {len(left)}")
+    return np.concatenate([polys[~hit], np.array(left, object)]), np.concatenate([heights[~hit], high])
 
 
 # --- Microsoft footprints ----------------------------------------------------
@@ -465,6 +520,7 @@ def main():
         hit = shapely.intersects(polys, trench)
         polys, heights = polys[~hit], heights[~hit]
         log(f"{UNDERPASS}: under {len(underpass['covers'])} bridges, {hit.sum()} buildings cleared")
+        polys, heights = clear_lanes(polys, heights)
 
         line_job = pool.apply_async(pack_features, (lines, False))
         area_job = pool.apply_async(pack_features, (areas, True))

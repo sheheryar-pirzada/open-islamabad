@@ -16,12 +16,14 @@ interface Site {
   middle: number
   /** How far beyond them the grounds go. */
   beyond: number
+  /** How much the bus lanes climb for each metre to the right, as in tools/build_metro.py. */
+  fall: number
 }
 
 const SITES: Site[] = [
-  { model: 'metro-pims', name: 'PIMS Metro Bus Station', facing: new THREE.Vector2(0.5257, 0.8507), street: 555.74, half: 70, middle: 0, beyond: 6 },
-  { model: 'metro-7th-avenue', name: 'Metro Bus Terminal 7th Avenue', facing: new THREE.Vector2(0.5232, 0.8522), street: 568.1, half: 75, middle: 7, beyond: 22 },
-  { model: 'metro-stock-exchange', name: 'Metro Bus Terminal Stock Exchange', facing: new THREE.Vector2(0.5308, 0.8475), street: 558.48, half: 66, middle: 1, beyond: 6 },
+  { model: 'metro-pims', name: 'PIMS Metro Bus Station', facing: new THREE.Vector2(0.5257, 0.8507), street: 555.74, half: 70, middle: 0, beyond: 6, fall: -0.0143 },
+  { model: 'metro-7th-avenue', name: 'Metro Bus Terminal 7th Avenue', facing: new THREE.Vector2(0.5232, 0.8522), street: 568.1, half: 75, middle: 7, beyond: 22, fall: -0.0181 },
+  { model: 'metro-stock-exchange', name: 'Metro Bus Terminal Stock Exchange', facing: new THREE.Vector2(0.5308, 0.8475), street: 558.48, half: 66, middle: 1, beyond: 6, fall: 0.0096 },
 ]
 
 export class MetroStation extends Landmark {
@@ -57,6 +59,17 @@ export class MetroStation extends Landmark {
   contains(x: number, z: number): boolean {
     const [right, forward] = this.local(x, z)
     return Math.abs(right - this.site.middle) < this.site.half + this.site.beyond && Math.abs(forward) < 8.3
+  }
+
+  /** Where a bus passing (x, z) should be: alongside the platform, and level with it. `pull` and `lift`
+   * go from 0 to 1 as that starts to matter. Null if the station is nowhere near. */
+  lane(x: number, z: number): { x: number; y: number; z: number; pull: number; lift: number } | null {
+    const [right, forward] = this.local(x, z)
+    const past = Math.abs(right - this.site.middle) - this.site.half
+    if (past > 45 || Math.abs(forward) > 14) return null
+    const beside = this.place(right, Math.sign(forward) * THREE.MathUtils.clamp(Math.abs(forward), 5.1, 5.5), 0)
+    const { smoothstep } = THREE.MathUtils
+    return { x: beside.x, y: beside.y + this.site.fall * right, z: beside.z, pull: 1 - smoothstep(past, 5, 45), lift: 1 - smoothstep(past, 6, 22) }
   }
 
   roofed(x: number, z: number): boolean {

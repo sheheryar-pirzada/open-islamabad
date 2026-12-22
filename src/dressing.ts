@@ -265,17 +265,26 @@ export class Dressing {
         tree -= length
         if (!lit) continue
         for (; light < length; light += 34) {
-          // On the left, which is the kerb side in Pakistan.
-          const off = width / 2 + 1
-          const [x, z] = [ax + ux * light + uz * off, az + uz * light - ux * off]
-          const plot = plotAt(x, z)
-          if (!plot || read(x, z).built || this.avoid(x, z)) continue
-          plot.parts[9].add(x, this.world.ground(x, z), z, Math.atan2(-uz, ux), 1, 1, 1, WHITE)
-          plot.solids.push({ x, z, w: 0.12, d: 0, angle: 0, base: this.world.ground(x, z) - 0.3, height: 5 })
+          // On the left, which is the kerb side in Pakistan, or else the right. Neither will do where other roads run alongside.
+          for (const side of [1, -1]) {
+            const off = side * (width / 2 + 1)
+            const [x, z] = [ax + ux * light + uz * off, az + uz * light - ux * off]
+            if (read(x, z).built || this.avoid(x, z) || this.onRoad(x, z)) continue
+            const plot = plotAt(x, z)
+            if (!plot) break
+            plot.parts[9].add(x, this.world.ground(x, z), z, Math.atan2(-uz * side, ux * side), 1, 1, 1, WHITE)
+            plot.solids.push({ x, z, w: 0.12, d: 0, angle: 0, base: this.world.ground(x, z) - 0.3, height: 5 })
+            break
+          }
         }
         light -= length
       }
     }
+  }
+
+  /** Whether the foot of a lamp would be on a road or path, or right at its edge. */
+  private onRoad(x: number, z: number): boolean {
+    return [[0, 0], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]].some(([dx, dz]) => this.city.carriageway(x + dx, z + dz))
   }
 
   /** Raised kerbs, left out at junctions and across drives. */

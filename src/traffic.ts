@@ -17,6 +17,7 @@ const CLOSE_UP = 75 // metres within which the full model is drawn
 const SOLID = 60
 const CEILING = 900 // too high up to see them
 const PACE = [16, 12.5, 8.5] // metres a second on each kind of road
+const BUSWAY = 7 // metres wide, which no other road of its kind is
 
 /** A model, with its axles, half the track, the wheels, and half its length and width, all in metres. */
 interface Kind {
@@ -231,6 +232,7 @@ export class Traffic {
 
   /** Whether a stretch is clear of buildings, which now and then stand on a mapped road. */
   private usable(segment: Segment): boolean {
+    if (segment.kind === 1 && segment.width === BUSWAY) return false
     if (segment.under) return true
     let open = this.open.get(segment)
     if (open === undefined) {

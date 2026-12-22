@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import './style.css'
 import { Benches } from './benches.ts'
+import { Buses } from './buses.ts'
 import { Centaurus } from './centaurus.ts'
 import { Detail } from './detail.ts'
 import { Dressing } from './dressing.ts'
@@ -48,7 +49,8 @@ async function start() {
     contains: (x, z) => modelled.some((it) => it.contains(x, z)),
     roofed: (x, z) => modelled.some((it) => it.roofed(x, z)),
   }
-  const dressing = new Dressing(world, city, kit.shapes, kit.material, grounds.contains)
+  const buses = await Buses.load(world, physics, stations)
+  const dressing = new Dressing(world, city, kit.shapes, kit.material, (x, z) => grounds.contains(x, z) || buses.passes(x, z))
   physics.dressing = detail.dressing = dressing
   const grass = new Grass(world)
   const tunnels = new THREE.Group().add(...world.underpasses.map((underpass) => makeTunnel(world, city, underpass)))
@@ -57,7 +59,7 @@ async function start() {
   const traffic = await Traffic.create(world, city, physics, (x, z) => !grounds.contains(x, z))
   const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds)
   const kites = new Kites(world)
-  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, tunnels, player.group, kites.mesh, dressing.group, grass.mesh, traffic.group)
+  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, tunnels, player.group, kites.mesh, dressing.group, grass.mesh, traffic.group, buses.group)
   const saved = store.load()
   const hud = new Hud(world, drone, player, saved.prefs, (prefs) => store.savePrefs(prefs))
 
@@ -99,7 +101,7 @@ async function start() {
   let ready = false
   const was = new THREE.Vector3()
   const ahead = new THREE.Vector3()
-  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic }
+  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses }
   if (import.meta.env.DEV) Object.assign(window, { game: state })
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(Math.max(now - last, 0) / 1000, 0.1)
@@ -115,7 +117,11 @@ async function start() {
     if (ahead.length() > 70) ahead.setLength(ahead.length() > 2000 ? 0 : 70)
     detail.update(ahead.add(player.position), player.altitude, dt, 3)
     benches.update(camera.position)
-    if (ready) traffic.update(camera.position, player.position, player.inTheWay(), dt)
+    if (ready) {
+      const inTheWay = player.inTheWay()
+      buses.update(camera.position, player.position, inTheWay, traffic.taxis, dt)
+      traffic.update(camera.position, player.position, [...inTheWay, ...buses.inTheWay(player.position)], dt)
+    }
     grass.update(camera.position)
     if (!ready && city.loaded >= 40) {
       ready = true
