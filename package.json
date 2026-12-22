@@ -8,7 +8,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "data": "uv run tools/fetch_data.py",
-    "map": "uv run tools/build_map.py"
+    "map": "uv run tools/build_map.py",
+    "weather": "uv run tools/fetch_weather.py"
   },
   "devDependencies": {
     "@gltf-transform/cli": "^4.5.1",
