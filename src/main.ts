@@ -20,6 +20,8 @@ import { MetroStation } from './metro.ts'
 import { RIDE } from './models.ts'
 import { Monument } from './monument.ts'
 import { Mosque } from './mosque.ts'
+import { Pace } from './pace.ts'
+import { Picture } from './picture.ts'
 import { Physics } from './physics.ts'
 import { Player } from './player.ts'
 import { School } from './school.ts'
@@ -38,6 +40,9 @@ async function start() {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.shadowMap.enabled = true
+
+  // Phones draw straight to the screen.
+  const picture = matchMedia('(pointer: coarse)').matches ? null : new Picture()
 
   const world = await World.load()
   const scene = new THREE.Scene()
@@ -80,6 +85,7 @@ async function start() {
       player.go('walk')
     },
   })
+  player.onCar = (at) => traffic.clear(at)
   const kites = new Kites(world)
   scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, tunnels, player.group, kites.mesh, dressing.group, grass.mesh, traffic.group, buses.group)
   const saved = store.load()
@@ -88,6 +94,7 @@ async function start() {
   const time = TIME_CHOICES.find((it) => it === asked.get('time')) ?? saved.prefs.time
   const air = new Atmosphere(fog, light, time, asked.has('weather') ? Number(asked.get('weather')) : null,
     (time) => store.savePrefs({ ...store.load().prefs, time }))
+  air.finished = picture !== null
   const lights = new Headlights()
   scene.add(air.rain.mesh, lights.group)
   const sound = new Soundscape(saved.prefs.muted, (muted) => store.savePrefs({ ...store.load().prefs, muted }))
@@ -125,11 +132,13 @@ async function start() {
   })
 
   const resize = () => {
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75))
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75) * pace.scale)
     renderer.setSize(innerWidth, innerHeight, false)
+    picture?.resize(renderer.domElement.width, renderer.domElement.height)
     camera.aspect = innerWidth / innerHeight
     camera.updateProjectionMatrix()
   }
+  const pace = new Pace(resize)
   addEventListener('resize', resize)
   resize()
 
@@ -139,9 +148,10 @@ async function start() {
   const was = new THREE.Vector3()
   const ahead = new THREE.Vector3()
   const chassis = new THREE.Matrix4()
-  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses, sound, air, lights, timings }
+  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses, sound, air, lights, pace, timings }
   if (import.meta.env.DEV) Object.assign(window, { game: state })
   renderer.setAnimationLoop((now) => {
+    pace.frame((now - last) / 1000, ready && state.settled)
     const dt = Math.min(Math.max(now - last, 0) / 1000, 0.1)
     last = now
     was.copy(player.position)
@@ -192,7 +202,8 @@ async function start() {
       hud.updateText(air.text)
       remember()
     }
-    renderer.render(scene, camera)
+    if (picture) picture.render(renderer, scene, camera, fog.density)
+    else renderer.render(scene, camera)
     state.frames++
   })
 }

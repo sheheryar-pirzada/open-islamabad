@@ -1,6 +1,6 @@
 /** The time of day and the weather over the city: light, haze, clouds, rain and wind. */
 import * as THREE from 'three'
-import { DAY, GLINT, HAZE, LAMPS, SUN, ZENITH } from './daylight.ts'
+import { DAY, GLINT, HAZE, LAMPS, SUN, TIME, WET, WIND, ZENITH } from './daylight.ts'
 import { Rain } from './rain.ts'
 import { skyUniforms, type Light } from './scenery.ts'
 import type { TimeChoice } from './store.ts'
@@ -61,6 +61,8 @@ function airOf(now: WeatherNow | null): Air {
 export class Atmosphere {
   readonly rain = new Rain()
   choice: TimeChoice
+  /** Whether the whole picture is toned at the end, fog and all, and not surface by surface. */
+  finished = false
   /** What the clock over the city says, which sweeps along when another time is chosen. */
   private clock: number
   private target = 0
@@ -131,8 +133,14 @@ export class Atmosphere {
       // Haze is judged by how much there is of it, not by the distance.
       air[key] = key === 'visibility' ? 1 / lerp(1 / air[key], 1 / aim[key], ease) : lerp(air[key], aim[key], ease)
     }
+    const first = !this.settled
     this.settled ||= this.report !== null
     this.shine()
+    WIND.set(air.windX, air.windZ)
+    TIME.value = (TIME.value + dt) % 3600
+    // Soaked within half a minute, and dry again a couple of minutes after.
+    const soak = clamp(this.wet * 1.6, 0, 1)
+    WET.value += (soak - WET.value) * (first ? 1 : 1 - Math.exp(-dt / (soak > WET.value ? 12 : 60)))
     const { drift } = skyUniforms
     drift.value.x += air.windX * dt * 0.0012
     drift.value.y += air.windZ * dt * 0.0012
@@ -229,7 +237,8 @@ export class Atmosphere {
     skyUniforms.bright.value.copy(HAZE).multiplyScalar(lerp(1.15, 0.78, dull)).add(TINT.copy(GLINT).multiplyScalar(0.28))
     skyUniforms.shade.value.copy(HAZE).lerp(ZENITH, 0.35).multiplyScalar(lerp(0.82, 0.55, dull))
 
-    filmic(fog.color.copy(HAZE))
+    fog.color.copy(HAZE)
+    if (!this.finished) filmic(fog.color)
     fog.density = clamp(1.2 / air.visibility, 0.000038, 0.006)
     DAY.value = lerp(0.05, 1, day) * (1 - 0.3 * dull)
     LAMPS.value = 1 - smoothstep(height, -5, 2)

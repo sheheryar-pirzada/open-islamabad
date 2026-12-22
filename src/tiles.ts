@@ -1,8 +1,9 @@
 /** The city, in square tiles whose detail depends on distance from the camera. */
 import * as THREE from 'three'
+import { REFLECT, TIME, WET, WIND } from './daylight.ts'
 import { GROUND_FRAGMENT, GROUND_PARS } from './detail.ts'
 import { lookOf, type Look, wallMaterial } from './facade.ts'
-import { FAR_GRAVEL, FAR_PAVING, FAR_VERGE, groundUniforms, roadside } from './ground.ts'
+import { FAR_GRAVEL, FAR_PAVING, FAR_VERGE, groundUniforms, RELIEF_FRAGMENT, roadside, SHINE_FRAGMENT } from './ground.ts'
 import { timed } from './timing.ts'
 import { trenchShader, type Underpass } from './underpass.ts'
 import { fetchBuffer, World } from './world.ts'
@@ -133,17 +134,20 @@ export function groundMaterial(trenches: Underpass[]): THREE.MeshLambertMaterial
   material.customProgramCacheKey = () => `ground ${trenches.map(({ info }) => info.name).join()}`
   material.onBeforeCompile = (shader) => {
     // Paint sits over the natural ground colour, and close-up detail over that.
-    Object.assign(shader.uniforms, groundUniforms)
+    Object.assign(shader.uniforms, groundUniforms, REFLECT, { wet: WET, seconds: TIME, breeze: { value: WIND } })
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 groundAt;')
+      .replace('#include <common>', '#include <common>\nvarying vec2 groundAt; varying float groundY;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        groundAt = ( modelMatrix * vec4( position, 1.0 ) ).xz;`)
+        vec3 standing = ( modelMatrix * vec4( position, 1.0 ) ).xyz;
+        groundAt = standing.xz; groundY = standing.y;`)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${GROUND_PARS}\n${trenches.length ? trenchShader(trenches) : ''}`)
       .replace('#include <map_fragment>', trenches.length ? `
         vec3 slab = inverseTransformDirection( normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) ), viewMatrix );
         if ( inTrench( groundAt, abs( slab.y ) < 0.5 ) ) discard;` : '')
       .replace('#include <color_fragment>', GROUND_FRAGMENT)
+      .replace('#include <normal_fragment_maps>', RELIEF_FRAGMENT)
+      .replace('#include <opaque_fragment>', SHINE_FRAGMENT)
   }
   return material
 }

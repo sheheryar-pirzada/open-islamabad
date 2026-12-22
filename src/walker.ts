@@ -11,6 +11,8 @@ const MIDDLE = HALF + RADIUS + 0.02 // feet to centre
 const WALK = 2.2
 const RUN = 7
 const JUMP = 4.8
+const STEEPEST = Math.cos(THREE.MathUtils.degToRad(50))
+const DOWN = new THREE.Vector3(0, -1, 0)
 
 export class Walker {
   person = new Person()
@@ -29,6 +31,8 @@ export class Walker {
   private now = new THREE.Vector3()
   private air = 0
   private jump = 0
+  /** What a slope leaves of the usual pace. */
+  private effort = 1
 
   constructor(physics: Physics, map: World, city: City) {
     this.physics = physics
@@ -75,7 +79,17 @@ export class Walker {
     const wish = new THREE.Vector3(x, 0, -y)
     if (wish.lengthSq() > 1) wish.normalize()
     const moving = wish.lengthSq() > 0.01
-    wish.multiplyScalar(run ? RUN : WALK).applyAxisAngle(THREE.Object3D.DEFAULT_UP, heading)
+    wish.applyAxisAngle(THREE.Object3D.DEFAULT_UP, heading)
+    // The slope underfoot, whether hillside, ramp or roof.
+    const under = this.grounded ? this.physics.ray(this.now.clone().setY(this.now.y + 0.5), DOWN, 1.2) : null
+    const floor = under && under.normal.y > STEEPEST ? under.normal : null
+    if (moving && floor) {
+      // Climbing is slow, and so is picking a way down where it is steep.
+      const grade = -(floor.x * wish.x + floor.z * wish.z) / floor.y
+      const pace = grade > 0 ? 1 / (1 + 1.1 * grade) : 1 - 0.5 * Math.min(1, Math.max(0, -grade - 0.3))
+      this.effort += (pace - this.effort) * (1 - Math.exp(-STEP * 6))
+    }
+    wish.multiplyScalar((run ? RUN : WALK) * this.effort)
     const grip = 1 - Math.exp(-STEP * (this.grounded ? 10 : 1.5))
     this.velocity.x += (wish.x - this.velocity.x) * grip
     this.velocity.z += (wish.z - this.velocity.z) * grip
@@ -97,12 +111,21 @@ export class Walker {
     this.last.copy(this.now)
     const { x: px, z: pz } = this.now
     const step = this.velocity.clone().multiplyScalar(STEP)
+    // Go along the slope rather than into it, which would be taken for a wall.
+    if (floor && this.velocity.y <= 0) step.y = -(floor.x * step.x + floor.z * step.z) / floor.y - 0.002
     if (this.city.wet(px + step.x * 8, pz)) step.x = this.velocity.x = 0
     if (this.city.wet(px, pz + step.z * 8)) step.z = this.velocity.z = 0
     this.move()
     this.controller.computeColliderMovement(this.collider, step, undefined, GROUPS.walker)
     const done = this.controller.computedMovement()
+    const falling = this.grounded ? 0 : -this.velocity.y
     this.grounded = this.controller.computedGrounded()
+    // A heavy landing takes the run out of the legs.
+    if (this.grounded && falling > 6) {
+      const keep = Math.max(0.15, 1 - (falling - 6) / 9)
+      this.velocity.x *= keep
+      this.velocity.z *= keep
+    }
     this.now.add(done)
     // Running into a wall loses speed. A slope only shortens the step a little, and does not.
     if (Math.hypot(done.x, done.z) < Math.hypot(step.x, step.z) * 0.6) {

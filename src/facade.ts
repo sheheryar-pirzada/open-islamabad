@@ -1,6 +1,6 @@
 /** What the walls and roofs of ordinary buildings look like. Drawn in the shader, so all of them can have it. */
 import * as THREE from 'three'
-import { LAMPS } from './daylight.ts'
+import { LAMPS, REFLECT, REFLECT_PARS } from './daylight.ts'
 
 export const HOUSE = 0
 export const FLATS = 1
@@ -43,7 +43,7 @@ export function wallMaterial(boxes: boolean): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial({ vertexColors: !boxes })
   material.customProgramCacheKey = () => `walls-${boxes}`
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.lamps = LAMPS
+    Object.assign(shader.uniforms, REFLECT, { lamps: LAMPS })
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
         attribute vec4 look; ${boxes ? '' : 'attribute vec3 wall;'}
@@ -65,13 +65,28 @@ export function wallMaterial(boxes: boolean): THREE.MeshLambertMaterial {
       .replace('#include <color_fragment>', `#include <color_fragment>
         diffuseColor.rgb = onLook.z > 0.5 ? roof( diffuseColor.rgb, length( vViewPosition ) ) : facade( diffuseColor.rgb );`)
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += roomLight * lamps;')
+      .replace('#include <opaque_fragment>', GLASS)
   }
   return material
 }
 
+/** Windows reflect the sky, each pane hung a little differently. The houses opposite are left as a dark band. */
+const GLASS = /* glsl */`
+  if ( glazed.x > 0.01 ) {
+    vec3 eye = normalize( vViewPosition );
+    vec3 hung = normalize( normal + 0.03 * ( fract( glazed.y * vec3( 91.7, 53.3, 17.9 ) ) - 0.5 ) );
+    vec3 way = inverseTransformDirection( reflect( - eye, hung ), viewMatrix );
+    way.y -= 0.12 + 0.1 * fract( glazed.y * 7.7 );
+    float mirror = 0.1 + 0.8 * pow( 1.0 - clamp( dot( hung, eye ), 0.0, 1.0 ), 4.0 );
+    outgoingLight = mix( outgoingLight, skyLight( way, 500.0, 5.0 ), mirror * glazed.x );
+  }
+  #include <opaque_fragment>`
+
 const PARS = /* glsl */`
   varying vec4 onWall; varying vec3 onLook; varying vec2 onRoof;
-  uniform float lamps; vec3 roomLight = vec3( 0.0 ); // from windows and shops, after dark
+  uniform float lamps; ${REFLECT_PARS}
+  vec2 glazed = vec2( 0.0 ); // how much of this is glass, and a number of its own for each pane
+  vec3 roomLight = vec3( 0.0 ); // from windows and shops, after dark
   float chance( vec2 p ) { p = fract( p * vec2( 0.1031, 0.1130 ) + 0.317 ); p += dot( p, p.yx + 33.33 ); return fract( ( p.x + p.y ) * p.x ); }
   float speckle( vec2 p ) {
     vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
@@ -123,6 +138,7 @@ const PARS = /* glsl */`
     }
     c = mix( c, vec3( s > 0.5 ? 0.5 : 0.09 ), frame );
     c = mix( c, mix( glass, vec3( s > 0.5 ? 0.5 : 0.09 ), bar * 0.8 ), pane );
+    glazed = vec2( pane * ( 1.0 - bar ) * ( 1.0 - blur ), r );
     float cover = 4.0 * size.x * size.y / ( wide * tall ) * ( office ? 1.0 : onWall.z > 6.0 ? 0.82 : 0.45 );
     c = mix( c, mix( wall, vec3( 0.10, 0.12, 0.13 ), cover ), blur );
     // Some rooms have a light on, warm or white. Far off, where windows run together, whole bays do.
@@ -145,6 +161,7 @@ const PARS = /* glsl */`
             ( 0.35 + 0.65 * chance( floor( q * vec2( 5.0, 2.2 ) ) + floor( r * 60.0 ) ) * ( 1.0 - smoothstep( 0.1, 0.4, soft.x ) ) )
             * smoothstep( 0.08, 0.2, fract( q.y * 2.2 ) ) * step( 0.45, q.y ) );
       c = mix( wall * 0.85, behind, front );
+      glazed = vec2( r < 0.45 ? 0.0 : front * 0.7, r );
       roomLight = r < 0.45 ? vec3( 0.0 ) : ( behind * 2.2 + vec3( 0.12, 0.09, 0.05 ) ) * front;
       float sign = inside( q - vec2( 0.0, 2.62 + ( tall - 2.62 ) * 0.42 - 0.05 ), vec2( wide * 0.5 - 0.06, 0.36 ), soft );
       vec2 letter = vec2( m.x * 4.2, v * 3.0 );
@@ -156,6 +173,7 @@ const PARS = /* glsl */`
       float door = inside( q, vec2( 0.55, 1.1 ), soft );
       c = mix( wall, vec3( 0.13, 0.08, 0.05 ), door );
       roomLight *= 1.0 - door;
+      glazed.x *= 1.0 - door;
       c = mix( c, vec3( 0.2, 0.13, 0.085 ), inside( vec2( abs( q.x ) - 0.27, abs( q.y ) - 0.5 ), vec2( 0.18, 0.36 ), soft ) );
     }
     return c;

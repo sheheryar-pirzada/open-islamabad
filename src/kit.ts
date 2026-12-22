@@ -1,6 +1,6 @@
 /** The models made by tools/build_kit.py, drawn many at a time. */
 import * as THREE from 'three'
-import { LAMPS } from './daylight.ts'
+import { GLINT, LAMPS, SUN } from './daylight.ts'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
@@ -26,7 +26,7 @@ export async function loadKit(): Promise<{ shapes: Shapes; material: THREE.Mater
 function kitMaterial(map: THREE.Texture | null): THREE.Material {
   const material = new THREE.MeshLambertMaterial({ map, vertexColors: true, alphaTest: 0.45, side: THREE.DoubleSide })
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.wind = wind
+    Object.assign(shader.uniforms, { wind, glint: { value: GLINT }, sunward: { value: SUN } })
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nuniform float wind;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -39,6 +39,12 @@ function kitMaterial(map: THREE.Texture | null): THREE.Material {
           }
         #endif`)
     shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 glint, sunward;')
+      // Against the sun, leaves glow with the light coming through them.
+      .replace('#include <emissivemap_fragment>', `if ( vMapUv.x < 0.66 || vMapUv.y < 0.5 ) {
+        float against = max( dot( inverseTransformDirection( normalize( - vViewPosition ), viewMatrix ), sunward ), 0.0 );
+        totalEmissiveRadiance += diffuseColor.rgb * vec3( 1.0, 1.05, 0.5 ) * glint * ( 0.12 + 0.75 * against * against * against );
+      }`)
       // Smaller versions of the picture lose their leaf edges, so firm them up to keep trees full.
       .replace('#include <map_fragment>', `#include <map_fragment>
         vec2 across = dFdx( vMapUv ) * 1024.0, down = dFdy( vMapUv ) * 1024.0;

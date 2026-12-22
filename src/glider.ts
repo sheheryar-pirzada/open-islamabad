@@ -1,5 +1,6 @@
 /** Paragliding: rising air over the Margalla slopes and in thermals, slow sinking everywhere else. */
 import * as THREE from 'three'
+import { WIND as WEATHER } from './daylight.ts'
 import { makeWing } from './models.ts'
 import type { Physics } from './physics.ts'
 import type { City } from './tiles.ts'
@@ -7,7 +8,8 @@ import type { World } from './world.ts'
 
 // Brisker than a real wing, because the city is large.
 const [SLOW, TRIM, FAST] = [9, 15, 25]
-const WIND = new THREE.Vector2(1.2, -5) // from the south, up the face of the hills
+const BREEZE = new THREE.Vector2(1.2, -5) // up the face of the hills on any sunny day, besides the wind there is
+const MOST_WIND = 7 // metres a second. No one would fly in more, but the game lets them.
 const THERMAL_GAP = 1300
 const TOW = 9 // metres a second, going up on the launch line
 const DOWN = new THREE.Vector3(0, -1, 0)
@@ -43,6 +45,9 @@ export class Glider {
   private towTo = -Infinity
   private airborne = 0
   private fold = 0
+  private wind = new THREE.Vector2()
+  private rough = 0
+  private clock = 0
 
   constructor(physics: Physics, map: World, city: City) {
     this.physics = physics
@@ -81,7 +86,7 @@ export class Glider {
     const h = (dx: number, dz: number) => this.map.ground(x + dx, z + dz)
     const slopeX = (h(80, 0) - h(-80, 0)) / 160
     const slopeZ = (h(0, 80) - h(0, -80)) / 160
-    const ridge = Math.max(0, WIND.x * slopeX + WIND.y * slopeZ) * 2.4 * Math.exp(-altitude / 260)
+    const ridge = Math.max(0, (BREEZE.x + this.wind.x * 0.6) * slopeX + (BREEZE.y + this.wind.y * 0.6) * slopeZ) * 2.4 * Math.exp(-altitude / 260)
     let warm = 0
     for (const t of thermalsNear(x, z, 1)) {
       warm += t.strength * Math.exp(-(((x - t.x) ** 2 + (z - t.z) ** 2) / 150 ** 2))
@@ -101,14 +106,25 @@ export class Glider {
     this.yaw -= ((9.81 * Math.tan(this.bank)) / Math.max(this.speed, 12)) * dt * 0.9
 
     const altitude = p.y - this.map.ground(p.x, p.z, p.y)
+    this.wind.copy(WEATHER).clampLength(0, MOST_WIND)
     const sink = 1.05 + Math.max(0, this.speed - TRIM) * 0.17 + this.bank ** 2 * 1.4
     // Folded, it falls through any lift, but still slows near the ground.
     const fall = -Math.min(7, 1.5 + altitude * 0.15)
-    const glide = this.lift(p.x, p.z, altitude) - sink
+    const rising = this.lift(p.x, p.z, altitude)
+    const glide = rising - sink
+    // Rising air is lumpy, and so is wind close to the ground. Both rock the wing.
+    this.clock += dt
+    this.rough = Math.min(1, Math.abs(rising) * 0.16 + (this.wind.length() / MOST_WIND) * 0.5 * Math.exp(-altitude / 220)) * THREE.MathUtils.smoothstep(altitude, 4, 30)
+    const lump = (a: number, b: number) => Math.sin(this.clock * a) * Math.sin(this.clock * b + 1.3)
+    this.bank += lump(1.7, 0.63) * this.rough * 0.11 * dt * 4
+    this.climb += lump(2.3, 0.81) * this.rough * 2.4 * dt
     const target = this.towed ? TOW : drop ? Math.min(glide, fall) : glide
     this.climb += (target - this.climb) * ease(this.towed ? 2 : 1.3)
 
-    const velocity = new THREE.Vector3(-Math.sin(this.yaw) * this.speed, this.climb, -Math.cos(this.yaw) * this.speed)
+    // The whole flight drifts with the wind, except near the ground, where there is less of it.
+    const drift = this.towed ? 0 : THREE.MathUtils.smoothstep(altitude, 2, 60)
+    const velocity = new THREE.Vector3(
+      -Math.sin(this.yaw) * this.speed + this.wind.x * drift, this.climb, -Math.cos(this.yaw) * this.speed + this.wind.y * drift)
     const direction = velocity.clone().normalize()
     const wall = this.physics.ray(p, direction, velocity.length() * dt + 1.5)
     if (wall && wall.normal.y < 0.6) {
@@ -145,7 +161,7 @@ export class Glider {
     // The wing swings out over the pilot in a turn, and opens up from behind at launch.
     const open = THREE.MathUtils.smoothstep(this.airborne, 0, 0.9)
     this.wing.position.copy(this.position)
-    this.wing.rotation.set((1 - open) * 1.35 - (this.speed - TRIM) * 0.008, this.yaw, -this.bank, 'YXZ')
+    this.wing.rotation.set((1 - open) * 1.35 - (this.speed - TRIM) * 0.008, this.yaw, -this.bank * 1.06, 'YXZ')
     this.wing.scale.set((0.35 + 0.65 * open) * (1 - 0.3 * this.fold), 1, 1)
     person.rotation.order = 'YXZ'
     person.rotation.set(0, this.yaw, -this.bank)

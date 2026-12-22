@@ -23,7 +23,7 @@ const PARTS = ['tank', 'cooler', 'dish', 'solar', 'stairhead', 'balcony', 'porch
 const GRID = 7 // metres between places a plant might grow
 /** Chance of a plant at each of those, for each kind of area on the map. */
 const PLANTING = [0.3, 0.09, 0.06, 0.12, 0.36, 0.55, 0, 0, 0]
-const HILLSIDE = 0.4
+const HILLSIDE = 0.58
 const ELSEWHERE = 0.07
 
 const TRUNKS = [0.3, 0.25, 0.3, 0.28, 0]
@@ -156,7 +156,7 @@ export class Dressing {
           (plot.z - camera.z) * this.facing.z < (d + 62) * 0.3) continue
         const level = d < 32 ? 0 : d < 320 * this.reach ? 1 : 2
         // Thin them out in the distance. They are in no particular order, so this takes evenly.
-        const share = Math.min(1, Math.max(0.12, 1.15 - d / 1500))
+        const share = Math.min(1, Math.max(0.12, 1.15 - d / 2200))
         plot.plants.forEach((places, k) => {
           if (k === SHRUB && d > 350) return
           this.plants[k][level].add(places, Math.ceil(places.count * share))

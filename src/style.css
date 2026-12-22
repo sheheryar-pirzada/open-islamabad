@@ -218,7 +218,7 @@ button:focus-visible { outline: 2px solid #ffe9b8; }
   background: #f4f7f2; color: #0b6434; text-shadow: none; border-color: #f4f7f2;
 }
 #modes .hud-panel-body > button[aria-pressed="true"] svg { stroke: #0b6434; }
-#action { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); }
+#action { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); }
 #action:empty { display: none; }
 #help { position: fixed; left: 20px; bottom: 34px; text-shadow: 0 1px 4px #000a; pointer-events: none; }
 #credits { position: fixed; left: 20px; right: 20px; bottom: 8px; font-size: 10px; text-shadow: 0 1px 3px #000c; }

@@ -1,7 +1,7 @@
 /** A building modelled on its own in Blender, set down on the map. */
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { DAY, GLINT, HAZE, LAMPS, SUN, ZENITH } from './daylight.ts'
+import { DAY, LAMPS, REFLECT, REFLECT_PARS } from './daylight.ts'
 import type { Grounds } from './scenery.ts'
 
 const THIN = 700 // metres beyond which railings are too fine to draw
@@ -111,22 +111,20 @@ export function daylit(material: THREE.MeshLambertMaterial) {
 export function mirror(material: THREE.MeshLambertMaterial, across: number, up: number, least: number) {
   material.customProgramCacheKey = () => 'mirror'
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, {
-      haze: { value: HAZE }, zenith: { value: ZENITH }, sunward: { value: SUN }, glint: { value: GLINT }, day: DAY,
+    Object.assign(shader.uniforms, REFLECT, {
       panes: { value: new THREE.Vector2(across, up) }, least: { value: least },
     })
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform vec3 haze, zenith, sunward, glint; uniform vec2 panes; uniform float least, day;`)
+        ${REFLECT_PARS}
+        uniform vec2 panes; uniform float least;`)
       .replace('#include <opaque_fragment>', `
         vec2 pane = floor( vMapUv * panes );
         vec3 tilt = fract( sin( vec3( dot( pane, vec2( 12.99, 78.23 ) ), dot( pane, vec2( 39.35, 11.14 ) ), dot( pane, vec2( 73.16, 52.24 ) ) ) ) * 43758.5 ) - 0.5;
         float close = 1.0 - smoothstep( 0.1, 0.6, max( fwidth( vMapUv.x ) * panes.x, fwidth( vMapUv.y ) * panes.y ) );
         vec3 toEye = normalize( vViewPosition ), face = normalize( normal + tilt * 0.035 * close );
         vec3 seen = inverseTransformDirection( reflect( - toEye, face ), viewMatrix );
-        vec3 sky = mix( haze, zenith, pow( clamp( seen.y, 0.0, 1.0 ), 0.55 ) );
-        sky = mix( sky, vec3( 0.13, 0.15, 0.11 ) * day, smoothstep( 0.02, -0.12, seen.y ) ); // the city below
-        sky += glint * 1.6 * pow( max( dot( seen, sunward ), 0.0 ), 220.0 );
+        vec3 sky = skyLight( seen, 220.0, 1.6 );
         float shine = least + ( 1.0 - least ) * pow( 1.0 - clamp( dot( toEye, face ), 0.0, 1.0 ), 5.0 );
         outgoingLight = mix( outgoingLight, sky, shine );
         diffuseColor.a = mix( diffuseColor.a, 1.0, shine );

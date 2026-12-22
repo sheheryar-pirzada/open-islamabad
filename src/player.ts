@@ -28,6 +28,8 @@ export class Player {
   /** Where the player is: the person, the car, the pilot or the drone. */
   position = new THREE.Vector3()
   onMode: (mode: Mode) => void = () => {}
+  /** Called when the car is set down on a road, which should be clear. */
+  onCar: (at: THREE.Vector3) => void = () => {}
   private world: World
   private city: City
   private physics: Physics
@@ -273,6 +275,11 @@ export class Player {
 
   /** Put the car on the left of the nearest road, pointing the way the player faces. */
   private bringCar(x: number, z: number, heading: number) {
+    this.findRoom(x, z, heading)
+    this.onCar(this.car.position)
+  }
+
+  private findRoom(x: number, z: number, heading: number) {
     const road = this.city.nearestRoad(x, z, (a, b) => !this.grounds.contains(a, b) && !this.city.built(a, b, 1.2))
     if (!road) {
       const p = this.openSpot(x, z)

@@ -6,7 +6,7 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { DAY } from './daylight.ts'
+import { REFLECT, REFLECT_PARS, WET } from './daylight.ts'
 import type { Headlights, Lamps } from './headlights.ts'
 import { GROUPS, type Physics } from './physics.ts'
 import type { City, Segment } from './tiles.ts'
@@ -82,7 +82,7 @@ export function shiny(glass: boolean): THREE.Material {
   const material = new THREE.MeshLambertMaterial(
     { vertexColors: true, transparent: glass, opacity: glass ? 0.42 : 1, depthWrite: !glass, side: glass ? THREE.DoubleSide : THREE.FrontSide })
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.day = DAY
+    Object.assign(shader.uniforms, REFLECT)
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying float gloss;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\ngloss = uv.x;')
@@ -91,14 +91,14 @@ export function shiny(glass: boolean): THREE.Material {
           vColor.rgb = mix( vColor.rgb, color.rgb, uv.y ); // only the paint, which is 0 here, as glTF turns textures over
         #endif`)
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float gloss; uniform float day;')
+      .replace('#include <common>', `#include <common>\nvarying float gloss; ${REFLECT_PARS}`)
       .replace('#include <opaque_fragment>', /* glsl */`
         vec3 look = normalize( vViewPosition ), facing = normalize( normal );
         float glance = pow( 1.0 - clamp( dot( facing, look ), 0.0, 1.0 ), 4.0 );
         vec3 away = inverseTransformDirection( reflect( - look, facing ), viewMatrix );
-        vec3 sky = mix( vec3( 0.16, 0.16, 0.14 ), mix( vec3( 0.55, 0.63, 0.7 ), vec3( 0.16, 0.3, 0.5 ), clamp( away.y, 0.0, 1.0 ) ), smoothstep( -0.06, 0.08, away.y ) );
-        float mirror = gloss * gloss * ( 0.05 + 0.55 * glance );
-        outgoingLight = mix( outgoingLight, sky * day, mirror );
+        vec3 sky = skyLight( away, 60.0, 0.0 );
+        float mirror = gloss * gloss * ( 0.07 + 0.6 * glance );
+        outgoingLight = mix( outgoingLight, sky, mirror );
         #if NUM_DIR_LIGHTS > 0
           vec3 halfway = normalize( directionalLights[ 0 ].direction + look );
           outgoingLight += directLight.color * gloss * gloss * 0.35 * pow( max( dot( facing, halfway ), 0.0 ), 140.0 );
@@ -216,6 +216,15 @@ export class Traffic {
     for (const taxi of this.taxis) if (taxi.active) this.drive(taxi, obstacles, dt)
     this.touch(player)
     this.draw(camera)
+  }
+
+  /** Take away whatever is too close to a place. It turns up again elsewhere. */
+  clear(at: THREE.Vector3) {
+    for (const taxi of this.taxis) {
+      if (!taxi.active || taxi.position.distanceTo(at) > 11) continue
+      taxi.active = false
+      taxi.position.set(Infinity, 0, Infinity)
+    }
   }
 
   /** Put a taxi on a road at random, out of the player's way. */
@@ -359,7 +368,7 @@ export class Traffic {
     }
     const { kind, width } = taxi.legs[0].segment
     let want = PACE[kind] * taxi.hurry * (width < 6 ? 0.75 : 1)
-    want = Math.max(3.2, want * (1 - Math.min(bend, 1.2) * 0.72))
+    want = Math.max(3.2, want * (1 - Math.min(bend, 1.2) * 0.72)) * (1 - 0.2 * WET.value) // slower in the wet
 
     const room = this.room(taxi, obstacles)
     want = Math.min(want, Math.max(0, (room - 1.6) * 0.9))

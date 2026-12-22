@@ -138,6 +138,11 @@ const SHARED = /* glsl */`
   }`
 
 export const SURFACE_PARS = /* glsl */`${SHARED}
+  float relief = 0.0; // height of the surface in metres, for the light to catch
+  vec2 ripple( vec2 p, vec2 e ) {
+    return vec2( texture2D( groundNoise, p + e.xy ).r - texture2D( groundNoise, p - e.xy ).r, texture2D( groundNoise, p + e.yx ).r - texture2D( groundNoise, p - e.yx ).r );
+  }
+  float watery = 0.0, slick = 0.0; // how far it is open water, or hard ground that shines when wet
   // Between two surfaces the plan is a ramp one of its pixels wide. Cut it where they meet.
   float cut( float v, float middle, float zoom ) {
     float soft = clamp( zoom * 0.6, 0.04, 0.5 );
@@ -155,11 +160,14 @@ export const SURFACE_PARS = /* glsl */`${SHARED}
     vec4 clumps = texture2D( groundNoise, clumpAt( at ) );
     vec4 close = texture2D( groundNoise, at / 1.7 );
 
+    float fine = 1.0 - smoothstep( 0.01, 0.06, pixel );
     vec3 soil = mix( ${vec3(SOIL)}, natural, 0.35 ) * ( 0.62 + 0.38 * close.g + 0.38 * clumps.r );
     soil *= 1.0 + 0.5 * smoothstep( 0.74, 0.86, texture2D( groundNoise, at / 4.3 ).g ); // pebbles
     vec3 grass = turf( thick, patches, clumps.r ) * ( 0.45 + 0.75 * close.b + 0.35 * clumps.g );
     float covered = growth( thick, patches, clumps.r );
     vec3 c = mix( soil, grass, smoothstep( 0.3, 0.7, covered + ( close.b - 0.5 ) * 0.9 * covered * ( 1.0 - covered ) * 4.0 ) );
+
+    relief = mix( 0.02 * close.g + 0.05 * clumps.r, 0.035 * close.b + 0.09 * clumps.r, covered );
 
     // Concrete pavers, square to the city's grid.
     vec2 p = mat2( 0.8419, 0.5396, -0.5396, 0.8419 ) * at / vec2( 0.4, 0.2 );
@@ -169,13 +177,17 @@ export const SURFACE_PARS = /* glsl */`${SHARED}
     float near = 1.0 - smoothstep( 0.03, 0.12, pixel );
     float each = fract( sin( dot( mod( floor( p ), 512.0 ), vec2( 12.99, 78.23 ) ) ) * 4375.5 ) - 0.5;
     vec3 paving = ${vec3(PAVING)} * ( 0.68 + 0.24 * close.g + 0.4 * clumps.r ) * ( 1.0 + near * ( 0.2 * each - 0.42 * gap ) );
-    c = mix( c, paving, cut( paved / max( paved + loose, 0.02 ), 0.5, zoom ) );
+    float laid = cut( paved / max( paved + loose, 0.02 ), 0.5, zoom );
+    c = mix( c, paving, laid );
+    relief = mix( relief, 0.004 * close.g - 0.01 * gap * near, laid );
 
     // Loose stones, thinning out unevenly into the grass.
     float stones = texture2D( groundNoise, at / 3.1 ).g;
     vec3 shingle = ${vec3(GRAVEL)} * ( 0.5 + 0.45 * close.g + 0.45 * clumps.r ) * ( 1.0 + 0.55 * smoothstep( 0.6, 0.8, stones ) - 0.3 * smoothstep( 0.4, 0.2, stones ) );
     float strewn = gravel / max( gravel + loose, 0.02 );
-    c = mix( c, shingle, smoothstep( 0.3, 0.7, strewn + ( close.b - 0.5 ) * 1.2 * strewn * ( 1.0 - strewn ) * 4.0 ) );
+    float loosely = smoothstep( 0.3, 0.7, strewn + ( close.b - 0.5 ) * 1.2 * strewn * ( 1.0 - strewn ) * 4.0 );
+    c = mix( c, shingle, loosely );
+    relief = mix( relief, 0.05 * stones, loosely );
 
     vec3 asphalt = ${vec3(ASPHALT)} * ( 0.6 + 0.42 * close.g + 0.38 * patches );
     // Cracks follow the contours of the noise. Dividing by its slope keeps them about a centimetre wide.
@@ -183,8 +195,12 @@ export const SURFACE_PARS = /* glsl */`${SHARED}
     float crack = 1.0 - smoothstep( 0.004, 0.014 + pixel, abs( clumps.r - 0.5 ) / slope );
     asphalt *= 1.0 - 0.3 * crack * smoothstep( 0.55, 0.7, patches ) * ( 1.0 - smoothstep( 0.02, 0.08, pixel ) );
     asphalt = mix( asphalt, vec3( 0.55, 0.54, 0.5 ), cut( marking, 0.5, zoom ) * ( 0.55 + 0.5 * close.g ) );
-    c = mix( c, asphalt, cut( road, 0.5, zoom ) );
-    return mix( c, ${vec3(WATER)}, cut( water, 0.5, zoom ) );
+    float driven = cut( road, 0.5, zoom );
+    c = mix( c, asphalt, driven );
+    relief = mix( relief, 0.006 * close.g, driven ) * fine;
+    slick = max( driven, laid * 0.7 );
+    watery = cut( water, 0.5, zoom );
+    return mix( c, ${vec3(WATER)}, watery );
   }`
 
 const STEP = 0.19 // metres between tufts
@@ -312,3 +328,49 @@ const GRASS_VERTEX = /* glsl */`
   flat2 += sway * vec2( sin( wind * 1.7 + at.x * 0.6 ), cos( wind * 1.3 + at.y * 0.5 ) );
   vec3 transformed = vec3( at.x + flat2.x, heightAt( at ) - 0.01 + position.y * tall * size, at.y + flat2.y );
   blade = turf( plan.r, patches, clumps ) * ( 0.55 + 0.85 * position.y ) * ( 0.85 + 0.3 * luck.y );`
+
+
+/** Bends the way the ground faces to follow its relief. Goes after the normal is known. */
+export const RELIEF_FRAGMENT = /* glsl */`
+  {
+    vec3 px = dFdx( vViewPosition ), py = dFdy( vViewPosition ); // these point away from the surface point, so signs cancel
+    vec3 rx = cross( py, normal ), ry = cross( normal, px );
+    float area = dot( px, rx );
+    vec3 slope = sign( area ) * ( dFdx( relief ) * rx + dFdy( relief ) * ry );
+    float size = max( length( slope ), 1e-6 );
+    slope *= min( 1.0, 0.9 * abs( area ) / size ); // no steeper than the light can make sense of
+    normal = normalize( abs( area ) * normal + slope );
+  }`
+
+/** Lakes, streams and wet roads, which reflect the sky. Goes in place of the last step of lighting. */
+export const SHINE_FRAGMENT = /* glsl */`
+  {
+    vec3 eye = normalize( vViewPosition );
+    float off = length( vViewPosition );
+    // Ripples: two sets crossing, calmer in the distance, where they are too small to see.
+    float rough = clamp( 0.35 + 0.09 * length( breeze ), 0.35, 1.1 );
+    vec2 along = normalize( breeze + 0.01 );
+    vec2 one = groundAt / 9.0 - along * seconds * 0.045, two = mat2( 0.6, 0.8, -0.8, 0.6 ) * groundAt / 3.7 - along * seconds * 0.09;
+    vec2 e = vec2( 0.012, 0.0 );
+    // The nearer set fades out before its repeats line up in the distance, and a long swell takes over.
+    vec2 three = mat2( 0.28, -0.96, 0.96, 0.28 ) * groundAt / 71.0 - along * seconds * 0.02;
+    vec2 lean = ripple( one, e ) * ( 1.0 - 0.85 * smoothstep( 120.0, 700.0, off ) ) + 0.8 * ripple( two, e ) * ( 1.0 - smoothstep( 40.0, 260.0, off ) )
+      + 0.4 * ripple( three, e );
+    float calm = 1.0 / ( 1.0 + off * 0.0012 );
+    // Gusts roughen the water in long streaks.
+    float gust = texture2D( groundNoise, ( groundAt - along * seconds * 1.6 ) * mat2( along.x, along.y * 3.0, along.y, - along.x * 3.0 ) / 900.0 ).r;
+    calm *= 0.5 + 1.1 * gust;
+    // Puddles lie in the hollows of roads and pavements.
+    float hollow = texture2D( groundNoise, groundAt / 23.0 ).r * 0.7 + texture2D( groundNoise, clumpAt( groundAt ) ).r * 0.3;
+    float puddle = slick * wet * smoothstep( 0.62 - 0.12 * wet, 0.68, hollow );
+    vec3 flat3 = normalize( ( viewMatrix * vec4( lean.x * rough * calm * 2.4, 1.0, lean.y * rough * calm * 2.4, 0.0 ) ).xyz );
+    vec3 facing = normalize( mix( normal, flat3, max( watery, puddle * 0.9 ) ) );
+    vec3 way = inverseTransformDirection( reflect( - eye, facing ), viewMatrix );
+    way.y = abs( way.y );
+    float graze = pow( 1.0 - clamp( dot( facing, eye ), 0.0, 1.0 ), 5.0 );
+    vec3 deep = vec3( 0.022, 0.05, 0.052 ) * ( 0.15 + 0.85 * day );
+    outgoingLight = mix( outgoingLight, deep, watery * 0.86 );
+    float mirror = max( watery * ( 0.03 + mix( 0.8, 0.5, gust ) * graze ), max( puddle * ( 0.05 + 0.75 * graze ), slick * wet * ( 0.02 + 0.3 * graze ) ) );
+    outgoingLight = mix( outgoingLight, skyLight( way, mix( 900.0, 160.0, min( off / 1500.0, 1.0 ) ), 7.0 * watery + 2.0 * puddle ), mirror );
+  }
+  #include <opaque_fragment>`
