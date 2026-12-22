@@ -28,6 +28,8 @@ export interface SavedPlace {
 export interface SaveData {
   prefs: Prefs
   last: SavedPlace | null
+  /** Rupees taken in fares. */
+  earned: number
 }
 
 export const DEFAULT_PREFS: Prefs = { labels: true, muted: false, map: true, time: 'live' }
@@ -63,11 +65,11 @@ function lastFrom(value: unknown): SavedPlace | null {
 function read(): SaveData {
   try {
     const raw = localStorage.getItem(KEY)
-    if (!raw) return { prefs: { ...DEFAULT_PREFS }, last: null }
+    if (!raw) return { prefs: { ...DEFAULT_PREFS }, last: null, earned: 0 }
     const data = JSON.parse(raw) as Record<string, unknown>
-    return { prefs: prefsFrom(data.prefs), last: lastFrom(data.last) }
+    return { prefs: prefsFrom(data.prefs), last: lastFrom(data.last), earned: finite(data.earned) && data.earned > 0 ? Math.round(data.earned) : 0 }
   } catch {
-    return { prefs: { ...DEFAULT_PREFS }, last: null }
+    return { prefs: { ...DEFAULT_PREFS }, last: null, earned: 0 }
   }
 }
 
@@ -85,6 +87,9 @@ export const store = {
     const data = read()
     data.prefs = prefsFrom(prefs)
     write(data)
+  },
+  saveEarned(earned: number) {
+    write({ ...read(), earned })
   },
   saveLast(last: SavedPlace) {
     const data = read()

@@ -1,56 +1,33 @@
 /** A small round map of the streets nearby, which turns and moves with the player. */
+import { Chart, LAND, type Sheet } from './chart.ts'
 import { DESTINATIONS, DEST_ICONS, MODE_ICONS } from './hud.ts'
+import { traceRoute } from './atlas.ts'
 import type { Buses } from './buses.ts'
+import type { Guide } from './guide.ts'
 import type { Mode, Player } from './player.ts'
-import type { City, Line, Tile, TileData } from './tiles.ts'
+import type { City } from './tiles.ts'
 import { timed } from './timing.ts'
 import type { Traffic } from './traffic.ts'
 import { wrap } from './walker.ts'
 import type { World } from './world.ts'
 
-const LAND = '#1d4a34'
-const BUILDING = '#48735c'
-/** By kind of area, as in tiles.ts: plots, paving, greenery, bare ground and water. */
-const AREAS = ['#225139', '#2b5843', '#2b5843', '#2a6a43', '#2a6a43', '#256040', '#3b5a40', '#2a6a43', '#3d8db8']
-/** By kind of line: colour, narrowest it is drawn in pixels, and the widest view it is drawn in. */
-const LINES: [colour: string, thinnest: number, within: number][] = [
-  ['#ffc94d', 3, Infinity], ['#f4f7f2', 2.4, Infinity], ['#b4cbbd', 1.3, Infinity],
-  ['#7fa78f', 0.8, 260], ['#10291d', 1.4, Infinity], ['#3d8db8', 1.3, Infinity],
-]
-/** The order to draw kinds of line in, so that main roads end up on top. */
-const LAYERS = [5, 3, 4, 2, 1, 0]
-const BUILDINGS_WITHIN = 420 // metres from the middle to the rim
 const SPAN = 2.1 // how far the drawn map reaches, in views of the size it was drawn for
 const SHARP = 2 // most pixels to draw for each one on the page
 const SLICE = 1 // milliseconds a frame for drawing the map ahead of time
 const HURRY = 4 // and when there is none to show
 
-interface Bounds { x0: number; z0: number; x1: number; z1: number }
-interface Plan { lines: { line: Line; bounds: Bounds }[]; areas: Bounds[] }
-/** A piece of the map, north up. `scale` is in pixels a metre. */
-interface Sheet { canvas: HTMLCanvasElement; x: number; z: number; view: number; scale: number; missing: Tile[] }
 interface Landmark { name: string; x: number; z: number; badge: HTMLCanvasElement; label: HTMLCanvasElement; away: number }
-
-function boundsOf(points: Int16Array): Bounds {
-  const out = { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity }
-  for (let i = 0; i < points.length; i += 2) {
-    out.x0 = Math.min(out.x0, points[i])
-    out.x1 = Math.max(out.x1, points[i])
-    out.z0 = Math.min(out.z0, points[i + 1])
-    out.z1 = Math.max(out.z1, points[i + 1])
-  }
-  return out
-}
-
-const layerOf = ({ kind, under, raised }: Line) => LAYERS.indexOf(kind) + (under ? -10 : raised ? 10 : 0)
 
 const arrow = new Path2D('M0 -8.5 L6.2 6.5 L0 3.2 L-6.2 6.5 Z')
 
 export class Minimap {
-  private city: City
+  private chart: Chart
   private player: Player
   private traffic: Traffic
   private buses: Buses
+  private guide: Guide
+  /** A taxi on its way to them. */
+  private coming: () => { x: number; z: number } | null
   private onShown: (shown: boolean) => void
   private wanted: boolean
   private element = document.querySelector<HTMLElement>('#minimap')!
@@ -60,9 +37,10 @@ export class Minimap {
   private sheet: Sheet | null = null
   private spare: HTMLCanvasElement | null = null
   private drawing: { sheet: Sheet; steps: Generator<void> } | null = null
-  private plans = new WeakMap<TileData, Plan>()
   private landmarks: Landmark[] = []
   private car = document.createElement('canvas')
+  private cab = document.createElement('canvas')
+  private flag = document.createElement('canvas')
   private north = document.createElement('canvas')
   private taken: number[] = []
   /** The way up the map faces, and metres from the middle to the rim. */
@@ -70,12 +48,18 @@ export class Minimap {
   private view = 150
   private mode: Mode = 'drone'
 
-  constructor(world: World, city: City, player: Player, traffic: Traffic, buses: Buses, shown: boolean,
-    onShown: (shown: boolean) => void) {
-    this.city = city
+  constructor(world: World, city: City, player: Player, traffic: Traffic, buses: Buses, guide: Guide, shown: boolean,
+    onShown: (shown: boolean) => void, onOpen: () => void, coming: () => { x: number; z: number } | null) {
+    this.chart = new Chart(city)
     this.player = player
     this.traffic = traffic
     this.buses = buses
+    this.guide = guide
+    this.coming = coming
+    this.element.onclick = () => {
+      this.element.blur()
+      onOpen()
+    }
     this.wanted = shown
     this.onShown = onShown
     for (const [name, lat, lon] of DESTINATIONS) {
@@ -103,10 +87,11 @@ export class Minimap {
       return
     }
     // On foot the map faces the way the player looks, as the arrow keys do. Otherwise it faces the way they travel.
-    const heading = mode === 'walk' ? player.walker.yaw : mode === 'drive' ? player.car.yaw : player.glider.yaw
+    const { heading, pace } = player.course
+    const driving = mode === 'drive' || mode === 'ride'
     const facing = mode === 'walk' ? player.view().yaw : heading
-    const speed = mode === 'walk' ? 0 : mode === 'drive' ? Math.abs(player.car.speed) : player.glider.speed
-    const goal = mode === 'walk' ? 130 : mode === 'drive' ? Math.min(170 + speed * 11, 520) : Math.min(380 + player.altitude * 0.8, 800)
+    const speed = mode === 'walk' ? 0 : pace
+    const goal = mode === 'walk' ? 130 : driving ? Math.min(170 + speed * 11, 520) : Math.min(380 + player.altitude * 0.8, 800)
     if (this.mode === 'drone') {
       this.up = facing
       this.view = goal
@@ -138,7 +123,7 @@ export class Minimap {
         canvas, x: x - Math.sin(heading) * lead, z: z - Math.cos(heading) * lead,
         view: wide, scale: this.canvas.width / 2 / wide, missing: [],
       }
-      this.drawing = { sheet, steps: this.chart(sheet) }
+      this.drawing = { sheet, steps: this.chart.draw(sheet, this.pixel) }
     }
     if (!this.drawing) return
     const { sheet, steps } = this.drawing
@@ -159,127 +144,6 @@ export class Minimap {
     this.drawing.steps.return(undefined)
     this.spare = this.drawing.sheet.canvas
     this.drawing = null
-  }
-
-  /** Draw one sheet, stopping often so that it can be spread over several frames. */
-  private *chart(sheet: Sheet): Generator<void> {
-    const { canvas, scale } = sheet
-    const g = canvas.getContext('2d')!
-    const size = canvas.width
-    g.setTransform(1, 0, 0, 1, 0, 0)
-    g.fillStyle = LAND
-    g.fillRect(0, 0, size, size)
-    g.lineCap = g.lineJoin = 'round'
-    const half = this.city.tileSize / 2
-    const reach = size / 2 / scale
-    for (const tile of [...this.city.tiles]) {
-      if (Math.abs(tile.x - sheet.x) > half + reach || Math.abs(tile.z - sheet.z) > half + reach) continue
-      if (!tile.data) {
-        sheet.missing.push(tile)
-        continue
-      }
-      const plan = this.plans.get(tile.data) ?? (yield* this.sort(tile.data))
-      // Neighbours overlap a little, so keep each to its own square. Whole pixels leave no seam.
-      const across = (metres: number) => Math.round((metres - sheet.x) * scale + size / 2)
-      const down = (metres: number) => Math.round((metres - sheet.z) * scale + size / 2)
-      g.save()
-      try {
-        g.beginPath()
-        g.rect(across(tile.x - half), down(tile.z - half), across(tile.x + half) - across(tile.x - half), down(tile.z + half) - down(tile.z - half))
-        g.clip()
-        // From here in decimetres from the middle of the tile, like the map data.
-        const s = scale / 10
-        g.setTransform(s, 0, 0, s, (tile.x - sheet.x) * scale + size / 2, (tile.z - sheet.z) * scale + size / 2)
-        const [x, z, r] = [(sheet.x - tile.x) * 10, (sheet.z - tile.z) * 10, reach * 10]
-        yield* this.chartTile(g, tile.data, plan, { x0: x - r, z0: z - r, x1: x + r, z1: z + r }, sheet, this.pixel / s)
-      } finally {
-        g.restore()
-      }
-    }
-  }
-
-  private *chartTile(g: CanvasRenderingContext2D, data: TileData, plan: Plan, window: Bounds, sheet: Sheet, pixel: number): Generator<void> {
-    const seen = (b: Bounds, margin = 0) =>
-      b.x1 + margin > window.x0 && b.x0 - margin < window.x1 && b.z1 + margin > window.z0 && b.z0 - margin < window.z1
-    const trace = (p: Int16Array) => {
-      g.moveTo(p[0], p[1])
-      for (let i = 2; i < p.length; i += 2) g.lineTo(p[i], p[i + 1])
-    }
-    // Plots lie under the parks, and water over both.
-    for (const layer of [0, 1, 2]) {
-      for (let i = 0; i < data.areas.length; i++) {
-        const { kind, rings } = data.areas[i]
-        if (layer !== (kind === 0 ? 0 : kind === 8 ? 2 : 1) || !seen(plan.areas[i])) continue
-        g.beginPath()
-        for (const ring of rings) {
-          trace(ring)
-          g.closePath()
-        }
-        g.fillStyle = AREAS[kind]
-        g.fill('evenodd')
-        yield
-      }
-    }
-    if (sheet.view < BUILDINGS_WITHIN) {
-      g.fillStyle = BUILDING
-      const { boxes, boxCount, outlines } = data
-      g.beginPath()
-      for (let i = 0; i < boxCount; i++) {
-        const k = i * 6
-        const [x, z] = [boxes[k], boxes[k + 1]]
-        if (x > window.x0 && x < window.x1 && z > window.z0 && z < window.z1) {
-          const [cos, sin] = [Math.cos(boxes[k + 4] / 10000) / 2, -Math.sin(boxes[k + 4] / 10000) / 2]
-          const [wx, wz, dx, dz] = [boxes[k + 2] * cos, boxes[k + 2] * sin, -boxes[k + 3] * sin, boxes[k + 3] * cos]
-          g.moveTo(x - wx - dx, z - wz - dz)
-          g.lineTo(x + wx - dx, z + wz - dz)
-          g.lineTo(x + wx + dx, z + wz + dz)
-          g.lineTo(x - wx + dx, z - wz + dz)
-          g.closePath()
-        }
-        if (i % 200 === 199) {
-          g.fill()
-          yield
-          g.beginPath()
-        }
-      }
-      g.fill()
-      for (let i = 0; i < outlines.length; i++) {
-        const { points } = outlines[i]
-        if (points[0] > window.x0 - 1500 && points[0] < window.x1 + 1500 && points[1] > window.z0 - 1500 && points[1] < window.z1 + 1500) {
-          g.beginPath()
-          trace(points)
-          g.fill()
-        }
-        if (i % 50 === 49) yield
-      }
-    }
-    let drawn = 0
-    for (const { line, bounds } of plan.lines) {
-      const [colour, thinnest, within] = LINES[line.kind]
-      if (sheet.view > within || !seen(bounds, line.width * 5)) continue
-      g.beginPath()
-      trace(line.points)
-      g.strokeStyle = colour
-      g.lineWidth = Math.max(line.width * 10, thinnest * pixel)
-      g.stroke()
-      if (++drawn % 25 === 0) yield
-    }
-  }
-
-  /** Note where each line and area of a tile lies, and put the lines in drawing order. */
-  private *sort(data: TileData): Generator<void, Plan> {
-    const plan: Plan = { lines: [], areas: [] }
-    for (const { rings } of data.areas) {
-      plan.areas.push(boundsOf(rings[0]))
-      if (plan.areas.length % 100 === 0) yield
-    }
-    for (const line of data.lines) {
-      plan.lines.push({ line, bounds: boundsOf(line.points) })
-      if (plan.lines.length % 200 === 0) yield
-    }
-    plan.lines.sort((a, b) => layerOf(a.line) - layerOf(b.line))
-    this.plans.set(data, plan)
-    return plan
   }
 
   private draw(heading: number) {
@@ -310,6 +174,17 @@ export class Minimap {
       g.fill()
       g.stroke()
     }
+    const { route, place, leg, along } = this.guide
+    if (route && this.mode !== 'glide') {
+      g.lineCap = g.lineJoin = 'round'
+      traceRoute(g, route.legs, leg, along, (px, pz) => middle + across(px, pz), (px, pz) => middle + down(px, pz))
+      g.lineWidth = 7 * pixel
+      g.strokeStyle = '#06201a'
+      g.stroke()
+      g.lineWidth = 4.5 * pixel
+      g.strokeStyle = '#4fc3ff'
+      g.stroke()
+    }
     g.lineWidth = pixel
     g.strokeStyle = '#06201a'
     for (const taxi of this.traffic.taxis) if (taxi.active) dot(taxi.position.x, taxi.position.z, 2.1, '#dfe9ff')
@@ -335,8 +210,13 @@ export class Minimap {
       }
       g.drawImage(image, middle + a - image.width / 2, middle + b - image.height / 2)
     }
-    const { car } = player
-    if (this.mode !== 'drive' && car.placed) pin(this.car, car.position.x, car.position.z, true)
+    const { cars, car } = player
+    if (place) pin(this.flag, place.x, place.z, true)
+    for (const [it, image] of [[cars.own, this.car], [cars.cab, this.cab]] as const) {
+      if (it.placed && !(this.mode === 'drive' && it === car)) pin(image, it.position.x, it.position.z, true)
+    }
+    const taxi = this.coming()
+    if (taxi) pin(this.cab, taxi.x, taxi.z, true)
     for (const it of this.landmarks) it.away = Math.hypot(it.x - x, it.z - z)
     this.landmarks.sort((a, b) => a.away - b.away)
     for (const it of this.landmarks) pin(it.badge, it.x, it.z, false, it.label)
@@ -389,6 +269,8 @@ export class Minimap {
         '<svg xmlns="http://www.w3.org/2000/svg" width="52" height="52" fill="none" stroke="#0a3d22" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" '))}`
     }
     badge(this.car, MODE_ICONS.drive, '#ffc94d')
+    badge(this.cab, MODE_ICONS.taxi, '#ffc94d')
+    disc(this.flag, 18, '#e2442f', '#ffffff')
     const n = disc(this.north, 16, '#0a3d22', '#f4f7f2')
     n.font = '700 11px Oswald, "Arial Narrow", sans-serif'
     n.textAlign = 'center'

@@ -192,7 +192,7 @@ export class Soundscape {
     if (!ctx || !this.wind || !this.traffic || !this.rain || !this.engine || !this.stride || !this.cloth || !this.music) return
     const now = ctx.currentTime
     const flying = hear.mode === 'glide' || hear.mode === 'drone'
-    const driving = hear.mode === 'drive'
+    const driving = hear.mode === 'drive' || hear.mode === 'ride'
     const walking = hear.mode === 'walk'
     const pace = hear.speed
 

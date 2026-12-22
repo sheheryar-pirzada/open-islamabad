@@ -1,35 +1,49 @@
-/** The person exploring, the four ways they get around, and the camera that follows. */
+/** The person exploring, the ways they get around, and the camera that follows. */
 import * as THREE from 'three'
 import type { Look } from './avatar.ts'
 import { Car } from './car.ts'
 import type { Drone, View } from './drone.ts'
 import { Glider } from './glider.ts'
+import { MAKES } from './models.ts'
 import type { Input } from './input.ts'
 import type { Physics } from './physics.ts'
 import type { Grounds } from './scenery.ts'
 import type { City } from './tiles.ts'
 import { Walker, wrap } from './walker.ts'
-import type { Obstacle } from './traffic.ts'
+import type { Obstacle, Taxi } from './traffic.ts'
 import type { World } from './world.ts'
 import type { Hear } from './audio.ts'
 
-export type Mode = 'walk' | 'drive' | 'glide' | 'drone'
-export const MODES: Record<string, Mode> = { Digit1: 'walk', Digit2: 'drive', Digit3: 'glide', Digit4: 'drone' }
+export type Mode = 'walk' | 'drive' | 'glide' | 'drone' | 'ride'
+/** What there is to choose from. Driving is in either car, and a ride is in someone else's taxi. */
+export type Way = Mode | 'taxi'
+export const WAYS: Record<string, Way> = { Digit1: 'walk', Digit2: 'drive', Digit3: 'glide', Digit4: 'drone', Digit5: 'taxi', Digit6: 'ride' }
 const ORBIT = [1.5, 0.9] // radians a second round and over, from the keyboard
 const REACH = 4 // how close to the car to get in
+/** Where to look out of a taxi from: beside the driver, from the middle of the back, or from behind it. */
+const SEATS = [new THREE.Vector3(-0.3, 1.12, 0.2), new THREE.Vector3(-0.03, 1.14, 0.8), null]
+const TWIST = 2.3 // radians a passenger can look round either way
 const { lerp, clamp, smootherstep } = THREE.MathUtils
 
 export class Player {
   mode: Mode = 'drone'
   group = new THREE.Group()
   walker: Walker
+  /** The car they are driving, or drove last: their own, or the taxi. */
   car: Car
+  cars: { own: Car; cab: Car }
   glider: Glider
+  /** The taxi they are a passenger in. */
+  taxi: Taxi | null = null
   /** Where the player is: the person, the car, the pilot or the drone. */
   position = new THREE.Vector3()
   onMode: (mode: Mode) => void = () => {}
   /** Called when the car is set down on a road, which should be clear. */
   onCar: (at: THREE.Vector3) => void = () => {}
+  /** Taxis to ride in: the one close enough to get into, and what to do when hailing, getting in and getting out. */
+  rank: { near: () => Taxi | null; hail: () => void; board: (taxi: Taxi) => void; leave: (taxi: Taxi) => void } | null = null
+  private seat = 0
+  private turned = { yaw: 0, pitch: 0, wheel: 0 }
   private world: World
   private city: City
   private physics: Physics
@@ -45,7 +59,8 @@ export class Player {
   private idle = 0
   private orbit = { yaw: 0, pitch: 0 } // radians a second
   private blend: { position: THREE.Vector3; turn: THREE.Quaternion; fov: number; t: number; seconds: number } | null = null
-  private gettingOut = false
+  /** Waiting for the car to stop before getting out. */
+  gettingOut = false
   private heard = new THREE.Vector3()
   private listening = false
 
@@ -59,12 +74,13 @@ export class Player {
     this.drone = drone
     this.grounds = grounds
     this.walker = new Walker(physics, world, city)
-    this.car = new Car(physics, world, city, shapes)
+    this.cars = { own: new Car(physics, world, city, shapes, MAKES.own), cab: new Car(physics, world, city, shapes, MAKES.cab) }
+    this.car = this.cars.own
     this.glider = new Glider(physics, world, city)
     this.walker.person.group.visible = false
-    this.group.add(this.walker.person.group, this.car.model.group, this.glider.wing)
+    this.group.add(this.walker.person.group, this.cars.own.model.group, this.cars.cab.model.group, this.glider.wing)
     input.onKey = (code) => {
-      if (MODES[code]) this.go(MODES[code])
+      if (WAYS[code]) this.take(WAYS[code])
       else if (code === 'KeyF') this.act()
       else if (code === 'KeyR' && this.mode === 'drive') this.recover()
       else if (code === 'Space' && this.mode === 'walk') this.walker.wantJump()
@@ -74,13 +90,27 @@ export class Player {
   /** Change the look of the person, on foot, under the wing and at the wheel. */
   wear(look: Look) {
     this.walker.person.wear(look)
-    this.car.model.driver.wear(look)
+    for (const car of Object.values(this.cars)) car.model.driver.wear(look)
   }
 
   /** What F does here, if anything. */
   get action(): string {
-    if (this.mode === 'drive') return this.gettingOut ? '' : 'Get out'
-    return this.mode === 'walk' && this.nearCar(REACH) ? 'Get in' : ''
+    if (this.mode === 'drive' || this.mode === 'ride') return this.gettingOut ? '' : 'Get out'
+    if (this.mode !== 'walk') return ''
+    return this.nearCar() ? 'Get in' : this.rank?.near() ? 'Get in the taxi' : ''
+  }
+
+  get way(): Way {
+    return this.mode === 'drive' && this.car === this.cars.cab ? 'taxi' : this.mode
+  }
+
+  /** The way they face as they go, and how fast, in metres a second. */
+  get course(): { heading: number; pace: number } {
+    if (this.mode === 'walk') return { heading: this.walker.yaw, pace: Math.hypot(this.walker.velocity.x, this.walker.velocity.z) }
+    if (this.mode === 'glide') return { heading: this.glider.yaw, pace: this.glider.speed }
+    if (this.mode === 'ride') return { heading: this.taxi!.yaw, pace: this.taxi!.speed }
+    if (this.mode === 'drive') return { heading: this.car.yaw, pace: Math.abs(this.car.speed) }
+    return { heading: this.drone.yaw, pace: this.drone.pace() }
   }
 
   get altitude(): number {
@@ -88,8 +118,70 @@ export class Player {
   }
 
   act() {
-    if (this.mode === 'drive') this.go('walk')
-    else if (this.action) this.go('drive')
+    if (this.mode === 'drive' || this.mode === 'ride') {
+      this.go('walk')
+      return
+    }
+    if (this.mode !== 'walk') return
+    const [car, taxi] = [this.nearCar(), this.rank?.near()]
+    if (car) {
+      this.car = car
+      this.go('drive')
+    } else if (taxi) this.board(taxi)
+  }
+
+  /** Start getting about some way. */
+  take(way: Way) {
+    if (way === 'ride') {
+      if (this.mode !== 'ride') this.rank?.hail()
+      return
+    }
+    if (way !== 'drive' && way !== 'taxi') {
+      this.go(way)
+      return
+    }
+    const car = way === 'taxi' ? this.cars.cab : this.cars.own
+    const was = this.car
+    this.car = car
+    if (this.mode !== 'drive' || car === was) {
+      this.go('drive')
+      return
+    }
+    // Swap one car for the other, there on the road.
+    const { x, z } = was.position
+    was.remove()
+    this.gettingOut = false
+    this.bringCar(x, z, was.yaw)
+    this.showDriver()
+    this.startBlend(0.8)
+    this.onMode('drive')
+  }
+
+  /** Get into a taxi as a passenger. */
+  board(taxi: Taxi) {
+    if (this.mode !== 'walk') return
+    this.taxi = taxi
+    taxi.ridden = true
+    this.enter('ride', taxi.yaw)
+    // From the seat, the view is measured from the way the taxi faces.
+    this.yaw = this.pitch = 0
+    this.rank?.board(taxi)
+  }
+
+  /** Look out from somewhere else in the taxi. */
+  changeSeat() {
+    if (!this.taxi) return
+    const inside = !!SEATS[this.seat]
+    this.seat = (this.seat + 1) % SEATS.length
+    // The view from behind is measured from north, like the others.
+    if (inside && !SEATS[this.seat]) [this.yaw, this.pitch] = [this.taxi.yaw, -0.17]
+    else this.yaw = this.pitch = 0
+    this.zoom = 1
+    this.startBlend(0.6)
+  }
+
+  private showDriver() {
+    for (const car of Object.values(this.cars)) car.model.driver.group.visible = this.mode === 'drive' && car === this.car
   }
 
   /** Fly the drone to look at a place. */
@@ -117,6 +209,10 @@ export class Player {
       const speed = Math.abs(this.car.speed)
       return { mode: 'drive', speed, altitude: this.altitude, grounded: true, moving: speed > 0.4, running: false }
     }
+    if (this.mode === 'ride') {
+      const { speed } = this.taxi!
+      return { mode: 'ride', speed, altitude: this.altitude, grounded: true, moving: speed > 0.4, running: false }
+    }
     if (this.mode === 'glide') {
       return { mode: 'glide', speed: this.glider.speed, altitude: this.altitude, grounded: false, moving: true, running: false }
     }
@@ -127,6 +223,7 @@ export class Player {
   /** Where the player is looking, for saving a visit. */
   view(): { yaw: number; pitch: number } {
     if (this.mode === 'drone') return { yaw: this.drone.yaw, pitch: this.drone.pitch }
+    if (this.mode === 'ride') return this.look()
     return { yaw: this.yaw, pitch: this.pitch }
   }
 
@@ -156,8 +253,9 @@ export class Player {
       this.gettingOut = false
       return
     }
-    if (from === 'drive' && mode === 'walk' && Math.abs(this.car.speed) > 1.5) {
+    if (mode === 'walk' && (from === 'drive' || from === 'ride') && this.course.pace > (from === 'ride' ? 0.3 : 1.5)) {
       this.gettingOut = true // stop first
+      if (this.taxi?.hire) this.taxi.hire.halt = true
       return
     }
     const heading = this.heading()
@@ -165,17 +263,18 @@ export class Player {
     const spot = from === 'drone' ? this.belowDrone() : this.position.clone()
     let yaw = heading
     if (mode === 'walk') {
-      if (from === 'drive') this.stepOut()
+      if (from === 'drive') this.stepOut(this.car, 1.45)
+      else if (from === 'ride') this.stepOut(this.taxi!, -1.25) // on to the kerb
       else {
         const p = this.openSpot(spot.x, spot.z)
         this.walker.start(p, heading)
       }
     } else if (mode === 'drive') {
-      if (!(from === 'walk' && this.nearCar(REACH))) this.bringCar(spot.x, spot.z, heading)
+      if (!(from === 'walk' && this.nearCar() === this.car)) this.bringCar(spot.x, spot.z, heading)
       yaw = this.car.yaw
     } else if (mode === 'glide') {
       const start = from === 'drone' && this.drone.altitude() > 25 ? cameraWas : spot.setY(this.groundUnder(spot) + 1.3)
-      const pace = from === 'drive' ? this.car.speed : from === 'drone' ? 15 : Math.hypot(this.walker.velocity.x, this.walker.velocity.z)
+      const pace = from === 'drive' || from === 'ride' ? this.course.pace : from === 'drone' ? 15 : Math.hypot(this.walker.velocity.x, this.walker.velocity.z)
       this.glider.start(start, heading, pace)
     } else {
       // Rise gently out of the view the player already has.
@@ -192,9 +291,15 @@ export class Player {
     this.mode = mode
     this.gettingOut = false
     if (from === 'walk') this.walker.stop()
+    if (from === 'ride' && this.taxi) {
+      const { taxi } = this
+      taxi.ridden = taxi.inside = false
+      this.taxi = null
+      this.rank?.leave(taxi)
+    }
     if (from === 'glide') this.glider.stop()
     this.walker.person.group.visible = mode === 'walk' || mode === 'glide'
-    this.car.model.driver.group.visible = mode === 'drive'
+    this.showDriver()
     this.input.capture = mode === 'walk'
     if (mode !== 'drone') {
       const now = this.look()
@@ -224,11 +329,16 @@ export class Player {
   private heading(): number {
     if (this.mode === 'drive') return this.car.yaw
     if (this.mode === 'glide') return this.glider.yaw
+    if (this.mode === 'ride') return this.taxi!.yaw
     return this.look().yaw
   }
 
-  private nearCar(reach: number): boolean {
-    return this.car.placed && this.car.position.distanceTo(this.walker.position) < reach
+  /** The closest of their cars, if near enough to get into. */
+  private nearCar(): Car | null {
+    const away = (car: Car) => (car.placed ? car.position.distanceTo(this.walker.position) : Infinity)
+    const { own, cab } = this.cars
+    const car = away(own) < away(cab) ? own : cab
+    return away(car) < REACH ? car : null
   }
 
   /** The ground the drone is looking at, or a little way ahead if that is far off. */
@@ -260,10 +370,9 @@ export class Player {
     return spot
   }
 
-  private stepOut() {
-    const { car } = this
-    // Drivers sit on the right in Pakistan, so try that door first.
-    for (const [right, back] of [[1.45, 0], [-1.45, 0], [0, 2.8], [0, -2.8]]) {
+  /** Get out beside a car, by the door `side` metres to the right if there is room. */
+  private stepOut(car: { position: THREE.Vector3; yaw: number }, side: number) {
+    for (const [right, back] of [[side, 0], [-side, 0], [0, 2.8], [0, -2.8]]) {
       const x = car.position.x + Math.cos(car.yaw) * right + Math.sin(car.yaw) * back
       const z = car.position.z - Math.sin(car.yaw) * right + Math.cos(car.yaw) * back
       if (this.city.built(x, z, 0.4) || this.city.wet(x, z) || this.physics.dressing?.blocked(x, z, 0.4)) continue
@@ -276,6 +385,8 @@ export class Player {
   /** Put the car on the left of the nearest road, pointing the way the player faces. */
   private bringCar(x: number, z: number, heading: number) {
     this.findRoom(x, z, heading)
+    // The other one makes way, if it was standing there.
+    for (const car of Object.values(this.cars)) if (car !== this.car && car.placed && car.position.distanceTo(this.car.position) < 6) car.remove()
     this.onCar(this.car.position)
   }
 
@@ -311,14 +422,14 @@ export class Player {
   /** What other drivers need to stop for: the car, and the person if on foot. */
   inTheWay(): Obstacle[] {
     const out: Obstacle[] = []
-    if (this.car.placed) out.push({ x: this.car.position.x, y: this.car.position.y, z: this.car.position.z, radius: 1.3 })
+    for (const { placed, position: { x, y, z } } of Object.values(this.cars)) if (placed) out.push({ x, y, z, radius: 1.3 })
     if (this.mode === 'walk') out.push({ x: this.walker.position.x, y: this.walker.position.y, z: this.walker.position.z, radius: 0.5 })
     return out
   }
 
   private updatePosition() {
     this.position.copy(this.mode === 'walk' ? this.walker.position : this.mode === 'drive' ? this.car.position
-      : this.mode === 'glide' ? this.glider.position : this.camera.position)
+      : this.mode === 'glide' ? this.glider.position : this.mode === 'ride' ? this.taxi!.position : this.camera.position)
   }
 
   update(dt: number) {
@@ -334,14 +445,20 @@ export class Player {
     const orbit = { yaw: this.orbit.yaw * dt, pitch: this.orbit.pitch * dt }
     if (mode !== 'drone' || this.drone.altitude() < 250) this.physics.follow(this.position)
 
+    const cars = Object.values(this.cars)
     let lost = false
     this.physics.advance(dt, () => {
       if (this.mode === 'walk') this.walker.step(x, y, input.held('ShiftLeft', 'ShiftRight') || (input.touching && Math.hypot(x, y) > 0.95), this.yaw)
-      this.car.step(this.mode === 'drive' && !this.gettingOut ? { x, y, brake: input.held('Space') } : null)
-      lost = this.car.after() || lost
+      for (const car of cars) {
+        const driven = this.mode === 'drive' && car === this.car
+        car.step(driven && !this.gettingOut ? { x, y, brake: input.held('Space') } : null)
+        if (!car.after()) continue
+        if (driven) lost = true
+        else car.remove()
+      }
     })
     if (lost) this.recover()
-    this.car.draw()
+    for (const car of cars) car.draw()
 
     if (mode === 'drone') {
       this.drone.update(dt, input, look, orbit)
@@ -354,9 +471,18 @@ export class Player {
       this.glider.draw(this.walker.person.group, (pull) => this.walker.person.hang(pull))
       if (landed) this.touchDown()
     }
-    if (this.gettingOut && Math.abs(this.car.speed) < 1.5) this.go('walk')
+    if (this.gettingOut && this.course.pace < (mode === 'ride' ? 0.3 : 1.5)) this.go('walk')
     this.updatePosition()
-    this.follow(dt, { yaw: look.yaw + orbit.yaw, pitch: look.pitch + orbit.pitch, wheel: look.wheel })
+    const turned = { yaw: look.yaw + orbit.yaw, pitch: look.pitch + orbit.pitch, wheel: look.wheel }
+    if (this.mode === 'ride') this.turned = turned
+    else this.follow(dt, turned)
+  }
+
+  /** Move with the taxi they are in, once it has moved itself. */
+  ride(dt: number) {
+    if (this.mode !== 'ride') return
+    this.updatePosition()
+    this.follow(dt, this.turned)
   }
 
   /** Land running, wherever the feet came down. */
@@ -379,15 +505,34 @@ export class Player {
     this.zoom = clamp(this.zoom * Math.exp(look.wheel * 0.004), 0.45, 2.5)
     this.idle = look.yaw || look.pitch ? 0 : this.idle + dt
 
+    const { taxi } = this
+    const seat = SEATS[this.seat]
+    if (mode === 'ride' && taxi && seat) {
+      this.yaw = clamp(this.yaw, -TWIST, TWIST)
+      this.pitch = clamp(this.pitch, -0.9, 0.6)
+      const sway = this.attitude(taxi)
+      const turn = sway.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ')))
+      // The head moves over to look out of the window beside it.
+      const position = seat.clone().add(new THREE.Vector3(-0.08 * Math.max(Math.sin(this.yaw), 0), 0, 0)).applyQuaternion(sway).add(taxi.position)
+      this.show(dt, position, turn, 68 / clamp(this.zoom ** -0.5, 0.8, 1.6))
+      // The glass is left out once inside, so as not to look through it twice.
+      taxi.inside = !this.blend || this.blend.t > 0.6
+      camera.near = taxi.inside ? 0.12 : 0.3
+      camera.updateProjectionMatrix()
+      camera.updateMatrixWorld()
+      return
+    }
+    if (taxi) taxi.inside = false
+
     let [distance, height, rest, fov] = [4.2, 1.5, this.pitch, 60]
-    if (mode === 'drive') {
-      const pace = Math.abs(this.car.speed)
+    if (mode === 'drive' || mode === 'ride') {
+      const { pace } = this.course
       ;[distance, height, rest, fov] = [6.8 + pace * 0.05, 1.1, -0.17, 60 + pace * 0.35]
     } else if (mode === 'glide') {
       ;[distance, height, rest, fov] = [11, 1.6, -0.2, 62 + (this.glider.speed - 9) * 0.5]
     }
     // Swing round behind the car or the wing, unless the player is looking about.
-    if (mode !== 'walk' && this.idle > 1.2 && !this.input.touching && (mode === 'glide' || Math.abs(this.car.speed) > 2)) {
+    if (mode !== 'walk' && this.idle > 1.2 && !this.input.touching && (mode === 'glide' || this.course.pace > 2)) {
       const gentle = Math.min((this.idle - 1.2) * 2, 1)
       this.yaw += wrap(this.heading() - this.yaw) * ease(3.2 * gentle)
       this.pitch += (rest - this.pitch) * ease(1.6 * gentle)
@@ -406,6 +551,20 @@ export class Player {
     const position = target.addScaledVector(back, this.distance)
     position.y = Math.max(position.y, this.world.ground(position.x, position.z, position.y) + 0.35)
 
+    this.show(dt, position, turn, fov)
+    camera.near = clamp((camera.position.y - this.world.ground(camera.position.x, camera.position.z, camera.position.y)) * 0.04, 0.3, 4)
+    camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
+  }
+
+  /** The way a taxi leans, as its passengers do. */
+  private attitude({ pitch, yaw, roll }: Taxi): THREE.Quaternion {
+    return new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, roll, 'YXZ'))
+  }
+
+  /** Put the camera somewhere, moving over to it smoothly after a change. */
+  private show(dt: number, position: THREE.Vector3, turn: THREE.Quaternion, fov: number) {
+    const { camera } = this
     if (this.blend) {
       const { blend } = this
       blend.t = Math.min(blend.t + dt / blend.seconds, 1)
@@ -418,10 +577,7 @@ export class Player {
     } else {
       camera.position.copy(position)
       camera.quaternion.copy(turn)
-      camera.fov += (fov - camera.fov) * ease(4)
+      camera.fov += (fov - camera.fov) * (1 - Math.exp(-dt * 4))
     }
-    camera.near = clamp((camera.position.y - this.world.ground(camera.position.x, camera.position.z, camera.position.y)) * 0.04, 0.3, 4)
-    camera.updateProjectionMatrix()
-    camera.updateMatrixWorld()
   }
 }

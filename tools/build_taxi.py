@@ -5,8 +5,9 @@
 Writes art/blender/taxi.blend, to look at or adjust, and public/models/taxi.glb for the game.
 Modelled by eye from photos, without any maker's name or real number.
 
-Names in the .glb: <yellow|black>-body, -glass and -far (all of it, simply, for a distance), and
-wheel, whose outer face points to +x. The car faces +y here, which is -z in the game, and stands
+Names in the .glb: <yellow|black>-body, -glass, -driver (with the steering wheel) and -far (all of it,
+simply, for a distance), taxi-helm, which is the steering wheel alone, and wheel, whose outer face
+points to +x. The car faces +y here, which is -z in the game, and stands
 on the ground. Colours are on the vertices. The first texture coordinate is how shiny a part is, and the second is 1 on paint.
 """
 import math
@@ -24,11 +25,11 @@ BELT, HALF = .86, .7
 YELLOW, BLACK = "#e8b410", "#15161a"
 PALETTE = {  # colour, shine
     "inside": ("#26272a", .05), "rubber": ("#1b1c1e", .1), "trim": ("#232427", .3), "chrome": ("#c9ccce", 1),
-    "seat": ("#6d675d", .05), "dash": ("#33343a", .1), "lamp": ("#f3f1e4", 1), "amber": ("#e07a18", .8),
+    "seat": ("#6d675d", .05), "dash": ("#55565b", .1), "lamp": ("#f3f1e4", 1), "amber": ("#e07a18", .8),
     "red": ("#a8161a", .8), "white": ("#eeece4", .5), "tyre": ("#1c1c1d", .08), "cream": ("#d9cda6", .5),
     "steel": ("#b9bcbe", .8), "sign": ("#f4cf3a", .5), "ink": ("#141414", .2), "gold": ("#e2b52a", .5),
     "stripe": ("#b3221f", .6), "skin": ("#9a6a4c", .1), "cloth": ("#d8d2c2", .05), "hair": ("#17130f", .1),
-    "glass": ("#1d282b", 1), "window": ("#1a2024", 1),
+    "lining": ("#b3ab99", .05), "glass": ("#1d282b", 1), "window": ("#1a2024", 1),
 }
 SCHEMES = {"yellow": {"paint": YELLOW, "roof": YELLOW}, "black": {"paint": BLACK, "roof": YELLOW}}
 OUTLINE = [(1.5, .2), (1.6, .34), (1.6, .64), (1.5, .7), (.74, BELT), (.2, 1.35), (-.45, 1.4), (-1.18, 1.37),
@@ -193,6 +194,12 @@ def shell():
     for face in done.polygons:
         if face.material_index == 0 and face.center.z > 1.33 and face.normal.z > .3:
             face.material_index = 2
+    # The inside of the cabin is pale, for whoever rides in it. The wheel arches stay dark.
+    done.materials.append(material("lining"))
+    for face in done.polygons:
+        x, y, z = face.center
+        if face.material_index == 1 and y < .65 and not (y < -.8 and z < .6):
+            face.material_index = 3
     ob = bpy.data.objects.new("shell", done)
     bpy.context.scene.collection.objects.link(ob)
     return ob
@@ -248,7 +255,7 @@ def common():
     add(box((0, -1.622, .5), (1.2, .006, .008), "ink"))
     add(pipe([(-.42, -1.3, .19), (-.42, -1.68, .19)], .02, "steel", 8))
     add(box((0, -1.612, .82), (.2, .03, .025), "trim", .006))
-    # Inside: seats, dashboard, wheel on the right, and the driver.
+    # Inside: seats and the dashboard. The wheel and the driver are parts of their own.
     lean = Matrix.Rotation(math.radians(14), 4, "X")
     for x in (-.31, .31):
         add(box((x, -.06, .5), (.44, .46, .16), "seat", .04))
@@ -258,11 +265,25 @@ def common():
     add(box((0, -1.12, .77), (1.18, .12, .42), "seat", .04, lean))
     add(box((0, .53, .8), (1.2, .22, .16), "dash", .03))
     add(box((.31, .45, .885), (.36, .16, .06), "dash", .02))
+    add(box((0, .3, 1.24), (.2, .02, .055), "ink", .008))  # mirror
+    return out
+
+
+def helm():
+    """The steering wheel, on the right. It is placed in src/models.ts too."""
+    out = []
+    add = out.append
     wheel = Matrix.Translation((.31, .27, .88)) @ Matrix.Rotation(math.radians(62), 4, "X")
     add(pipe([wheel @ Vector((.17 * math.cos(a), .17 * math.sin(a), 0)) for a in (k / 18 * math.tau for k in range(18))], .012, "ink", 5, True))
     add(pipe([wheel @ Vector((-.16, 0, 0)), wheel @ Vector((.16, 0, 0))], .012, "ink", 5))
     add(pipe([wheel @ Vector((0, 0, 0)), wheel @ Vector((0, 0, -.22))], .018, "ink", 5))
-    add(box((0, .3, 1.24), (.2, .02, .055), "ink", .008))  # mirror
+    return out
+
+
+def driver():
+    out = []
+    add = out.append
+    lean = Matrix.Rotation(math.radians(14), 4, "X")
     add(box((.31, -.2, .8), (.38, .22, .48), "cloth", .08, lean))
     add(lathe([(.05, -.06), (.05, .06)], "skin", 8, (.31, -.23, 1.06), "Z"))
     head = [(.02, -.12), (.07, -.09), (.088, -.02), (.09, .04), (.07, .1), (.02, .125)]
@@ -447,14 +468,17 @@ def main():
     scene.unit_settings.system = "METRIC"
     solid, clear = look("taxi", 1), look("taxi-glass", .45)
     base, panes, simple, tyre = common(), glass(), far_car(), wheel()
+    man, turn = driver(), helm()
     extras = {"yellow": yellow_extras(), "black": black_extras()}
     done = {}
     for name, paint in SCHEMES.items():
         done[f"{name}-body"] = bake(f"{name}-body", [*base, *extras[name]], paint, solid)
         done[f"{name}-glass"] = bake(f"{name}-glass", panes, paint, clear)
+        done[f"{name}-driver"] = bake(f"{name}-driver", [*man, *turn], paint, solid)
         done[f"{name}-far"] = bake(f"{name}-far", simple, paint, solid)
     done["wheel"] = bake("wheel", tyre, {}, solid)
-    for ob in {*base, *panes, *simple, *tyre, *extras["yellow"], *extras["black"]}:
+    done["taxi-helm"] = bake("taxi-helm", turn, {}, solid)
+    for ob in {*base, *man, *turn, *panes, *simple, *tyre, *extras["yellow"], *extras["black"]}:
         bpy.data.objects.remove(ob)
 
     (ROOT / "public/models").mkdir(parents=True, exist_ok=True)
@@ -462,7 +486,7 @@ def main():
                               export_vertex_color="ACTIVE", export_all_vertex_colors=False, export_animations=False)
     # Set out side by side to look at, on their wheels.
     for i, name in enumerate(SCHEMES):
-        for part, shift in (("body", 0), ("glass", 0), ("far", 5)):
+        for part, shift in (("body", 0), ("glass", 0), ("driver", 0), ("far", 5)):
             done[f"{name}-{part}"].location = (i * 2.4, shift, 0)
         for y in (FRONT, REAR):
             for s in (-1, 1):
@@ -470,6 +494,7 @@ def main():
                 copy.location, copy.rotation_euler = (i * 2.4 + s * TRACK, y, RADIUS), (0, 0, 0 if s > 0 else math.pi)
                 scene.collection.objects.link(copy)
     done["wheel"].location = (-2, 0, RADIUS)
+    done["taxi-helm"].location = (-3, 0, 0)
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / "art/blender/taxi.blend"), compress=True)
 

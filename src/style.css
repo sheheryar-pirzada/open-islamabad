@@ -218,12 +218,15 @@ button:focus-visible { outline: 2px solid #ffe9b8; }
   background: #f4f7f2; color: #0b6434; text-shadow: none; border-color: #f4f7f2;
 }
 #modes .hud-panel-body > button[aria-pressed="true"] svg { stroke: #0b6434; }
+#destinations .hud-panel-body > button.find { color: #2c2205; background: #f6c945; text-shadow: none; }
+#destinations .hud-panel-body > button.find svg { stroke: #2c2205; }
+#destinations .hud-panel-body > button.find:hover { background: #ffd968; }
 #action { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); }
 #action:empty { display: none; }
 #minimap {
-  position: fixed; right: 16px; bottom: 42px; width: 196px; height: 196px; overflow: hidden; z-index: 1;
+  position: fixed; right: 16px; bottom: 42px; width: 196px; height: 196px; padding: 0; overflow: hidden; z-index: 1; cursor: pointer;
   border: 4px solid #f4f7f2e6; border-radius: 50%; background: #1d4a34;
-  box-shadow: 0 10px 28px #00000055, 0 0 0 1px #0a3d2244; pointer-events: none;
+  box-shadow: 0 10px 28px #00000055, 0 0 0 1px #0a3d2244;
   transition: transform 520ms cubic-bezier(.16, 1, .3, 1), opacity 260ms ease;
 }
 /* Make way for the buttons, which an open panel pushes down. */
@@ -256,12 +259,17 @@ button:focus-visible { outline: 2px solid #ffe9b8; }
     transform: translate3d(12px, 8px, 0) scale(.94);
   }
   #help { display: none; }
-  #action { bottom: 36px; }
+  #action { bottom: 224px; } /* above the map */
+}
+/* It is all about keys. */
+@media (pointer: coarse) {
+  #help { display: none; }
+  #action { padding: 11px 16px; }
 }
 /* Beside the buttons where they fill the height of the screen. */
 @media (max-height: 580px) {
   #minimap { right: 84px; bottom: 56px; width: 128px; height: 128px; }
-  #hud-right:has(.hud-sheet.open) ~ #minimap { transform: none; opacity: 0; }
+  #hud-right:has(.hud-sheet.open) ~ #minimap { transform: none; opacity: 0; pointer-events: none; }
 }
 @media (max-width: 700px) and (min-height: 581px) {
   #minimap { right: auto; left: 12px; bottom: 84px; width: 128px; height: 128px; }

@@ -83,6 +83,8 @@ const between = (low: number, high: number) => low + Math.random() * (high - low
 export class Pedestrians {
   group: THREE.Group
   people: Person[] = []
+  /** Cars standing still, to walk round. */
+  private parked: Vehicle[] = []
   private crowd: Crowd
   private world: World
   private city: City
@@ -159,6 +161,7 @@ export class Pedestrians {
         if (!this.arrive(it, camera, player, out)) it.rest = between(0.3, 1.5)
       }
     }
+    this.parked = cars.filter(({ speed }) => Math.abs(speed) < 0.3)
     for (const it of this.people) if (it.active) this.move(it, player, onFoot, cars, driving, rain, dt)
     this.touch(player)
     this.crowd.draw(this.out(), camera)
@@ -558,7 +561,10 @@ export class Pedestrians {
   }
 
   private shut(x: number, z: number): boolean {
-    return this.dressing.blocked(x, z, 0.22) || this.city.built(x, z, 0.15)
+    return this.dressing.blocked(x, z, 0.22) || this.city.built(x, z, 0.15) || this.parked.some(({ position, yaw, wide, long }) => {
+      const [dx, dz, sin, cos] = [x - position.x, z - position.z, Math.sin(yaw), Math.cos(yaw)]
+      return Math.abs(dx * cos - dz * sin) < wide + 0.35 && Math.abs(dx * sin + dz * cos) < long + 0.35
+    })
   }
 
   /** Step round other people, and round the player. */

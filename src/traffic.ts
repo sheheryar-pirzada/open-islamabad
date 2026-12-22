@@ -9,6 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { REFLECT, REFLECT_PARS, WET } from './daylight.ts'
 import type { Headlights, Lamps } from './headlights.ts'
 import { GROUPS, type Physics } from './physics.ts'
+import type { Leg, RoadNet, Stop } from './roads.ts'
 import type { City, Segment } from './tiles.ts'
 import type { World } from './world.ts'
 
@@ -22,7 +23,7 @@ const PACE = [16, 12.5, 8.5] // metres a second on each kind of road
 const BUSWAY = 7 // metres wide, which no other road of its kind is
 
 /** A model, with its axles, half the track, the wheels, and half its length and width, all in metres. */
-interface Kind {
+export interface Kind {
   name: string; wheel: string
   front: number; rear: number; track: number; radius: number; long: number; wide: number; high: number
   head: Lamps; tail: Lamps
@@ -47,12 +48,22 @@ const KINDS: Kind[] = [
 ]
 /** The player's car, which is one of them. */
 export const SALOON = KINDS.find(({ name }) => name === 'saloon')!
+/** And the taxi they can drive. */
+export const YELLOW = KINDS[0]
 const MIX = [4, 0, 2, 3, 4, 1, 2, 4, 3] // which kinds, over and over
 
-/** One stretch of road being driven, from `from` metres along it. `way` is 1 if from a to b. */
-interface Leg { segment: Segment; way: number; from: number; length: number }
+/** What a taxi on hire has been told to do. */
+export interface Hire {
+  /** The rest of the way, and metres left of all of it. */
+  legs: Leg[]
+  left: number
+  /** Pull in and stop. */
+  halt: boolean
+  /** Go wherever it likes. */
+  wander: boolean
+}
 
-interface Taxi {
+export interface Taxi {
   kind: Kind
   paint: THREE.Color
   position: THREE.Vector3
@@ -69,7 +80,16 @@ interface Taxi {
   hurry: number
   waiting: number
   active: boolean
+  hire: Hire | null
+  /** How far it has pulled in to the kerb, 0 to 1. */
+  kerb: number
+  /** Whether the player is in it, and looking out from inside. */
+  ridden: boolean
+  inside: boolean
 }
+
+/** Roads fit for a taxi to stop on. */
+export const roomy = ({ width, under, raised }: Segment) => width >= 5 && !under && !raised
 
 /** Someone taxis must not run into. */
 export interface Obstacle { x: number; y: number; z: number; radius: number }
@@ -176,6 +196,7 @@ export class Traffic {
       this.taxis.push({
         kind, paint: new THREE.Color(kind.paints[nth % kind.paints.length] ?? '#ffffff'), position: new THREE.Vector3(), yaw: 0, pitch: 0, roll: 0, speed: 0, spin: 0, steer: 0,
         legs: [], along: 0, lane: 1, hurry: 1, waiting: 0, active: false,
+        hire: null, kerb: 0, ridden: false, inside: false,
       })
     }
     this.meshes = {}
@@ -208,7 +229,8 @@ export class Traffic {
     for (const taxi of this.taxis) {
       const away = Math.hypot(taxi.position.x - player.x, taxi.position.z - player.z)
       const stuck = taxi.waiting > 25 && away > NEAREST * 2
-      if (taxi.active && away < GONE && !stuck) continue
+      if (taxi.hire && taxi.waiting > 9 && taxi.waiting < 100) this.unblock(taxi)
+      if (taxi.active && (taxi.hire || (away < GONE && !stuck))) continue
       taxi.active = false
       if (spare-- > 0) this.appear(taxi, player)
     }
@@ -221,10 +243,98 @@ export class Traffic {
   /** Take away whatever is too close to a place. It turns up again elsewhere. */
   clear(at: THREE.Vector3) {
     for (const taxi of this.taxis) {
-      if (!taxi.active || taxi.position.distanceTo(at) > 11) continue
+      if (!taxi.active || taxi.hire || taxi.position.distanceTo(at) > 11) continue
       taxi.active = false
       taxi.position.set(Infinity, 0, Infinity)
     }
+  }
+
+  /** Someone is waiting, so take away whatever has held a hired taxi up for too long. */
+  private unblock(taxi: Taxi) {
+    if (taxi.hire!.halt || taxi.hire!.left < 3) return
+    this.clear(SPOT.set(-Math.sin(taxi.yaw), 0, -Math.cos(taxi.yaw)).multiplyScalar(6).add(taxi.position))
+    taxi.waiting = 0
+  }
+
+  /** The nearest taxi stopped within reach. */
+  stopped(at: THREE.Vector3, reach: number): Taxi | null {
+    return this.taxis.filter((it) => it.active && !it.kind.paints.length && it.speed < 0.4 && it.position.distanceTo(at) < reach + it.kind.long * 0.6)
+      .sort((a, b) => a.position.distanceToSquared(at) - b.position.distanceToSquared(at))[0] ?? null
+  }
+
+  /** Where on the network a taxi is, facing the way it can go. */
+  whereabouts(taxi: Taxi, net: RoadNet): Stop | null {
+    const [leg] = taxi.legs
+    const { kind, under, raised } = leg.segment
+    return net.snap(taxi.position.x, taxi.position.z, (s, oneWay) => {
+      if (s.kind !== kind || s.under !== under || s.raised !== raised) return false
+      const turn = Math.cos(heading({ segment: s, way: 1, from: 0, length: 0 }) - heading(leg))
+      return (oneWay ? turn : Math.abs(turn)) > 0.7
+    })
+  }
+
+  /** Send for a taxi: one that is passing, or else one from round the corner. */
+  summon(net: RoadNet, to: Stop, player: THREE.Vector3, camera: THREE.Camera): Taxi | null {
+    let best = null as { taxi: Taxi; legs: Leg[]; length: number; from: Stop | null } | null
+    const cabs = this.taxis.filter((it) => !it.kind.paints.length && !it.hire)
+    for (const taxi of cabs) {
+      if (!taxi.active || taxi.position.distanceTo(player) > 260) continue
+      const from = this.whereabouts(taxi, net)
+      const way = from && from.distance < 8 && net.route(from, to, taxi.yaw)
+      if (way && way.length > 25 && way.length < (best?.length ?? 650)) best = { taxi, legs: way.legs, length: way.length, from: null }
+    }
+    const look = camera.getWorldDirection(new THREE.Vector3())
+    for (let i = 0; i < 30 && !best; i++) {
+      const [angle, out] = [Math.random() * Math.PI * 2, 130 + Math.random() * 200]
+      const from = net.snap(player.x + Math.sin(angle) * out, player.z + Math.cos(angle) * out, roomy)
+      if (!from) continue
+      const [dx, dz] = [from.x - camera.position.x, from.z - camera.position.z]
+      const away = Math.hypot(dx, dz)
+      if (away < 60 || (away < 170 && dx * look.x + dz * look.z > 0 && i < 20)) continue
+      const way = net.route(from, to)
+      if (!way || way.length < 60 || way.length > 1100 || !this.allowed(from.x, from.z)) continue
+      const spare = cabs.filter((it) => !it.active || it.position.distanceTo(player) > 200)
+        .sort((a, b) => Number(a.active) - Number(b.active) || b.position.distanceTo(player) - a.position.distanceTo(player))[0] ?? cabs[0]
+      if (spare) best = { taxi: spare, legs: way.legs, length: way.length, from }
+    }
+    if (!best) return null
+    if (best.from) this.setDown(best.taxi, best.legs)
+    this.send(best.taxi, best.legs)
+    return best.taxi
+  }
+
+  /** Keep a taxi where it is, for someone getting in or out. */
+  hold(taxi: Taxi) {
+    taxi.hire = { legs: [], left: 0, halt: true, wander: false }
+  }
+
+  /** Let a taxi go about its own business again. */
+  release(taxi: Taxi) {
+    taxi.hire = null
+    taxi.waiting = 0
+  }
+
+  /** Give a taxi a way to go, from where it is. */
+  send(taxi: Taxi, legs: Leg[]) {
+    taxi.legs = [legs[0]]
+    taxi.along = legs[0].from
+    taxi.waiting = 0
+    taxi.hire = { legs: legs.slice(1), left: Infinity, halt: false, wander: false }
+  }
+
+  /** Stand a taxi at the start of a way. */
+  setDown(taxi: Taxi, legs: Leg[]) {
+    taxi.legs = [legs[0]]
+    taxi.along = legs[0].from
+    taxi.lane = -1
+    taxi.hurry = 1
+    taxi.kerb = taxi.steer = taxi.waiting = 0
+    const at = this.spot(taxi, legs[0], taxi.along)
+    taxi.position.set(at.x, this.world.street(at.x, at.z), at.z)
+    taxi.yaw = heading(legs[0])
+    taxi.speed = PACE[legs[0].segment.kind] * 0.5
+    taxi.active = true
+    this.settle(taxi, 1)
   }
 
   /** Put a taxi on a road at random, out of the player's way. */
@@ -250,7 +360,7 @@ export class Traffic {
     taxi.position.set(at.x, this.world.deck(at.x, at.z, top) ?? this.world.street(at.x, at.z), at.z)
     taxi.yaw = heading(taxi.legs[0])
     taxi.speed = PACE[segment.kind] * 0.6
-    taxi.steer = taxi.waiting = 0
+    taxi.steer = taxi.waiting = taxi.kerb = 0
     taxi.active = true
     this.settle(taxi, 1)
   }
@@ -298,18 +408,24 @@ export class Traffic {
   }
 
   /** The point in the lane some way along a leg. */
-  private spot(taxi: Taxi, { segment, way, length }: Leg, along: number) {
+  private spot(taxi: Taxi, { segment, way, length, oneWay = this.isOneWay(segment) }: Leg, along: number) {
     const { ax, az, bx, bz, width } = segment
     const t = clamp(along / length, 0, 1)
     const u = way > 0 ? t : 1 - t
     const [dx, dz] = [((bx - ax) / length) * way, ((bz - az) / length) * way]
     // Left is towards (dz, -dx). Two-way roads have one lane each way.
-    const left = this.isOneWay(segment) ? (width > 7 ? -taxi.lane * width * 0.22 : 0) : width * 0.25
+    const lane = oneWay ? (width > 7 ? -taxi.lane * width * 0.22 : 0) : width * 0.25
+    const left = lane + (Math.max(width / 2 - 0.95, lane) - lane) * taxi.kerb
     return { x: ax + (bx - ax) * u + dz * left, z: az + (bz - az) * u - dx * left }
   }
 
   /** Choose where to go at the end of the last known leg. */
   private extend(taxi: Taxi) {
+    if (taxi.hire && !taxi.hire.wander) {
+      const next = taxi.hire.legs.shift()
+      if (next) taxi.legs.push(next)
+      return !!next
+    }
     const last = taxi.legs[taxi.legs.length - 1]
     const { segment } = last
     const [x, z] = last.way > 0 ? [segment.bx, segment.bz] : [segment.ax, segment.az]
@@ -349,7 +465,8 @@ export class Traffic {
       taxi.along += 0.5
       if (taxi.along >= taxi.legs[0].length) {
         if (taxi.legs.length < 2 && !this.extend(taxi)) {
-          taxi.waiting = 100
+          if (taxi.hire && !taxi.hire.wander) taxi.along = taxi.legs[0].length
+          else taxi.waiting = 100
           break
         }
         taxi.legs.shift()
@@ -370,9 +487,19 @@ export class Traffic {
     let want = PACE[kind] * taxi.hurry * (width < 6 ? 0.75 : 1)
     want = Math.max(3.2, want * (1 - Math.min(bend, 1.2) * 0.72)) * (1 - 0.2 * WET.value) // slower in the wet
 
+    const { hire } = taxi
+    if (hire && !hire.wander) {
+      const rest = (legs: Leg[]) => legs.reduce((sum, { from, length }) => sum + length - from, 0)
+      hire.left = Math.hypot(at.x - position.x, at.z - position.z) + taxi.legs[0].length - taxi.along + rest(taxi.legs.slice(1)) + rest(hire.legs)
+      want = hire.left < 1.6 ? 0 : Math.min(want, Math.sqrt(3.2 * hire.left))
+    }
+    if (hire?.halt) want = 0
+    const pulling = hire && (hire.halt || (!hire.wander && hire.left < 34))
+    taxi.kerb = clamp(taxi.kerb + (pulling ? dt / 2.2 : -dt / 2), 0, 1)
+
     const room = this.room(taxi, obstacles)
     want = Math.min(want, Math.max(0, (room - 1.6) * 0.9))
-    taxi.speed += clamp(want - taxi.speed, -9 * dt, 2.4 * dt)
+    taxi.speed += clamp(want - taxi.speed, (hire?.halt ? -3.2 : -9) * dt, 2.4 * dt)
     if (taxi.speed < 0.05 && want === 0) taxi.speed = 0
     taxi.waiting = taxi.waiting >= 100 ? 100 : taxi.speed < 0.3 ? taxi.waiting + dt : 0
 
@@ -430,7 +557,7 @@ export class Traffic {
   /** Move the solid shapes to the closest taxis. */
   private touch(player: THREE.Vector3) {
     const near = this.taxis
-      .filter((t) => t.active && t.position.distanceToSquared(player) < SOLID * SOLID)
+      .filter((t) => t.active && !t.ridden && t.position.distanceToSquared(player) < SOLID * SOLID)
       .sort((a, b) => a.position.distanceToSquared(player) - b.position.distanceToSquared(player))
       .slice(0, this.bodies.length)
     for (const slot of this.bodies) if (slot.taxi && !near.includes(slot.taxi)) slot.taxi = null
@@ -451,6 +578,11 @@ export class Traffic {
       body.setNextKinematicTranslation(this.physics.toLocal(taxi.position))
       body.setNextKinematicRotation(this.pose(taxi, TURN))
     }
+  }
+
+  /** Where a taxi stands. */
+  standing(taxi: Taxi, out: THREE.Matrix4): THREE.Matrix4 {
+    return out.compose(taxi.position, this.pose(taxi, TURN), ONE)
   }
 
   light(lights: Headlights, camera: THREE.Vector3) {
@@ -478,7 +610,7 @@ export class Traffic {
         continue
       }
       put(`${name}-body`, BODY, paint)
-      put(`${name}-glass`, BODY)
+      if (!taxi.inside) put(`${name}-glass`, BODY)
       if (this.meshes[`${name}-driver`]) put(`${name}-driver`, BODY) // taxi drivers are part of the taxi
       for (const z of [front, rear]) {
         for (const side of [-1, 1]) {

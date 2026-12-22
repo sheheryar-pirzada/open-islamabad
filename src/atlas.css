@@ -1,0 +1,95 @@
+#atlas {
+  width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden;
+  color: #f7faf6; background: #1d4a34; font: 500 15px/1.35 Barlow, sans-serif;
+}
+#atlas[open] { display: grid; grid-template-columns: minmax(0, 1fr) 340px; }
+#atlas::backdrop { background: none; }
+.atlas-map { position: relative; min-width: 0; min-height: 0; }
+.atlas-map canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none; }
+.atlas-zoom { position: absolute; left: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 6px; }
+.atlas-zoom button {
+  width: 44px; height: 44px; padding: 0; font: 600 24px/1 Barlow, sans-serif; color: #f7faf6; cursor: pointer;
+  background: #0b6434e6; border: 2px solid #f4f7f2e6; border-radius: 10px;
+}
+.atlas-board {
+  display: flex; flex-direction: column; gap: 12px; min-height: 0; padding: 18px;
+  background: linear-gradient(180deg, #14854b, #0b6434); border-left: 4px solid #f4f7f2;
+}
+.atlas-board header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.atlas-board h2 { margin: 0; font: 700 28px/1.1 Oswald, "Arial Narrow", sans-serif; }
+.atlas-board h2:focus { outline: none; }
+.atlas-close {
+  display: grid; place-items: center; width: 44px; height: 44px; margin: -6px -6px -6px 0; padding: 0; color: inherit; cursor: pointer;
+  background: #ffffff1f; border: 0; border-radius: 50%;
+}
+.atlas-close svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.atlas-board input {
+  width: 100%; padding: 11px 14px; font: 500 16px/1.2 Barlow, sans-serif; color: #0b3d22; background: #f7faf6;
+  border: 0; border-radius: 9px; -webkit-user-select: text; user-select: text;
+}
+.atlas-list { flex: 1 1 0; min-height: 0; overflow-y: auto; margin: 0 -8px; padding: 0 8px; scrollbar-color: #f4f7f280 transparent; }
+.atlas-list button {
+  display: flex; align-items: center; gap: 11px; width: 100%; padding: 10px 8px; text-align: left; cursor: pointer;
+  font: 600 16px/1.2 Barlow, sans-serif; color: inherit; background: none; border: 0; border-bottom: 1px solid #f4f7f22e;
+}
+.atlas-list svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.atlas-list span { flex: 1; min-width: 0; }
+.atlas-list small { font: 500 14px/1 Barlow, sans-serif; color: #d5ebdc; }
+.atlas-list p { padding: 8px; }
+.atlas-chosen { margin-bottom: 10px; font-weight: 600; font-size: 16px; }
+.atlas-choices { display: flex; flex-direction: column; gap: 8px; }
+.atlas-choices button {
+  padding: 12px; font: 600 17px/1.2 Barlow, sans-serif; color: #f7faf6; background: #ffffff1f; border: 1px solid #f4f7f24d; border-radius: 9px; cursor: pointer;
+}
+.atlas-choices button:first-child { color: #2c2205; background: #f6c945; border-color: #f6c945; }
+.atlas-choices button:disabled { color: #f7faf6; background: #ffffff14; border-color: transparent; opacity: .6; cursor: default; }
+@media (hover: hover) {
+  .atlas-list button:hover, .atlas-close:hover, .atlas-choices button:not(:first-child, :disabled):hover { background: #ffffff33; }
+  .atlas-choices button:first-child:not(:disabled):hover { background: #ffd968; }
+}
+#atlas :is(button, input):focus-visible { outline: 3px solid #ffd76a; outline-offset: 2px; }
+@media (max-width: 700px) {
+  #atlas[open] { grid-template-columns: none; grid-template-rows: minmax(0, 1fr) minmax(0, 54dvh); }
+  .atlas-board { padding: 14px 16px; gap: 10px; border-left: 0; border-top: 4px solid #f4f7f2; }
+}
+@media (max-height: 480px) {
+  #atlas[open] { grid-template-columns: minmax(0, 1fr) 320px; }
+  .atlas-board { padding: 10px 14px; gap: 7px; }
+  .atlas-board h2 { font-size: 21px; }
+  .atlas-board input { padding: 8px 12px; }
+  .atlas-chosen { margin-bottom: 6px; }
+  .atlas-choices { flex-direction: row; }
+  .atlas-choices button { flex: 1; padding: 9px 6px; font-size: 15px; }
+}
+
+/* The card under the street sign. */
+#trip {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 14px; row-gap: 10px;
+  width: max-content; max-width: min(400px, calc(100vw - 36px)); padding: 13px 18px; color: #f7faf6;
+  background: linear-gradient(180deg, #14854be6, #0b6434eb); border: 3px solid #f4f7f2e6; border-radius: 13px;
+  box-shadow: 0 10px 28px #00000055, 0 0 0 1px #0a3d2244;
+}
+#trip[hidden] { display: none; }
+.welcoming #trip { visibility: hidden; }
+#trip .trip-arrow { width: 34px; height: 34px; fill: none; stroke: #ffc94d; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+#trip .trip-arrow[hidden] { display: none; }
+#trip .trip-arrow[hidden] + div { grid-column: 1 / -1; }
+#trip strong { display: block; font: 600 22px/1.15 Oswald, "Arial Narrow", sans-serif; letter-spacing: .01em; }
+#trip p { margin-top: 2px; font: 600 15px/1.3 Barlow, sans-serif; color: #e3f2e7; }
+#trip p:empty { display: none; }
+.trip-choices { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.trip-choices:empty { display: none; }
+.trip-choices button {
+  display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; font: 600 14px/1.2 Barlow, sans-serif; color: #f7faf6; cursor: pointer;
+  background: #ffffff1f; border: 1px solid #f4f7f24d; border-radius: 8px;
+}
+.trip-choices button:hover { background: #ffffff38; }
+.trip-choices kbd { font: 600 12px/1 Barlow, sans-serif; color: #d5ebdc; }
+@media (pointer: coarse) { .trip-choices kbd { display: none; } .trip-choices button { padding: 11px 14px; } }
+@media (max-width: 700px), (max-height: 580px) {
+  #where { gap: 8px; }
+  #trip { padding: 9px 13px; max-width: min(330px, calc(100vw - 24px)); row-gap: 8px; }
+  #trip strong { font-size: 18px; }
+  #trip p { font-size: 14px; }
+  #trip .trip-arrow { width: 26px; height: 26px; }
+}

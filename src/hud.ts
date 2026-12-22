@@ -1,8 +1,8 @@
 /** Place names, the current sector, and buttons for getting around. */
 import * as THREE from 'three'
 import type { Drone } from './drone.ts'
-import { MODES, type Mode, type Player } from './player.ts'
-import { QUARTER, SECTOR, sectorAt } from './sectors.ts'
+import { WAYS, type Player, type Way } from './player.ts'
+import { nameOf, QUARTER, SECTOR } from './sectors.ts'
 import type { Prefs } from './store.ts'
 import type { World } from './world.ts'
 
@@ -19,14 +19,17 @@ export const DESTINATIONS: [string, number, number, number, number, number][] = 
   ['Rawal Lake', 33.7015, 73.1255, 3200, 900, 200],
 ]
 
-const NAMES: Record<Mode, string> = { walk: 'Walk', drive: 'Drive', glide: 'Paraglide', drone: 'Drone' }
-const HELP: Record<Mode, string> = {
-  walk: 'Arrows to walk · WASD orbit · Shift run · Space jump · Click to look with the mouse, Esc to release',
+const NAMES: Record<Way, string> = { walk: 'Walk', drive: 'Drive', glide: 'Paraglide', drone: 'Drone', taxi: 'Drive a taxi', ride: 'Take a taxi' }
+const HELP: Record<Way, string> = {
+  walk: 'Arrows to walk · WASD orbit · Shift run · Space jump · Click to look with the mouse',
   drive: 'Arrows to go, brake and steer · WASD orbit · Space handbrake · F get out · R back to the road',
+  taxi: 'Arrows to go, brake and steer · Stop beside your passenger · F get out · R back to the road',
+  ride: 'Drag or WASD to look about · C change seat · F get out · G go somewhere else',
   glide: '← / → turn · ↑ faster · ↓ slower · WASD orbit · Space come down · Circle under the kites, or fly along the hills, to climb',
   drone: 'Drag to look · Arrows to fly · WASD orbit · E / Q up and down · Shift faster',
 }
 
+const TOUCH = matchMedia('(pointer: coarse)').matches
 const $ = (id: string) => document.getElementById(id)!
 
 export const DEST_ICONS: Record<string, string> = {
@@ -41,7 +44,9 @@ export const DEST_ICONS: Record<string, string> = {
   'Rawal Lake': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16c1.8 0 1.8-1.8 3.6-1.8S8.4 16 10.2 16s1.8-1.8 3.6-1.8 1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8"/><path d="M3 20c1.8 0 1.8-1.8 3.6-1.8S8.4 20 10.2 20s1.8-1.8 3.6-1.8 1.8 1.8 3.6 1.8 1.8-1.8 3.6-1.8"/><path d="M4 13c2.2-3.6 5-5.5 8-5.5S17.8 9.4 20 13"/></svg>',
 }
 
-export const MODE_ICONS: Record<Mode, string> = {
+export const MODE_ICONS: Record<Way, string> = {
+  taxi: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16v-3.4L17.8 9.6H6.2L4 13.6V17Z"/><path d="M9.5 9.6V6.4h5v3.2"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/><path d="M7 13.2h10"/></svg>',
+  ride: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="5" r="2"/><path d="M6.5 21v-6l-2-2V9.5h3l4 2.5"/><path d="M13.5 21v-5.5l2-3.5H20"/><path d="M13.5 17.5H21"/></svg>',
   walk: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="5" r="2"/><path d="M8 21l2.2-6.2L8 12.5 10.5 9H14l2 3.5 3 1.5"/><path d="m10.2 14.8 3.3 1.4L16 21"/></svg>',
   drive: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16h16v-3.2L17.5 9H6.5L4 12.8V16Z"/><path d="M7 16v2M17 16v2"/><circle cx="7.5" cy="16" r="1.4"/><circle cx="16.5" cy="16" r="1.4"/><path d="M7 12.2h10"/></svg>',
   glide: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.5c4-5.2 15-5.2 19 0"/><path d="M4.5 10 12 14.2 19.5 10"/><circle cx="12" cy="16.6" r="1.5"/><path d="M12 18.1V21"/></svg>',
@@ -79,15 +84,22 @@ export class Hud {
   private shown = true
   private prefs: Prefs
   private onPrefs: (prefs: Prefs) => void
-  private named: World['info']['places']
 
-  constructor(world: World, drone: Drone, player: Player, prefs: Prefs, onPrefs: (prefs: Prefs) => void) {
+  constructor(world: World, drone: Drone, player: Player, prefs: Prefs, onPrefs: (prefs: Prefs) => void, onFind: () => void) {
     this.world = world
     this.camera = drone.camera
     this.player = player
     this.prefs = { ...prefs }
     this.onPrefs = onPrefs
     this.shown = prefs.labels
+    const find = document.createElement('button')
+    find.className = 'find'
+    find.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V9.5C5 7 6.8 5.5 9 5.5h9"/><path d="m14.5 2 4 3.5-4 3.5"/></svg><span>Show me the way…</span>'
+    find.onclick = () => {
+      find.blur()
+      onFind()
+    }
+    $('destinations').querySelector('.hud-panel-body')!.append(find)
     for (const [name, lat, lon, distance, height, from] of DESTINATIONS) {
       const [x, z] = world.fromLatLon(lat, lon)
       const button = document.createElement('button')
@@ -112,8 +124,7 @@ export class Hud {
     for (const [name, [x, z]] of world.info.sectors) if (QUARTER.test(name)) mark(name, x, z)
     for (const [name, , x, z] of world.info.places) mark(name.replace(' ', '-'), x, z)
     for (const [name, [x, z]] of world.info.sectors) mark(name, x, z)
-    this.named = world.info.places.filter(([, kind]) => !['city', 'locality', 'square'].includes(kind))
-    for (const mode of Object.values(MODES)) {
+    for (const mode of Object.values(WAYS)) {
       const button = document.createElement('button')
       button.dataset.mode = mode
       button.innerHTML = MODE_ICONS[mode]
@@ -122,7 +133,7 @@ export class Hud {
       button.append(label)
       button.onclick = () => {
         button.blur()
-        player.go(mode)
+        player.take(mode)
       }
       $('modes').querySelector('.hud-panel-body')!.append(button)
     }
@@ -130,8 +141,8 @@ export class Hud {
       $('action').blur()
       player.act()
     }
-    player.onMode = (mode) => this.showMode(mode)
-    this.showMode(player.mode)
+    player.onMode = () => this.showMode(player.way)
+    this.showMode(player.way)
     this.bindSheets()
     addEventListener('keydown', (e) => {
       if (e.code === 'KeyL' && !e.repeat) {
@@ -142,13 +153,13 @@ export class Hud {
     })
   }
 
-  private showMode(mode: Mode) {
+  private showMode(mode: Way) {
     for (const button of $('modes').querySelectorAll('button[data-mode]')) {
       button.setAttribute('aria-pressed', String((button as HTMLButtonElement).dataset.mode === mode))
     }
     const fab = $('modes').querySelector('.hud-fab')
     if (fab) fab.innerHTML = MODE_ICONS[mode]
-    $('help').textContent = `${HELP[mode]}${mode === 'drone' ? '' : ' · N map'} · L labels · M sound · T time of day`
+    $('help').textContent = `${HELP[mode]}${mode === 'drone' ? '' : ' · N map'}${mode === 'ride' ? '' : ' · G go somewhere'} · L labels · M sound · T time of day`
   }
 
   private bindSheets() {
@@ -219,7 +230,7 @@ export class Hud {
     const { altitude, action } = this.player
     if ($('action').dataset.does !== action) {
       $('action').dataset.does = action
-      $('action').textContent = action && `${action} (F)`
+      $('action').textContent = action && (TOUCH ? action : `${action} (F)`)
     }
     const p = new THREE.Vector3()
     for (const { element, position, landmark, reach } of this.labels) {
@@ -238,13 +249,7 @@ export class Hud {
   /** Slower-changing text; no need to do this every frame. */
   updateText({ time, weather }: { time: string; weather: string }) {
     const { x, z } = this.player.position
-    let best = sectorAt(this.world.info.sectors, x, z)
-    let nearest = best ? 0 : 2200
-    for (const [name, , px, pz] of this.named) {
-      const d = Math.hypot(px - x, pz - z)
-      if (d < nearest) [best, nearest] = [name, d]
-    }
-    $('place').textContent = best || (this.world.ground(x, z) > 700 ? 'Margalla Hills' : 'Islamabad')
+    $('place').textContent = nameOf(this.world.info, x, z) || (this.world.ground(x, z) > 700 ? 'Margalla Hills' : 'Islamabad')
     $('altitude').replaceChildren(...this.status())
     $('sky').replaceChildren(chip(ICONS.clock, time), ...(weather ? [chip(ICONS.weather, weather)] : []))
   }
@@ -253,6 +258,7 @@ export class Hud {
     const { mode, car, glider, altitude, position } = this.player
     const kmh = (speed: number) => `${Math.round(Math.abs(speed) * 3.6)} km/h`
     if (mode === 'drive') return [chip(ICONS.speed, kmh(car.speed))]
+    if (mode === 'ride') return [chip(ICONS.speed, kmh(this.player.course.pace))]
     if (mode === 'walk') return [chip(ICONS.sea, `${Math.round(this.world.ground(position.x, position.z))} m above the sea`)]
     const height = chip(ICONS.height, `${Math.round(altitude)} m above the ground`)
     if (mode === 'drone') return [height]

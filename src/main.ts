@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import './style.css'
+import { Atlas } from './atlas.ts'
 import { Atmosphere, TIME_CHOICES } from './atmosphere.ts'
 import { Soundscape } from './audio.ts'
 import { Benches } from './benches.ts'
@@ -11,14 +12,15 @@ import { Dressing } from './dressing.ts'
 import { Drone } from './drone.ts'
 import { Kites } from './glider.ts'
 import { Grass } from './ground.ts'
+import { far, Guide, lasting } from './guide.ts'
 import { Headlights } from './headlights.ts'
 import { Hud, setStatus } from './hud.ts'
 import { store } from './store.ts'
 import { Input } from './input.ts'
+import { Jobs } from './jobs.ts'
 import { blow, loadKit } from './kit.ts'
 import { MetroStation } from './metro.ts'
 import { Minimap } from './minimap.ts'
-import { RIDE } from './models.ts'
 import { Monument } from './monument.ts'
 import { Mosque } from './mosque.ts'
 import { Pace } from './pace.ts'
@@ -26,11 +28,14 @@ import { Picture } from './picture.ts'
 import { Pedestrians, type Vehicle } from './pedestrians.ts'
 import { Physics } from './physics.ts'
 import { Player } from './player.ts'
+import { Rides } from './rides.ts'
+import { RoadNet } from './roads.ts'
 import { School } from './school.ts'
 import { Light, makeHorizon, makeSky, type Grounds } from './scenery.ts'
 import { City } from './tiles.ts'
-import { timings } from './timing.ts'
-import { SALOON, Traffic } from './traffic.ts'
+import { timed, timings } from './timing.ts'
+import { Traffic } from './traffic.ts'
+import { Trip, type Card } from './trip.ts'
 import { makeDeck } from './deck.ts'
 import { makeTunnel } from './tunnel.ts'
 import { Welcome } from './welcome.ts'
@@ -89,8 +94,35 @@ async function start() {
     },
   })
   player.onCar = (at) => traffic.clear(at)
+  // The way from place to place, and what to use it for.
+  const net = new RoadNet()
+  let joining: Generator<void> | null = null
+  const guide = new Guide(world, player, net)
+  const atlas = new Atlas(world, city, player, guide)
+  const trip = new Trip()
+  const rides = new Rides(player, traffic, guide, net, atlas, trip, camera)
+  const jobs = new Jobs(world, city, physics, player, guide, net, trip)
+  guide.onArrive = (place) => trip.tell('You have arrived', place.name)
+  const find = () => {
+    if (player.mode === 'ride') rides.ask()
+    else atlas.open({
+      title: 'Where to?',
+      choices: [
+        { label: 'Show me the way', pick: (place) => guide.set(place) },
+        { label: 'Take a taxi there', pick: (place) => {
+          guide.set(place)
+          rides.hail()
+        } },
+      ],
+      other: guide.place && !jobs.busy ? { label: 'Stop showing the way', pick: () => guide.clear() } : undefined,
+    })
+  }
+  const card = (): Card | null => rides.card ?? jobs.card ?? (guide.place && {
+    pointer: guide.pointer, title: guide.words, note: `${guide.place.name} · ${far(guide.left)} · ${lasting(guide.seconds)}`,
+    choices: [{ label: 'Cancel', key: 'X', pick: () => guide.clear() }],
+  })
   const kites = new Kites(world)
-  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, tunnels, player.group, kites.mesh, dressing.group, grass.mesh, traffic.group, buses.group, people.group)
+  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, tunnels, player.group, kites.mesh, dressing.group, grass.mesh, traffic.group, buses.group, people.group, guide.group, jobs.group)
   const saved = store.load()
   // ?time=night and ?weather=65 (a WMO weather code) show a particular sky.
   const asked = new URLSearchParams(location.search)
@@ -103,14 +135,16 @@ async function start() {
   const sound = new Soundscape(saved.prefs.muted, (muted) => store.savePrefs({ ...store.load().prefs, muted }))
   sound.mount(document.querySelector('#hud-right')!)
   air.mount(document.querySelector('#hud-right')!)
-  const minimap = new Minimap(world, city, player, traffic, buses, saved.prefs.map, (map) => store.savePrefs({ ...store.load().prefs, map }))
+  const minimap = new Minimap(world, city, player, traffic, buses, guide, saved.prefs.map,
+    (map) => store.savePrefs({ ...store.load().prefs, map }), find, () => rides.coming)
   addEventListener('keydown', (event) => {
     if (event.repeat || document.body.classList.contains('welcoming')) return
     if (event.code === 'KeyM') sound.setMuted(!sound.muted)
     if (event.code === 'KeyT') air.next()
     if (event.code === 'KeyN') minimap.toggle()
+    if (event.code === 'KeyG' && !event.metaKey && !event.ctrlKey) find()
   })
-  const hud = new Hud(world, drone, player, saved.prefs, (prefs) => store.savePrefs({ ...store.load().prefs, labels: prefs.labels }))
+  const hud = new Hud(world, drone, player, saved.prefs, (prefs) => store.savePrefs({ ...store.load().prefs, labels: prefs.labels }), find)
 
   // Start above Blue Area, looking up the avenue to the mosque and the hills.
   // ?at=x,z,height,yaw,pitch opens a particular view instead.
@@ -129,7 +163,7 @@ async function start() {
   const remember = () => {
     const { mode, position } = player
     const { yaw, pitch } = player.view()
-    store.saveLast({ mode, x: position.x, y: position.y, z: position.z, yaw, pitch })
+    store.saveLast({ mode: mode === 'ride' ? 'walk' : mode, x: position.x, y: position.y, z: position.z, yaw, pitch })
   }
   addEventListener('pagehide', remember)
   addEventListener('visibilitychange', () => {
@@ -153,7 +187,7 @@ async function start() {
   const was = new THREE.Vector3()
   const ahead = new THREE.Vector3()
   const chassis = new THREE.Matrix4()
-  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses, people, sound, air, lights, minimap, pace, timings }
+  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses, people, sound, air, lights, minimap, pace, timings, net, guide, atlas, rides, jobs, trip }
   if (import.meta.env.DEV) Object.assign(window, { game: state })
   renderer.setAnimationLoop((now) => {
     pace.frame((now - last) / 1000, ready && state.settled)
@@ -173,12 +207,25 @@ async function start() {
     benches.update(camera.position)
     if (ready) {
       const cars: Vehicle[] = traffic.taxis.filter((it) => it.active).map(({ position, yaw, speed, kind }) => ({ position, yaw, speed, wide: kind.wide, long: kind.long }))
-      const own = player.mode === 'drive' ? { position: player.car.position, yaw: player.car.yaw, speed: player.car.speed, wide: SALOON.wide, long: SALOON.long } : null
+      const { wide, long } = player.car.model.make.kind
+      const own = player.mode === 'drive' ? { position: player.car.position, yaw: player.car.yaw, speed: player.car.speed, wide, long } : null
       if (own) cars.push(own)
       people.update(camera, player.position, player.mode === 'walk', cars, own, air.hour, air.wet, dt)
       const inTheWay = [...player.inTheWay(), ...people.inTheWay()]
       buses.update(camera.position, player.position, inTheWay, traffic.taxis, dt)
       traffic.update(camera.position, player.position, [...inTheWay, ...buses.inTheWay(player.position)], dt)
+      player.ride(dt)
+      rides.update(dt)
+      jobs.update(dt)
+    }
+    guide.update(dt)
+    // Join the roads up, a little each frame, once the whole city is here.
+    if (!net.ready && city.loaded === city.tiles.length) {
+      joining ??= net.build(city.tiles.map(({ x, z, data }) => ({ x, z, data: data! })), city.tileSize, (x, z) => !grounds.contains(x, z))
+      timed('roads', () => {
+        const end = performance.now() + 3
+        while (performance.now() < end && !joining!.next().done);
+      })
     }
     grass.update(camera.position)
     if (!ready && city.loaded >= 40) {
@@ -193,12 +240,12 @@ async function start() {
     air.update(dt, camera.position, !under)
     lights.begin(air.dim)
     if (player.mode === 'drive') {
-      const { group } = player.car.model
+      const { group, make: { ride, kind } } = player.car.model
       group.updateMatrix()
-      chassis.makeTranslation(0, -RIDE, 0).premultiply(group.matrix)
-      lights.add(chassis, SALOON.head, chassis, SALOON.tail, camera.position)
-      lights.drive(chassis, SALOON.head)
-    }
+      chassis.makeTranslation(0, -ride, 0).premultiply(group.matrix)
+      lights.add(chassis, kind.head, chassis, kind.tail, camera.position)
+      lights.drive(chassis, kind.head)
+    } else if (player.taxi) lights.drive(traffic.standing(player.taxi, chassis), player.taxi.kind.head)
     if (ready) {
       traffic.light(lights, camera.position)
       buses.light(lights, camera.position)
@@ -207,6 +254,8 @@ async function start() {
     light.follow(camera, world.ground(camera.position.x, camera.position.z, camera.position.y))
     hud.update()
     minimap.update(dt)
+    trip.show(card())
+    atlas.update()
     if (now > textDue) {
       textDue = now + 250
       hud.updateText(air.text)

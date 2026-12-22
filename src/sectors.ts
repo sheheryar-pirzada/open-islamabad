@@ -47,3 +47,15 @@ export function sectorAt(sectors: World['info']['sectors'], x: number, z: number
   // Streets along the edge belong to the quarter; the markaz in the middle only to the sector.
   return nearest < 40 ? quarter : whole || quarter
 }
+
+/** What to call a place: its sector, or else whatever is named nearby. */
+export function nameOf({ sectors, places }: World['info'], x: number, z: number, reach = 2200): string {
+  let best = sectorAt(sectors, x, z)
+  let nearest = best ? 0 : reach
+  for (const [name, kind, px, pz] of places) {
+    if (['city', 'locality', 'square'].includes(kind)) continue
+    const d = Math.hypot(px - x, pz - z)
+    if (d < nearest) [best, nearest] = [name, d]
+  }
+  return best
+}
