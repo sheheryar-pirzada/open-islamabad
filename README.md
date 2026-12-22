@@ -1,0 +1,47 @@
+# Open Islamabad
+
+Explore Islamabad in the browser: on foot, at the wheel, in a taxi, on the Metro Bus, under a paraglider or as a drone. The streets, buildings and hills are laid out from open map data. Faisal Mosque, the Pakistan Monument, the Centaurus and the Metro stations are modelled by hand.
+
+Made with Three.js, TypeScript, Vite, Rapier and Blender.
+
+## Run it
+
+You need [Node.js](https://nodejs.org), [uv](https://docs.astral.sh/uv/) and [Git LFS](https://git-lfs.com). Run `git lfs install` before you clone, or the models will be missing.
+
+```
+npm install
+npm run data      # download the raw map data into data/ (about 700 MB)
+npm run map       # turn it into the map the game loads
+npm run weather   # optional: saved weather, for when the live kind cannot be reached
+npm run dev
+```
+
+The map is not kept in Git, so the game does not start until `npm run map` has been run.
+
+`npm run build` puts the finished game in `dist`. It is all static files, so any web host will do.
+
+## Controls
+
+| Key | |
+|---|---|
+| 1 to 7 | Walk, drive, paraglide, drone, drive a taxi, take a taxi, Metro Bus |
+| Arrows | Move |
+| F | Get in, get out, or talk |
+| G | Go somewhere |
+| T, N, M | Time of day, minimap, sound |
+
+## Models
+
+They are built by scripts, so Blender is only needed to change them. Each has its own command, such as `npm run mosque` or `npm run taxi`: see `package.json`. The commands expect Blender in the macOS Applications folder.
+
+## Licence
+
+The code and the models are under the [MIT licence](LICENSE). The data they are made from keeps its own terms:
+
+- **Map:** © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the ODbL. This covers `public/routes/red-line.json` and the map you generate.
+- **Buildings:** also Microsoft building footprints, under the ODbL.
+- **Terrain:** Copernicus DEM, © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.
+- **Weather:** [Open-Meteo](https://open-meteo.com/), CC BY 4.0.
+- **People:** bodies, hair and some of the clothes are from [MakeHuman](http://www.makehumancommunity.org), CC0.
+
+If you publish the game, keep the credits at the foot of the screen.
