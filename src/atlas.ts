@@ -1,7 +1,7 @@
 /** The whole city on a map, to choose somewhere to go. */
 import './atlas.css'
 import { Chart, LAND, type Sheet } from './chart.ts'
-import { DESTINATIONS, DEST_ICONS } from './hud.ts'
+import { DESTINATIONS, DEST_ICONS, MODE_ICONS } from './hud.ts'
 import { far, lasting, type Guide, type Place } from './guide.ts'
 import type { Player } from './player.ts'
 import type { Leg, Route } from './roads.ts'
@@ -16,7 +16,7 @@ const [CLOSEST, WIDEST] = [260, 16000] // metres from the middle to the edge
 const LISTED = 40
 const TAP = 7 // pixels a finger may slip
 
-interface Spot extends Place { kind: 'landmark' | 'sector' | 'place' }
+interface Spot extends Place { kind: 'landmark' | 'sector' | 'place' | 'stop' }
 
 export interface Question {
   title: string
@@ -24,6 +24,11 @@ export interface Question {
   choices: { label: string; pick: (place: Place) => void }[]
   /** What can be done without one. */
   other?: { label: string; pick: () => void }
+  /** Only these to choose from, with what to say of each, a line to draw, and one that is chosen already. */
+  spots?: Place[]
+  detail?: (place: Place) => string
+  track?: [x: number, z: number][]
+  chosen?: Place
 }
 
 /** Draw a route, given how to get from metres to pixels. */
@@ -53,6 +58,7 @@ export class Atlas {
   private search: HTMLInputElement
   private list: HTMLElement
   private question: Question = { title: '', choices: [] }
+  private all: Spot[]
   private spots: Spot[]
   private chosen: Place | null = null
   private way: Route | null = null
@@ -66,7 +72,7 @@ export class Atlas {
   private fingers = new Map<number, { x: number; y: number }>()
   private slipped = 0
 
-  constructor(world: World, city: City, player: Player, guide: Guide) {
+  constructor(world: World, city: City, player: Player, guide: Guide, stations: Place[]) {
     this.world = world
     this.player = player
     this.guide = guide
@@ -85,7 +91,9 @@ export class Atlas {
       if (!taken.has(name) && !taken.has(name.replace(' ', '-'))) others.push({ name, x, z, kind: SECTOR.test(name) ? 'sector' : 'place' })
       taken.add(name)
     }
-    this.spots = [...landmarks, ...others.sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }))]
+    this.all = [...landmarks, ...others.sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })),
+      ...stations.map((it): Spot => ({ ...it, kind: 'stop' }))]
+    this.spots = this.all
 
     this.dialog.id = 'atlas'
     this.dialog.setAttribute('aria-labelledby', 'atlas-title')
@@ -134,7 +142,9 @@ export class Atlas {
     this.dialog.querySelector('h2')!.textContent = question.title
     this.search.value = ''
     this.dialog.showModal()
-    const { place } = this.guide
+    this.spots = question.spots?.map((it) => ({ ...it, kind: 'stop' })) ?? this.all
+    const place = question.spots ? question.chosen ?? null : this.guide.place
+    this.search.hidden = !!question.spots
     this.x = this.player.position.x
     this.z = this.player.position.z
     this.scale = Math.min(this.canvas.clientWidth, this.canvas.clientHeight) / 2 / 1800
@@ -142,7 +152,7 @@ export class Atlas {
     this.choose(place)
     if (place) this.frame()
     // On a phone, typing would bring up the keyboard over the map.
-    if (matchMedia('(pointer: fine)').matches) this.search.focus()
+    if (matchMedia('(pointer: fine)').matches && !question.spots) this.search.focus()
     else this.dialog.querySelector('h2')!.focus()
   }
 
@@ -159,14 +169,14 @@ export class Atlas {
     const plain = (name: string) => name.toLowerCase().replace(/[\s-]+/g, ' ')
     const found = words ? this.spots.filter(({ name }) => plain(name).includes(words))
       .sort((a, b) => Number(plain(b.name).startsWith(words)) - Number(plain(a.name).startsWith(words)))
-      : this.spots.filter(({ kind }) => kind !== 'place').sort((a, b) => Number(b.kind === 'landmark') - Number(a.kind === 'landmark') || away(a) - away(b))
+      : this.question.spots ? this.spots : this.spots.filter(({ kind }) => kind !== 'place' && kind !== 'stop').sort((a, b) => Number(b.kind === 'landmark') - Number(a.kind === 'landmark') || away(a) - away(b))
     this.list.replaceChildren(...found.slice(0, LISTED).map((spot) => {
       const button = document.createElement('button')
       button.type = 'button'
-      button.innerHTML = DEST_ICONS[spot.name] ?? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s6.5-5.2 6.5-10.2A6.5 6.5 0 0 0 5.5 10.8C5.5 15.8 12 21 12 21Z"/><circle cx="12" cy="10.6" r="2.3"/></svg>'
+      button.innerHTML = spot.kind === 'stop' ? MODE_ICONS.metro : DEST_ICONS[spot.name] ?? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s6.5-5.2 6.5-10.2A6.5 6.5 0 0 0 5.5 10.8C5.5 15.8 12 21 12 21Z"/><circle cx="12" cy="10.6" r="2.3"/></svg>'
       const [name, distance] = [document.createElement('span'), document.createElement('small')]
       name.textContent = spot.name
-      distance.textContent = far(away(spot))
+      distance.textContent = this.question.detail?.(spot) ?? far(away(spot))
       button.append(name, distance)
       button.onclick = () => {
         this.choose(spot)
@@ -184,10 +194,11 @@ export class Atlas {
 
   private choose(place: Place | null) {
     this.chosen = place
-    this.way = place && this.guide.plan(place)
     const { question } = this
+    this.way = place && !question.spots ? this.guide.plan(place) : null
     const text = this.dialog.querySelector('.atlas-chosen')!
-    text.textContent = place ? `${place.name}${this.way ? ` · ${far(this.way.length)}${this.player.mode === 'walk' ? '' : `, about ${lasting(this.way.seconds)}`}` : ''}`
+    if (question.spots) text.textContent = place ? `${place.name} · ${question.detail?.(place) ?? ''}` : 'Choose a stop from the list or the map'
+    else text.textContent = place ? `${place.name}${this.way ? ` · ${far(this.way.length)}${this.player.mode === 'walk' ? '' : `, about ${lasting(this.way.seconds)}`}` : ''}`
       : 'Choose from the list, or tap the map'
     const make = (label: string, pick: () => void, off = false) => {
       const button = document.createElement('button')
@@ -262,6 +273,12 @@ export class Atlas {
 
   private tap(px: number, py: number) {
     const [x, z] = [this.x + (px - this.canvas.clientWidth / 2) / this.scale, this.z + (py - this.canvas.clientHeight / 2) / this.scale]
+    if (this.question.spots) {
+      const away = (it: Spot) => Math.hypot(it.x - x, it.z - z)
+      const stop = this.spots.reduce((best, it) => (away(it) < away(best) ? it : best))
+      if (away(stop) * this.scale < 40) this.choose(stop)
+      return
+    }
     const near = this.spots.find((it) => it.kind === 'landmark' && Math.hypot(it.x - x, it.z - z) * this.scale < 22)
     const name = nameOf(this.world.info, x, z)
     this.choose(near ?? { name: name ? `A spot in ${name}` : 'A spot on the map', x, z })
@@ -350,6 +367,25 @@ export class Atlas {
       g.strokeStyle = '#4fc3ff'
       g.stroke()
     }
+    const { track } = this.question
+    if (track) {
+      g.beginPath()
+      for (const [px, pz] of track) g.lineTo(across(px), down(px, pz))
+      g.lineWidth = 7 * pixel
+      g.strokeStyle = '#06201a'
+      g.stroke()
+      g.lineWidth = 4 * pixel
+      g.strokeStyle = '#ff6b57'
+      g.stroke()
+      g.lineWidth = 2 * pixel
+      for (const spot of this.spots) {
+        g.beginPath()
+        g.arc(across(spot.x), down(spot.x, spot.z), 5 * pixel, 0, 7)
+        g.fillStyle = '#fff'
+        g.fill()
+        g.stroke()
+      }
+    }
     this.label(pixel, across, down)
     if (chosen) {
       const [px, py] = [across(chosen.x), down(0, chosen.z)]
@@ -378,24 +414,27 @@ export class Atlas {
 
   /** Names, leaving out any that would lie over another. */
   private label(pixel: number, across: (x: number) => number, down: (x: number, z: number) => number) {
-    const { g, canvas, spots, scale } = this
+    const { g, canvas, spots, scale, question: { track } } = this
+    g.textAlign = track ? 'left' : 'center'
     const taken: [number, number, number, number][] = []
-    g.textAlign = 'center'
     g.textBaseline = 'middle'
     for (const { name, x, z, kind } of spots) {
-      if ((kind === 'place' && scale < 0.11) || (kind === 'sector' && scale < 0.028)) continue
+      if (((kind === 'place' || (kind === 'stop' && !track)) && scale < 0.11) || (kind === 'sector' && scale < 0.028)) continue
+      // The names of stops go beside the line.
+      const beside = track ? 14 * pixel : 0
       const [px, py] = [across(x), down(0, z)]
       if (px < -60 || py < -20 || px > canvas.width + 60 || py > canvas.height + 20) continue
       const size = kind === 'landmark' ? 14 : kind === 'sector' ? 15 : 12
       g.font = kind === 'sector' ? `600 ${size * pixel}px Oswald, "Arial Narrow", sans-serif` : `600 ${size * pixel}px Barlow, sans-serif`
       const [w, h] = [g.measureText(name).width / 2 + 5 * pixel, size * 0.75 * pixel]
-      if (taken.some(([a, b, c, d]) => Math.abs(a - px) < c + w && Math.abs(b - py) < d + h)) continue
-      taken.push([px, py, w, h])
+      const middle = track ? px + beside + w : px
+      if (taken.some(([a, b, c, d]) => Math.abs(a - middle) < c + w && Math.abs(b - py) < d + h)) continue
+      taken.push([middle, py, w, h])
       g.lineWidth = 3.5 * pixel
       g.strokeStyle = '#06201ad0'
-      g.strokeText(name, px, py)
+      g.strokeText(name, px + beside, py)
       g.fillStyle = kind === 'landmark' ? '#ffe9b8' : kind === 'sector' ? '#ffffff' : '#d5ebdc'
-      g.fillText(name, px, py)
+      g.fillText(name, px + beside, py)
     }
   }
 }

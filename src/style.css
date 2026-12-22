@@ -214,6 +214,7 @@ button:focus-visible { outline: 2px solid #ffe9b8; }
 #modes .hud-panel-head { grid-column: 1 / -1; }
 #modes .hud-panel-body > button { padding: 8px 8px; gap: 6px; }
 #modes .hud-panel-body > button span { flex: 1; }
+#modes .hud-panel-body > button[data-mode="metro"] { grid-column: 1 / -1; }
 #modes .hud-panel-body > button[aria-pressed="true"] {
   background: #f4f7f2; color: #0b6434; text-shadow: none; border-color: #f4f7f2;
 }
@@ -282,3 +283,5 @@ button:focus-visible { outline: 2px solid #ffe9b8; }
     transition-delay: 0s !important;
   }
 }
+#fade { position: fixed; inset: 0; background: #05090a; opacity: 0; pointer-events: none; transition: opacity ease-in-out; z-index: 1; }
+#fade.dark { opacity: 1; pointer-events: auto; }

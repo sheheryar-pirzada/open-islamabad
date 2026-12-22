@@ -424,12 +424,13 @@ def raise_flyover(lines, deck):
 
 
 def clear_lanes(polys, heights):
-    """Trim buildings back from where the metro buses run, as traced by build_route.py. Most are stations between the lanes."""
+    """Trim buildings back from where the metro buses run, as traced by build_route.py, and from the platforms between
+    the lanes, which have stations of their own in the game."""
     if not ROUTE.exists():
         return polys, heights
     points = json.loads(ROUTE.read_text())["points"]
     track = shapely.LineString([*points, points[0]])
-    lanes = track.buffer(2.6)
+    lanes = track.buffer(2.6) | track.buffer(7.5).buffer(-7.5)  # the lanes part only to go round a platform
     hit = shapely.intersects(polys, lanes)
     left, high = [], []
     for poly, height in zip(shapely.difference(polys[hit], lanes), heights[hit]):

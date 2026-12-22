@@ -2,6 +2,7 @@
  * The Metrobus Red Line: articulated buses going round from Saddar to Pak Secretariat and back,
  * stopping at every station. They follow the mapped busway, traced by tools/build_route.py. All of
  * them are always on their way, however far off, so there is one every few minutes wherever you wait.
+ * They can be ridden: src/line.ts sees to that.
  */
 import RAPIER from '@dimforge/rapier3d-compat'
 import * as THREE from 'three'
@@ -31,10 +32,16 @@ const SOLID = 60
 const PATIENCE = 6 // seconds to wait for a taxi
 const CROSSING = 45 // metres each side of where the lanes change over that are kept to one direction at a time
 
-interface Route { length: number; points: [x: number, z: number][]; cross: [number, number]; stops: [name: string, along: number, way: number][] }
-interface Stop { name: string; at: number; dwell: number }
+export interface BusRoute { length: number; points: [x: number, z: number][]; cross: [number, number]; stops: [name: string, along: number, way: number][] }
+export interface BusStop {
+  name: string
+  at: number
+  dwell: number
+  /** 0 on the way to the Secretariat, and 1 to Saddar. */
+  way: number
+}
 
-interface Bus {
+export interface Bus {
   /** Metres round the circuit of the front axle. */
   along: number
   speed: number
@@ -47,6 +54,10 @@ interface Bus {
   /** Height of the road at each axle. */
   heights: [number, number, number]
   fresh: boolean
+  yaw: number
+  /** Whether the player is aboard, and looking out from the inside. */
+  ridden: boolean
+  inside: boolean
   position: THREE.Vector3
   front: THREE.Matrix4
   trailer: THREE.Matrix4
@@ -54,10 +65,16 @@ interface Bus {
 
 const { clamp, lerp } = THREE.MathUtils
 
+export async function loadRoute(): Promise<BusRoute> {
+  const answer = await fetch(`${import.meta.env.BASE_URL}routes/red-line.json`)
+  if (!answer.ok) throw new Error('The Metrobus route is missing. Run "npm run route".')
+  return await answer.json() as BusRoute
+}
+
 export class Buses {
   group = new THREE.Group()
   buses: Bus[] = []
-  stops: Stop[]
+  stops: BusStop[]
   /** Seconds to go all the way round. */
   lap: number
   private world: World
@@ -77,16 +94,17 @@ export class Buses {
   private cross: [number, number]
   /** Which points of the route are near each square of ground. */
   private near = new Map<number, number[]>()
+  /** Seconds from setting out to each point of the route, and to each stop, with nothing in the way. */
+  private reached: Float32Array
+  private called: number[] = []
   private meshes: Record<string, THREE.InstancedMesh> = {}
   private bodies: { front: RAPIER.RigidBody; trailer: RAPIER.RigidBody; bus: Bus | null }[] = []
 
-  static async load(world: World, physics: Physics, stations: MetroStation[]): Promise<Buses> {
-    const [shapes, answer] = await Promise.all([loadShapes('metro-bus'), fetch(`${import.meta.env.BASE_URL}routes/red-line.json`)])
-    if (!answer.ok) throw new Error('The Metrobus route is missing. Run "npm run route".')
-    return new Buses(world, physics, stations, shapes, await answer.json() as Route)
+  static async load(world: World, physics: Physics, stations: MetroStation[], route: BusRoute): Promise<Buses> {
+    return new Buses(world, physics, stations, await loadShapes('metro-bus'), route)
   }
 
-  private constructor(world: World, physics: Physics, stations: MetroStation[], shapes: Map<string, THREE.BufferGeometry>, route: Route) {
+  private constructor(world: World, physics: Physics, stations: MetroStation[], shapes: Map<string, THREE.BufferGeometry>, route: BusRoute) {
     this.world = world
     this.physics = physics
     const n = route.points.length
@@ -123,8 +141,8 @@ export class Buses {
     }
 
     // Stand with the middle of the bus at the middle of the platform.
-    this.stops = route.stops.map(([name, at]) => ({
-      name, at: this.wrap(this.beside(stations, at) + LENGTH / 2 - AXLE_1), dwell: name === 'Saddar' || name === 'Pak Secretariat' ? LAYOVER / 2 : DWELL,
+    this.stops = route.stops.map(([name, at, way]) => ({
+      name, way, at: this.wrap(this.abreast(stations, at) + LENGTH / 2 - AXLE_1), dwell: name === 'Saddar' || name === 'Pak Secretariat' ? LAYOVER / 2 : DWELL,
     })).sort((a, b) => a.at - b.at)
     const ends = route.stops.filter(([name]) => name === 'Pak Secretariat').map(([, at]) => at)
     this.half = ends.reduce((sum, at) => sum + at, 0) / ends.length
@@ -132,10 +150,15 @@ export class Buses {
     // Send one round alone, and set the rest out along its way, evenly in time.
     const scout = this.make()
     const log: [along: number, speed: number, stop: number, standing: number][] = []
+    this.reached = new Float32Array(n)
     for (let gone = 0; gone < this.length;) {
       log.push([scout.along, scout.speed, scout.stop, scout.standing])
       const before = scout.along
+      const waiting = scout.standing > 0
       this.advance(scout, Infinity, LOG)
+      const time = log.length * LOG
+      if (scout.standing > 0 && !waiting) this.called[scout.stop] = time
+      for (let i = Math.ceil(gone / this.step); i * this.step < gone + this.wrap(scout.along - before) && i < n; i++) this.reached[i] = time
       gone += this.wrap(scout.along - before)
     }
     this.lap = log.length * LOG
@@ -181,7 +204,7 @@ export class Buses {
   }
 
   /** Where the middle of a modelled platform is, for a stop mapped somewhere along it. */
-  private beside(stations: MetroStation[], at: number): number {
+  private abreast(stations: MetroStation[], at: number): number {
     const far = (along: number, { x, z }: THREE.Vector3) => Math.hypot(this.sample(this.x, along) - x, this.sample(this.z, along) - z)
     const centre = stations.map(({ steps }) => steps.centre).find((it) => far(at, it) < 90)
     if (!centre) return at
@@ -192,16 +215,13 @@ export class Buses {
 
   private make(): Bus {
     return {
-      along: 0, speed: 0, stop: 0, standing: 0, held: 0, spin: 0, steer: 0, heights: [0, 0, 0], fresh: true,
+      along: 0, speed: 0, stop: 0, standing: 0, held: 0, spin: 0, steer: 0, heights: [0, 0, 0], fresh: true, yaw: 0, ridden: false, inside: false,
       position: new THREE.Vector3(), front: new THREE.Matrix4(), trailer: new THREE.Matrix4(),
     }
   }
 
   update(camera: THREE.Vector3, player: THREE.Vector3, people: Obstacle[], taxis: { position: THREE.Vector3; active: boolean }[], dt: number) {
-    const order = [...this.buses].sort((a, b) => a.along - b.along)
-    const even = this.length / order.length
-    order.forEach((bus, i) => {
-      const gap = this.wrap(order[(i + 1) % order.length].along - bus.along) || this.length
+    for (const [bus, gap] of this.spacing()) {
       let room = Math.min(gap - LENGTH - 3, this.crossing(bus))
       if (bus.position.distanceToSquared(player) < 400 * 400 && !bus.fresh) {
         room = Math.min(room, this.clear(bus, people))
@@ -210,12 +230,69 @@ export class Buses {
         bus.held = behind < 6 && bus.speed < 0.5 ? bus.held + dt : behind < 25 ? bus.held : 0
         if (bus.held < PATIENCE) room = Math.min(room, behind)
       }
-      // One that has caught up with the next lets it get ahead again.
-      this.advance(bus, room, bus.standing > 0 && bus.standing < 2 && gap < even * 0.3 ? 0 : dt)
+      this.advance(bus, room, this.early(bus, gap) ? 0 : dt)
       this.pose(bus, player, dt)
-    })
+    }
     this.touch(player)
     this.draw(camera)
+  }
+
+  /** Let time go by on the line, all at once, until `done` or for a whole lap. */
+  pass(done: () => boolean) {
+    for (let time = 0; time < this.lap && !done(); time += LOG) {
+      for (const [bus, gap] of this.spacing()) this.advance(bus, Math.min(gap - LENGTH - 3, this.crossing(bus)), this.early(bus, gap) ? 0 : LOG)
+    }
+    for (const bus of this.buses) {
+      bus.fresh = true
+      bus.held = 0
+    }
+  }
+
+  /** Seconds until a bus gets to a stop, or 0 while it is standing there. */
+  due(bus: Bus, stop: BusStop): number {
+    const i = this.stops.indexOf(stop)
+    if (bus.standing > 0 && bus.stop === i) return 0
+    const time = bus.standing > 0 ? this.called[bus.stop] + this.stops[bus.stop].dwell - bus.standing : this.reached[Math.floor(bus.along / this.step) % this.reached.length]
+    // One just pulling in may seem to be past it.
+    const wait = this.called[i] - time
+    return wait < -5 ? wait + this.lap : Math.max(wait, 1)
+  }
+
+  /** Metres until a bus gets to a stop. */
+  left(bus: Bus, stop: BusStop): number {
+    return this.wrap(stop.at - bus.along)
+  }
+
+  /** The next bus to come to a stop. */
+  next(stop: BusStop): Bus {
+    return this.buses.reduce((best, bus) => (this.due(bus, stop) < this.due(best, stop) ? bus : best))
+  }
+
+  /** Whether a point is within reach of the side of a bus. */
+  beside(bus: Bus, at: THREE.Vector3, reach: number): boolean {
+    for (const [half, from, to] of [[bus.front, -AXLE_2, JOINT - AXLE_2 + 0.5], [bus.trailer, 0, LENGTH - JOINT]] as const) {
+      const { x, y, z } = SPOT.copy(at).applyMatrix4(BACK.copy(half).invert())
+      if (Math.abs(x) < 1.275 + reach && z > from && z < to && Math.abs(y) < 3) return true
+    }
+    return false
+  }
+
+  /** The line on a map, from Saddar to the Secretariat. */
+  get track(): [x: number, z: number][] {
+    const out: [number, number][] = []
+    for (let i = 0; i * this.step < this.half; i += 4) out.push([this.x[i], this.z[i]])
+    return out
+  }
+
+  /** Each bus, and metres to the one in front. */
+  private spacing(): [bus: Bus, gap: number][] {
+    const order = [...this.buses].sort((a, b) => a.along - b.along)
+    return order.map((bus, i) => [bus, this.wrap(order[(i + 1) % order.length].along - bus.along) || this.length])
+  }
+
+  /** Whether one that has caught up with the next should wait for it to get ahead again. */
+  private early(bus: Bus, gap: number): boolean {
+    return bus.standing > 0 && bus.standing < 2 && gap < (this.length / this.buses.length) * 0.3
   }
 
   /** Whether a bus going by would pass over a point, for keeping trees and lamps off the lanes. */
@@ -339,6 +416,7 @@ export class Buses {
     const joint = SPOT.set(0, 0, JOINT - AXLE_2).applyMatrix4(bus.front)
     stand(bus.trailer, joint, WAY.subVectors(joint, axles[2]))
     bus.position.copy(axles[1])
+    bus.yaw = Math.atan2(axles[1].x - axles[0].x, axles[1].z - axles[0].z)
     const [ax, az] = [this.sample(this.x, bus.along + 2) - this.sample(this.x, bus.along - 2), this.sample(this.z, bus.along + 2) - this.sample(this.z, bus.along - 2)]
     const [bx, bz] = [axles[0].x - axles[1].x, axles[0].z - axles[1].z]
     bus.steer += (Math.atan2(bz * ax - bx * az, ax * bx + az * bz) - bus.steer) * (1 - Math.exp(-dt * 6))
@@ -389,7 +467,8 @@ export class Buses {
         put('trailer-far', trailer)
         continue
       }
-      for (const kind of ['body', 'glass']) {
+      // The glass is left out for someone inside, so as not to look through it twice.
+      for (const kind of bus.inside ? ['body'] : ['body', 'glass']) {
         put(`front-${kind}`, front)
         put(`trailer-${kind}`, trailer)
       }

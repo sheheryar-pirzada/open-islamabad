@@ -4,7 +4,7 @@ import { Atlas } from './atlas.ts'
 import { Atmosphere, TIME_CHOICES } from './atmosphere.ts'
 import { Soundscape } from './audio.ts'
 import { Benches } from './benches.ts'
-import { Buses } from './buses.ts'
+import { Buses, loadRoute } from './buses.ts'
 import { Centaurus } from './centaurus.ts'
 import { HAZE } from './daylight.ts'
 import { Detail } from './detail.ts'
@@ -12,6 +12,7 @@ import { Dressing } from './dressing.ts'
 import { Drone } from './drone.ts'
 import { Kites } from './glider.ts'
 import { Grass } from './ground.ts'
+import { Fade } from './fade.ts'
 import { far, Guide, lasting } from './guide.ts'
 import { Headlights } from './headlights.ts'
 import { Hud, setStatus } from './hud.ts'
@@ -19,6 +20,7 @@ import { store } from './store.ts'
 import { Input } from './input.ts'
 import { Jobs } from './jobs.ts'
 import { blow, loadKit } from './kit.ts'
+import { Line } from './line.ts'
 import { MetroStation } from './metro.ts'
 import { Minimap } from './minimap.ts'
 import { Monument } from './monument.ts'
@@ -62,16 +64,17 @@ async function start() {
   const detail = new Detail(city, anisotropy)
   const sky = makeSky()
   const light = new Light()
+  const red = loadRoute()
   const [physics, kit, mosque, monument, centaurus, stations, school] = await Promise.all([
     Physics.create(world, city), loadKit(), Mosque.load(world, anisotropy), Monument.load(world, anisotropy), Centaurus.load(world, anisotropy),
-    MetroStation.load(world, anisotropy), School.load(world, anisotropy)])
+    MetroStation.load(world, anisotropy, red), School.load(world, anisotropy)])
   const modelled = [mosque, monument, centaurus, ...stations, school]
   const landmarks = new THREE.Group().add(...modelled.map(({ group }) => group))
   const grounds: Grounds = {
     contains: (x, z) => modelled.some((it) => it.contains(x, z)),
     roofed: (x, z) => modelled.some((it) => it.roofed(x, z)),
   }
-  const buses = await Buses.load(world, physics, stations)
+  const buses = await Buses.load(world, physics, stations, await red)
   const dressing = new Dressing(world, city, kit.shapes, kit.material, kit.lamp, (x, z) => grounds.contains(x, z) || buses.passes(x, z) || world.flyovers.some((it) => it.within(x, z, 0.5)), school.trees)
   physics.dressing = detail.dressing = dressing
   const grass = new Grass(world)
@@ -98,13 +101,16 @@ async function start() {
   const net = new RoadNet()
   let joining: Generator<void> | null = null
   const guide = new Guide(world, player, net)
-  const atlas = new Atlas(world, city, player, guide)
+  const atlas = new Atlas(world, city, player, guide, stations.map((it) => ({ name: `${it.stop} Metro station`, x: it.group.position.x, z: it.group.position.z })))
   const trip = new Trip()
-  const rides = new Rides(player, traffic, guide, net, atlas, trip, camera)
+  const fade = new Fade(() => state.settled)
+  const rides = new Rides(player, traffic, guide, net, atlas, trip, camera, fade)
+  const line = new Line(player, buses, stations, atlas, trip, fade)
   const jobs = new Jobs(world, city, physics, player, guide, net, trip)
   guide.onArrive = (place) => trip.tell('You have arrived', place.name)
   const find = () => {
-    if (player.mode === 'ride') rides.ask()
+    if (player.bus) line.ask()
+    else if (player.taxi) rides.ask()
     else atlas.open({
       title: 'Where to?',
       choices: [
@@ -117,7 +123,7 @@ async function start() {
       other: guide.place && !jobs.busy ? { label: 'Stop showing the way', pick: () => guide.clear() } : undefined,
     })
   }
-  const card = (): Card | null => rides.card ?? jobs.card ?? (guide.place && {
+  const card = (): Card | null => rides.card ?? jobs.card ?? line.card ?? (guide.place && {
     pointer: guide.pointer, title: guide.words, note: `${guide.place.name} · ${far(guide.left)} · ${lasting(guide.seconds)}`,
     choices: [{ label: 'Cancel', key: 'X', pick: () => guide.clear() }],
   })
@@ -187,7 +193,7 @@ async function start() {
   const was = new THREE.Vector3()
   const ahead = new THREE.Vector3()
   const chassis = new THREE.Matrix4()
-  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses, people, sound, air, lights, minimap, pace, timings, net, guide, atlas, rides, jobs, trip }
+  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, grass, benches, traffic, buses, people, sound, air, lights, minimap, pace, timings, net, guide, atlas, rides, jobs, trip, line, stations }
   if (import.meta.env.DEV) Object.assign(window, { game: state })
   renderer.setAnimationLoop((now) => {
     pace.frame((now - last) / 1000, ready && state.settled)
@@ -217,17 +223,19 @@ async function start() {
       player.ride(dt)
       rides.update(dt)
       jobs.update(dt)
+      line.update()
     }
     guide.update(dt)
     // Join the roads up, a little each frame, once the whole city is here.
     if (!net.ready && city.loaded === city.tiles.length) {
-      joining ??= net.build(city.tiles.map(({ x, z, data }) => ({ x, z, data: data! })), city.tileSize, (x, z) => !grounds.contains(x, z))
+      joining ??= net.build(city.tiles.map(({ x, z, data }) => ({ x, z, data: data! })), city.tileSize, (x, z) => !grounds.contains(x, z), stations.flatMap((it) => it.spine))
       timed('roads', () => {
         const end = performance.now() + 3
         while (performance.now() < end && !joining!.next().done);
       })
     }
     grass.update(camera.position)
+    for (const station of stations) station.show(camera.position)
     if (!ready && city.loaded >= 40) {
       ready = true
       welcome.arrive()

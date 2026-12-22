@@ -9,6 +9,9 @@ const BUSWAY = 7 // metres wide, which no other road of its kind is
 const PACE = [16, 12.5, 7.5]
 const TURN = 5 // seconds lost at a sharp turn
 const AROUND = 45 // and in turning round
+const SHUT = 90 // and, so as to go another way if there is one, where a building stands on the road
+const KEEP = 3 // metres from the middle of a road to the middle of a station, at least
+const CLEAR = 1 // metres from the middle of a road to the nearest building, at least
 
 /** A stretch of road to drive, from `from` metres along it. `way` is 1 if from a to b. */
 export interface Leg {
@@ -35,6 +38,8 @@ export class RoadNet {
   private edges = lines([], [], [], [], [])
   private lengths = new Float32Array(0)
   private oneWay = new Uint8Array(0)
+  /** 1 where a building stands on the road, as the map now and then has it. */
+  private shut = new Uint8Array(0)
   /** The nodes each edge runs between, and the edges at each node: those of n are from `first[n]` up to `first[n + 1]`. */
   private a = new Int32Array(0)
   private b = new Int32Array(0)
@@ -51,7 +56,7 @@ export class RoadNet {
   }
 
   /** Put the network together, pausing often. `size` is the side of a tile, and `open` is false where no one may drive. */
-  *build(tiles: Square[], size: number, open: (x: number, z: number) => boolean = () => true): Generator<void> {
+  *build(tiles: Square[], size: number, open: (x: number, z: number) => boolean = () => true, posts: { x: number; z: number }[] = []): Generator<void> {
     // The roads of each tile, less the margin where it overlaps its neighbours.
     const [ax, az, bx, bz, style]: number[][] = [[], [], [], [], []]
     const known = new Map<string, number>()
@@ -84,6 +89,7 @@ export class RoadNet {
     yield* this.join(raw, cuts, near, frame)
     this.squares = new Squares(frame)
     yield* this.squares.fill(this.edges, 0)
+    yield* this.obstruct(tiles, this.squares, posts)
     yield* this.connect()
     this.ready = true
   }
@@ -187,6 +193,55 @@ export class RoadNet {
     this.at = new Int32Array(from.length * 2)
     for (const ends of [from, to]) {
       ends.forEach((n, e) => (this.at[filled[n]++] = e))
+      yield
+    }
+  }
+
+  /** Note which roads have a building on them, or one of some other places to keep clear of. */
+  private *obstruct(tiles: Square[], squares: Squares, posts: { x: number; z: number }[]): Generator<void> {
+    const { ax, az, bx, bz } = this.edges
+    this.shut = new Uint8Array(this.edges.count)
+    const near = new Set<number>()
+    /** The edges that pass within some metres of a place. */
+    const around = (x: number, z: number, reach: number) => {
+      near.clear()
+      for (let u = -reach; u < reach + SQUARE; u += SQUARE) {
+        for (let v = -reach; v < reach + SQUARE; v += SQUARE) {
+          for (const e of squares.around(x + Math.min(u, reach), z + Math.min(v, reach))) if (!this.shut[e] && flat(this.styles[this.edges.style[e]])) near.add(e)
+        }
+      }
+      return near
+    }
+    for (const { x, z } of posts) {
+      for (const e of around(x, z, KEEP)) if (clip(ax[e] - x, az[e] - z, bx[e] - x, bz[e] - z, KEEP)) this.shut[e] = 1
+    }
+    yield
+    for (const { x, z, data: { boxes, boxCount, outlines } } of tiles) {
+      for (let i = 0; i < boxCount; i++) {
+        const [px, pz, wide, deep] = [x + boxes[i * 6] / 10, z + boxes[i * 6 + 1] / 10, boxes[i * 6 + 2] / 20 + CLEAR, boxes[i * 6 + 3] / 20 + CLEAR]
+        const [cos, sin] = [Math.cos(boxes[i * 6 + 4] / 10000), Math.sin(boxes[i * 6 + 4] / 10000)]
+        for (const e of around(px, pz, Math.hypot(wide, deep))) {
+          const [ux, uz, vx, vz] = [ax[e] - px, az[e] - pz, bx[e] - px, bz[e] - pz]
+          if (clip(ux * cos - uz * sin, ux * sin + uz * cos, vx * cos - vz * sin, vx * sin + vz * cos, wide, deep)) this.shut[e] = 1
+        }
+        if (i % 300 === 299) yield
+      }
+      for (const { points: p } of outlines) {
+        let [x0, z0, x1, z1] = [Infinity, Infinity, -Infinity, -Infinity]
+        for (let i = 0; i < p.length; i += 2) {
+          x0 = Math.min(x0, p[i])
+          x1 = Math.max(x1, p[i])
+          z0 = Math.min(z0, p[i + 1])
+          z1 = Math.max(z1, p[i + 1])
+        }
+        for (const e of around(x + (x0 + x1) / 20, z + (z0 + z1) / 20, Math.hypot(x1 - x0, z1 - z0) / 20)) {
+          const steps = Math.ceil(this.lengths[e] / 3)
+          for (let k = 0; k <= steps; k++) {
+            const [px, pz] = [(ax[e] + ((bx[e] - ax[e]) * k) / steps - x) * 10, (az[e] + ((bz[e] - az[e]) * k) / steps - z) * 10]
+            if (inside(p, px, pz)) this.shut[e] = 1
+          }
+        }
+      }
       yield
     }
   }
@@ -320,7 +375,7 @@ export class RoadNet {
         if (edge === state >> 1 && stop - start > 1) continue
         const next = edge * 2 + (a[edge] === node ? 0 : 1)
         if (!allowed(next) || seen[next] === now + 1) continue
-        const total = spent + pay(bend(angle(next) - facing))
+        const total = spent + pay(bend(angle(next) - facing)) + (this.shut[edge] ? SHUT : 0)
         if (seen[next] === now && total >= cost[next]) continue
         seen[next] = now
         cost[next] = total
@@ -354,10 +409,12 @@ export class RoadNet {
       if (state < 0) break
     }
     path.reverse()
+    // Going past a building takes no longer. It is only to be avoided.
+    const passed = path.reduce((sum, state, i) => sum + (i ? this.shut[state >> 1] : 0), 0) * SHUT
     const legs = path.map((state, i) => this.leg(state, i ? 0 : along(from, state), i === path.length - 1 ? along(to, state) : lengths[state >> 1]))
     return {
       legs, length: legs.reduce((sum, { from, length }) => sum + length - from, 0),
-      seconds: cost[found] + seconds(found) * (along(to, found) / lengths[to.edge]), end: to,
+      seconds: cost[found] - passed + seconds(found) * (along(to, found) / lengths[to.edge]), end: to,
     }
   }
 
@@ -445,19 +502,27 @@ function closest({ ax, az, bx, bz }: Lines, i: number, x: number, z: number) {
   return { t, distance: Math.hypot(x - ax[i] - dx * t, z - az[i] - dz * t), length: Math.sqrt(square) }
 }
 
-/** The part of a line within a square about the middle. */
-function clip(ax: number, az: number, bx: number, bz: number, half: number): [number, number, number, number] | null {
+/** The part of a line within a square about the middle, or an oblong `deep` from its middle to its far side. */
+function clip(ax: number, az: number, bx: number, bz: number, half: number, deep = half): [number, number, number, number] | null {
   let [t0, t1] = [0, 1]
-  for (const [a, d] of [[ax, bx - ax], [az, bz - az]]) {
+  for (const [a, d, reach] of [[ax, bx - ax, half], [az, bz - az, deep]]) {
     if (!d) {
-      if (Math.abs(a) > half) return null
+      if (Math.abs(a) > reach) return null
       continue
     }
-    const [p, q] = [(-half - a) / d, (half - a) / d]
+    const [p, q] = [(-reach - a) / d, (reach - a) / d]
     t0 = Math.max(t0, Math.min(p, q))
     t1 = Math.min(t1, Math.max(p, q))
   }
   return t1 - t0 > 1e-6 ? [ax + (bx - ax) * t0, az + (bz - az) * t0, ax + (bx - ax) * t1, az + (bz - az) * t1] : null
+}
+
+function inside(ring: Int16Array, x: number, z: number): boolean {
+  let odd = false
+  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+    if (ring[i + 1] > z !== ring[j + 1] > z && x < ((ring[j] - ring[i]) * (z - ring[i + 1])) / (ring[j + 1] - ring[i + 1]) + ring[i]) odd = !odd
+  }
+  return odd
 }
 
 /** What to look at next: always the least. */

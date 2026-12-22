@@ -10,18 +10,25 @@ import type { Physics } from './physics.ts'
 import type { Grounds } from './scenery.ts'
 import type { City } from './tiles.ts'
 import { Walker, wrap } from './walker.ts'
+import type { Bus } from './buses.ts'
 import type { Obstacle, Taxi } from './traffic.ts'
 import type { World } from './world.ts'
 import type { Hear } from './audio.ts'
 
 export type Mode = 'walk' | 'drive' | 'glide' | 'drone' | 'ride'
-/** What there is to choose from. Driving is in either car, and a ride is in someone else's taxi. */
-export type Way = Mode | 'taxi'
-export const WAYS: Record<string, Way> = { Digit1: 'walk', Digit2: 'drive', Digit3: 'glide', Digit4: 'drone', Digit5: 'taxi', Digit6: 'ride' }
+/** What there is to choose from. Driving is in either car, and a ride is in someone else's taxi, or on the metro. */
+export type Way = Mode | 'taxi' | 'metro'
+export const WAYS: Record<string, Way> = { Digit1: 'walk', Digit2: 'drive', Digit3: 'glide', Digit4: 'drone', Digit5: 'taxi', Digit6: 'ride', Digit7: 'metro' }
 const ORBIT = [1.5, 0.9] // radians a second round and over, from the keyboard
 const REACH = 4 // how close to the car to get in
-/** Where to look out of a taxi from: beside the driver, from the middle of the back, or from behind it. */
-const SEATS = [new THREE.Vector3(-0.3, 1.12, 0.2), new THREE.Vector3(-0.03, 1.14, 0.8), null]
+/** Somewhere to look out from, and the way to look to begin with. `back` is for the back part of a bus. */
+interface Seat { at: THREE.Vector3; yaw: number; back?: boolean }
+/** In a taxi: beside the driver, in the middle of the back, or from behind it. */
+const TAXI_SEATS: (Seat | null)[] = [{ at: new THREE.Vector3(-0.3, 1.12, 0.2), yaw: 0 }, { at: new THREE.Vector3(-0.03, 1.14, 0.8), yaw: 0 }, null]
+/** On a bus: by a window on the left, standing beside the driver, by a window on the right at the back, or from behind it. */
+const BUS_SEATS: (Seat | null)[] = [
+  { at: new THREE.Vector3(-0.92, 2.02, -5.7), yaw: 0.75 }, { at: new THREE.Vector3(-0.32, 2.2, -6.95), yaw: 0 },
+  { at: new THREE.Vector3(0.92, 2.02, 4.95), yaw: -0.75, back: true }, null]
 const TWIST = 2.3 // radians a passenger can look round either way
 const { lerp, clamp, smootherstep } = THREE.MathUtils
 
@@ -35,6 +42,8 @@ export class Player {
   glider: Glider
   /** The taxi they are a passenger in. */
   taxi: Taxi | null = null
+  /** Or the bus. */
+  bus: Bus | null = null
   /** Where the player is: the person, the car, the pilot or the drone. */
   position = new THREE.Vector3()
   onMode: (mode: Mode) => void = () => {}
@@ -42,6 +51,11 @@ export class Player {
   onCar: (at: THREE.Vector3) => void = () => {}
   /** Taxis to ride in: the one close enough to get into, and what to do when hailing, getting in and getting out. */
   rank: { near: () => Taxi | null; hail: () => void; board: (taxi: Taxi) => void; leave: (taxi: Taxi) => void } | null = null
+  /** The same for buses. `request` is to stop at the next stop, and `platform` is where to step off. */
+  metro: {
+    near: () => Bus | null; call: () => void; open: (bus: Bus) => boolean; request: () => void; asked: (bus: Bus) => boolean; leave: (bus: Bus) => void
+    platform: (bus: Bus) => { at: THREE.Vector3; yaw: number }
+  } | null = null
   private seat = 0
   private turned = { yaw: 0, pitch: 0, wheel: 0 }
   private world: World
@@ -95,22 +109,32 @@ export class Player {
 
   /** What F does here, if anything. */
   get action(): string {
+    if (this.bus) return this.metro?.open(this.bus) ? 'Get off' : this.metro?.asked(this.bus) ? '' : 'Get off at the next stop'
     if (this.mode === 'drive' || this.mode === 'ride') return this.gettingOut ? '' : 'Get out'
     if (this.mode !== 'walk') return ''
-    return this.nearCar() ? 'Get in' : this.rank?.near() ? 'Get in the taxi' : ''
+    return this.nearCar() ? 'Get in' : this.metro?.near() ? 'Get on the bus' : this.rank?.near() ? 'Get in the taxi' : ''
   }
 
   get way(): Way {
-    return this.mode === 'drive' && this.car === this.cars.cab ? 'taxi' : this.mode
+    return this.bus ? 'metro' : this.mode === 'drive' && this.car === this.cars.cab ? 'taxi' : this.mode
   }
 
   /** The way they face as they go, and how fast, in metres a second. */
   get course(): { heading: number; pace: number } {
     if (this.mode === 'walk') return { heading: this.walker.yaw, pace: Math.hypot(this.walker.velocity.x, this.walker.velocity.z) }
     if (this.mode === 'glide') return { heading: this.glider.yaw, pace: this.glider.speed }
-    if (this.mode === 'ride') return { heading: this.taxi!.yaw, pace: this.taxi!.speed }
+    if (this.mode === 'ride') return { heading: this.carriage.yaw, pace: this.carriage.speed }
     if (this.mode === 'drive') return { heading: this.car.yaw, pace: Math.abs(this.car.speed) }
     return { heading: this.drone.yaw, pace: this.drone.pace() }
+  }
+
+  /** What they are a passenger in. */
+  private get carriage(): Taxi | Bus {
+    return this.bus ?? this.taxi!
+  }
+
+  private get seats(): (Seat | null)[] {
+    return this.bus ? BUS_SEATS : TAXI_SEATS
   }
 
   get altitude(): number {
@@ -123,17 +147,25 @@ export class Player {
       return
     }
     if (this.mode !== 'walk') return
-    const [car, taxi] = [this.nearCar(), this.rank?.near()]
+    const [car, bus, taxi] = [this.nearCar(), this.metro?.near(), this.rank?.near()]
     if (car) {
       this.car = car
       this.go('drive')
-    } else if (taxi) this.board(taxi)
+    } else if (bus) this.sit(null, bus)
+    else if (taxi) {
+      this.sit(taxi, null)
+      this.rank?.board(taxi)
+    }
   }
 
   /** Start getting about some way. */
   take(way: Way) {
+    if (way === 'metro') {
+      this.metro?.call()
+      return
+    }
     if (way === 'ride') {
-      if (this.mode !== 'ride') this.rank?.hail()
+      if (!this.taxi) this.rank?.hail()
       return
     }
     if (way !== 'drive' && way !== 'taxi') {
@@ -157,25 +189,38 @@ export class Player {
     this.onMode('drive')
   }
 
-  /** Get into a taxi as a passenger. */
-  board(taxi: Taxi) {
-    if (this.mode !== 'walk') return
+  /** Get into a taxi, or on to a bus, as a passenger. */
+  private sit(taxi: Taxi | null, bus: Bus | null) {
     this.taxi = taxi
-    taxi.ridden = true
-    this.enter('ride', taxi.yaw)
-    // From the seat, the view is measured from the way the taxi faces.
-    this.yaw = this.pitch = 0
-    this.rank?.board(taxi)
+    this.bus = bus
+    this.carriage.ridden = true
+    this.seat = 0
+    this.enter('ride', this.carriage.yaw)
+    // From the seat, the view is measured from the way it faces.
+    this.yaw = this.seats[0]!.yaw
+    this.pitch = 0
   }
 
-  /** Look out from somewhere else in the taxi. */
+  /** Stand somewhere at once, facing some way. */
+  stand(at: THREE.Vector3, yaw: number) {
+    this.walker.start(at, yaw)
+    if (this.mode !== 'walk') this.enter('walk', yaw)
+    this.yaw = yaw
+    this.pitch = -0.1
+    this.blend = null
+    this.updatePosition()
+  }
+
+  /** Look out from somewhere else in the taxi or the bus. */
   changeSeat() {
-    if (!this.taxi) return
-    const inside = !!SEATS[this.seat]
-    this.seat = (this.seat + 1) % SEATS.length
+    if (this.mode !== 'ride') return
+    const { seats } = this
+    const inside = !!seats[this.seat]
+    this.seat = (this.seat + 1) % seats.length
+    const seat = seats[this.seat]
     // The view from behind is measured from north, like the others.
-    if (inside && !SEATS[this.seat]) [this.yaw, this.pitch] = [this.taxi.yaw, -0.17]
-    else this.yaw = this.pitch = 0
+    if (inside && !seat) [this.yaw, this.pitch] = [this.carriage.yaw, -0.17]
+    else [this.yaw, this.pitch] = [seat?.yaw ?? 0, 0]
     this.zoom = 1
     this.startBlend(0.6)
   }
@@ -210,7 +255,7 @@ export class Player {
       return { mode: 'drive', speed, altitude: this.altitude, grounded: true, moving: speed > 0.4, running: false }
     }
     if (this.mode === 'ride') {
-      const { speed } = this.taxi!
+      const { speed } = this.carriage
       return { mode: 'ride', speed, altitude: this.altitude, grounded: true, moving: speed > 0.4, running: false }
     }
     if (this.mode === 'glide') {
@@ -253,6 +298,10 @@ export class Player {
       this.gettingOut = false
       return
     }
+    if (mode === 'walk' && this.bus && !this.metro?.open(this.bus)) {
+      this.metro?.request()
+      return
+    }
     if (mode === 'walk' && (from === 'drive' || from === 'ride') && this.course.pace > (from === 'ride' ? 0.3 : 1.5)) {
       this.gettingOut = true // stop first
       if (this.taxi?.hire) this.taxi.hire.halt = true
@@ -262,9 +311,14 @@ export class Player {
     const cameraWas = this.camera.position.clone()
     const spot = from === 'drone' ? this.belowDrone() : this.position.clone()
     let yaw = heading
+    let out: number | null = null
     if (mode === 'walk') {
       if (from === 'drive') this.stepOut(this.car, 1.45)
-      else if (from === 'ride') this.stepOut(this.taxi!, -1.25) // on to the kerb
+      else if (this.bus && this.metro) {
+        const { at, yaw } = this.metro.platform(this.bus)
+        this.walker.start(at, yaw)
+        out = yaw
+      } else if (from === 'ride') this.stepOut(this.taxi!, -1.25) // on to the kerb
       else {
         const p = this.openSpot(spot.x, spot.z)
         this.walker.start(p, heading)
@@ -273,7 +327,7 @@ export class Player {
       if (!(from === 'walk' && this.nearCar() === this.car)) this.bringCar(spot.x, spot.z, heading)
       yaw = this.car.yaw
     } else if (mode === 'glide') {
-      const start = from === 'drone' && this.drone.altitude() > 25 ? cameraWas : spot.setY(this.groundUnder(spot) + 1.3)
+      const start = from === 'drone' && this.drone.altitude() > 25 ? cameraWas : spot.setY(this.groundUnder(spot) + (this.bus ? 4.5 : 1.3))
       const pace = from === 'drive' || from === 'ride' ? this.course.pace : from === 'drone' ? 15 : Math.hypot(this.walker.velocity.x, this.walker.velocity.z)
       this.glider.start(start, heading, pace)
     } else {
@@ -284,6 +338,7 @@ export class Player {
       this.drone.flyTo({ position: cameraWas.clone().addScaledVector(forward, -18).setY(cameraWas.y + 22), yaw: y, pitch: Math.min(pitch, -0.3) })
     }
     this.enter(mode, yaw)
+    if (out !== null) this.yaw = out // from the middle of the platform, not back through the glass
   }
 
   private enter(mode: Mode, yaw: number) {
@@ -296,6 +351,11 @@ export class Player {
       taxi.ridden = taxi.inside = false
       this.taxi = null
       this.rank?.leave(taxi)
+    }
+    if (from === 'ride' && this.bus) {
+      const { bus } = this
+      this.bus = null
+      this.metro?.leave(bus)
     }
     if (from === 'glide') this.glider.stop()
     this.walker.person.group.visible = mode === 'walk' || mode === 'glide'
@@ -329,7 +389,7 @@ export class Player {
   private heading(): number {
     if (this.mode === 'drive') return this.car.yaw
     if (this.mode === 'glide') return this.glider.yaw
-    if (this.mode === 'ride') return this.taxi!.yaw
+    if (this.mode === 'ride') return this.carriage.yaw
     return this.look().yaw
   }
 
@@ -429,7 +489,7 @@ export class Player {
 
   private updatePosition() {
     this.position.copy(this.mode === 'walk' ? this.walker.position : this.mode === 'drive' ? this.car.position
-      : this.mode === 'glide' ? this.glider.position : this.mode === 'ride' ? this.taxi!.position : this.camera.position)
+      : this.mode === 'glide' ? this.glider.position : this.mode === 'ride' ? this.carriage.position : this.camera.position)
   }
 
   update(dt: number) {
@@ -478,7 +538,7 @@ export class Player {
     else this.follow(dt, turned)
   }
 
-  /** Move with the taxi they are in, once it has moved itself. */
+  /** Move with the taxi or bus they are in, once it has moved itself. */
   ride(dt: number) {
     if (this.mode !== 'ride') return
     this.updatePosition()
@@ -505,29 +565,29 @@ export class Player {
     this.zoom = clamp(this.zoom * Math.exp(look.wheel * 0.004), 0.45, 2.5)
     this.idle = look.yaw || look.pitch ? 0 : this.idle + dt
 
-    const { taxi } = this
-    const seat = SEATS[this.seat]
-    if (mode === 'ride' && taxi && seat) {
+    const seat = this.seats[this.seat]
+    if (mode === 'ride' && seat) {
+      const { carriage } = this
       this.yaw = clamp(this.yaw, -TWIST, TWIST)
       this.pitch = clamp(this.pitch, -0.9, 0.6)
-      const sway = this.attitude(taxi)
+      const { at, sway } = this.berth(seat)
       const turn = sway.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ')))
       // The head moves over to look out of the window beside it.
-      const position = seat.clone().add(new THREE.Vector3(-0.08 * Math.max(Math.sin(this.yaw), 0), 0, 0)).applyQuaternion(sway).add(taxi.position)
+      const position = seat.at.clone().add(new THREE.Vector3(Math.sign(seat.at.x) * 0.08 * Math.max(-Math.sin(this.yaw) * Math.sign(seat.at.x), 0), 0, 0)).applyQuaternion(sway).add(at)
       this.show(dt, position, turn, 68 / clamp(this.zoom ** -0.5, 0.8, 1.6))
       // The glass is left out once inside, so as not to look through it twice.
-      taxi.inside = !this.blend || this.blend.t > 0.6
-      camera.near = taxi.inside ? 0.12 : 0.3
+      carriage.inside = !this.blend || this.blend.t > 0.6
+      camera.near = carriage.inside ? 0.12 : 0.3
       camera.updateProjectionMatrix()
       camera.updateMatrixWorld()
       return
     }
-    if (taxi) taxi.inside = false
+    if (mode === 'ride') this.carriage.inside = false
 
     let [distance, height, rest, fov] = [4.2, 1.5, this.pitch, 60]
     if (mode === 'drive' || mode === 'ride') {
       const { pace } = this.course
-      ;[distance, height, rest, fov] = [6.8 + pace * 0.05, 1.1, -0.17, 60 + pace * 0.35]
+      ;[distance, height, rest, fov] = this.bus ? [16, 3.9, -0.2, 60] : [6.8 + pace * 0.05, 1.1, -0.17, 60 + pace * 0.35]
     } else if (mode === 'glide') {
       ;[distance, height, rest, fov] = [11, 1.6, -0.2, 62 + (this.glider.speed - 9) * 0.5]
     }
@@ -557,9 +617,16 @@ export class Player {
     camera.updateMatrixWorld()
   }
 
-  /** The way a taxi leans, as its passengers do. */
-  private attitude({ pitch, yaw, roll }: Taxi): THREE.Quaternion {
-    return new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, roll, 'YXZ'))
+  /** Where the part of the taxi or bus that a seat is in stands, and the way it leans, as its passengers do. */
+  private berth(seat: Seat): { at: THREE.Vector3; sway: THREE.Quaternion } {
+    const [at, sway] = [new THREE.Vector3(), new THREE.Quaternion()]
+    if (this.bus) (seat.back ? this.bus.trailer : this.bus.front).decompose(at, sway, new THREE.Vector3())
+    else {
+      const { position, pitch, yaw, roll } = this.taxi!
+      at.copy(position)
+      sway.setFromEuler(new THREE.Euler(pitch, yaw, roll, 'YXZ'))
+    }
+    return { at, sway }
   }
 
   /** Put the camera somewhere, moving over to it smoothly after a change. */

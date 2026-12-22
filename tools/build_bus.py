@@ -36,12 +36,12 @@ DOORS = [(4.4, 5.9), (7.2, 8.7), (13.1, 14.5)]
 WINDOWS = [(2.45, 4.15), (6.1, 7.0), (8.9, 9.7), (9.78, 10.65), (12.5, 12.95), (14.7, 15.65), (15.73, 16.7), (16.78, 17.7)]
 DRIVER, ENTRY = (.75, 2.2), (.72, 1.8)  # his window on the right, and the door across from it
 PALETTE = {  # colour, shine
-    "paint": ("#c4161c", .9), "inside": ("#3a3b3d", .05), "black": ("#141517", .95), "white": ("#eceae4", .7),
+    "paint": ("#c4161c", .9), "inside": ("#8b8c88", .05), "black": ("#141517", .95), "white": ("#eceae4", .7),
     "rubber": ("#1b1c1e", .1), "trim": ("#232427", .3), "chrome": ("#c9ccce", 1), "steel": ("#b9bcbe", .8),
     "seat": ("#40566b", .1), "dash": ("#2b2c30", .1), "lamp": ("#f3f1e4", 1), "amber": ("#e07a18", .8), "red": ("#a8161a", .8),
     "tyre": ("#1c1c1d", .08), "ink": ("#0e0f10", .3), "pole": ("#e3b21c", .5), "floor": ("#6a6c6c", .1), "lining": ("#bfc0bb", .1),
     "skin": ("#9a6a4c", .1), "cloth": ("#c9d3dc", .05), "hair": ("#17130f", .1), "bellows": ("#85847f", .1), "crease": ("#4a4a48", .05),
-    "vent": ("#5b1013", .2), "led": ("#ff5a1f", 0), "plate": ("#d9c21e", .4), "green": ("#2f7a45", .5),
+    "vent": ("#5b1013", .2), "blue": ("#3f5f86", .05), "olive": ("#6d6f4a", .05), "rose": ("#a4566a", .05), "sand": ("#cbb48c", .05), "led": ("#ff5a1f", 0), "plate": ("#d9c21e", .4), "green": ("#2f7a45", .5),
     "glass": ("#1d282b", 1), "window": ("#1a2024", 1),
 }
 
@@ -292,15 +292,16 @@ def rails(y0, y1):
     return [pipe([(s * .55, y0, 2.62), (s * .55, y1, 2.62)], .018, "pole", 5) for s in (-1, 1)]
 
 
-def person(x, y, z):
-    """The driver, sitting with his hands on the wheel."""
-    out = [box((x, y, z + .28), (.42, .24, .56), "cloth", .08), lathe([(.05, -.05), (.05, .06)], "skin", 8, (x, y, z + .6), "Z"),
+def person(x, y, z, cloth="cloth", drives=True):
+    """Someone sitting: the driver with his hands on the wheel, or a passenger with theirs on their knees."""
+    out = [box((x, y, z + .28), (.42, .24, .56), cloth, .08), lathe([(.05, -.05), (.05, .06)], "skin", 8, (x, y, z + .6), "Z"),
            lathe([(.02, -.12), (.07, -.09), (.09, 0), (.07, .1), (.02, .125)], "skin", 12, (x, y, z + .74), "Z"),
            lathe([(.096, .02), (.092, .07), (.07, .115), (.02, .137)], "hair", 12, (x, y - .01, z + .74), "Z")]
     for s in (-1, 1):
-        out.append(pipe([(x + s * .22, y, z + .46), (x + s * .27, y + .2, z + .24), (x + s * .17, y + .5, z + .32)], .05, "cloth", 6))
-        out.append(box((x + s * .17, y + .52, z + .33), (.07, .08, .07), "skin", .02))
-        out.append(pipe([(x + s * .1, y, z), (x + s * .12, y + .45, z + .02), (x + s * .12, y + .5, z - .4)], .075, "dash", 6))
+        hand, out_, legs = ((.17, .5, .32), .27, "dash") if drives else ((.1, .36, .12), .25, cloth)
+        out.append(pipe([(x + s * .22, y, z + .46), (x + s * out_, y + .12, z + .24), (x + s * hand[0], y + hand[1], z + hand[2])], .05, cloth, 6))
+        out.append(box((x + s * hand[0], y + hand[1] + .02, z + hand[2] + .01), (.07, .08, .07), "skin", .02))
+        out.append(pipe([(x + s * .1, y, z), (x + s * .12, y + .45, z + .02), (x + s * .12, y + .5, z - .4)], .075, legs, 6))
     return out
 
 
@@ -374,6 +375,8 @@ def front_part():
     for d in (2.95, 3.75, 6.75, 9.15, 9.95):
         for x in (-1.0, -.56, .56, 1.0):
             out += seat(x, AXLE_2 - d)
+    for x, d, cloth in ((1.0, 3.75, "cloth"), (.56, 2.95, "sand"), (-1.0, 6.75, "blue"), (.56, 6.75, "rose"), (-.56, 9.15, "olive"), (1.0, 9.95, "cloth")):
+        out += person(x, AXLE_2 - d, FLOOR + .5, cloth, False)
     return out
 
 
@@ -409,6 +412,8 @@ def trailer_part():
     for d in (15.0, 15.8, 16.6, 17.4):
         for x in (-1.0, -.56, .56, 1.0):
             out += seat(x, JOINT - d)
+    for x, d, cloth in ((-1.0, 15.0, "sand"), (.56, 15.0, "olive"), (-.56, 15.8, "cloth"), (-1.0, 17.4, "blue")):  # the window at 16.6 on the right is left free
+        out += person(x, JOINT - d, FLOOR + .5, cloth, False)
     return out
 
 

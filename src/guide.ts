@@ -102,7 +102,7 @@ export class Guide {
     const { mode, position: { x, z } } = player
     if (mode !== this.mode) {
       // Another way of getting about may go another way.
-      if (this.mode && mode !== 'ride') this.follow(null)
+      if (this.mode && (mode !== 'ride' || player.bus)) this.follow(null)
       this.mode = mode
       this.due = 0
     }
@@ -124,7 +124,7 @@ export class Guide {
     ring.position.set(at.x, this.world.ground(at.x, at.z), at.z)
     ring.visible = mode !== 'ride'
     ring.scale.y = 1 + 0.12 * Math.sin(performance.now() / 350)
-    if (this.held) return
+    if (this.held || player.bus) return // a bus may go close by on its way to a stop
     const there = mode === 'drive' && route ? Math.hypot(route.end.x - x, route.end.z - z) < THERE
       : direct < (mode === 'walk' ? THERE : 70) || (mode === 'walk' && route !== null && this.left < 3 && direct < 45)
     if (!there) return

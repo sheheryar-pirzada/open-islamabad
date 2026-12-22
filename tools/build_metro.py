@@ -9,7 +9,12 @@ it is taken to mirror the far half) and from the inside of another station:
 https://commons.wikimedia.org/wiki/File:Islamabad_Metro_Station_interior.jpg
 7th Avenue and Stock Exchange follow photos (the ISE tower stands behind Stock
 Exchange), and https://commons.wikimedia.org/wiki/File:Islamabad-Rawalpindi_Metrobus_Blue_Area_Station.jpg
-The posters are made up.
+The posters are made up. "stop" is a short plain one, made up in the same style, for every other stop of the line. The
+game tilts it to its street and hangs up its name.
+
+    npm run metro -- stop
+
+makes just the ones named.
 
 x is right and y is forward for someone looking out of the front, in metres from the middle of the mapped
 platform. The bus lanes are z = 0. The object "solid" is what people walk on and bump into, never drawn.
@@ -62,6 +67,11 @@ def exchange(t):
     return 4 + 6.5 * (1 - min(abs(t) / 57.5, 1) ** 2.4)
 
 
+def plain(t):
+    """A low arch."""
+    return 4.1 + 1.7 * (1 - min(abs(t) / 25.5, 1) ** 2.4)
+
+
 FRAMES = [(k - 2.5) * 4.7 for k in range(6)]
 STATIONS = {
     # ends      x of each end of the platform
@@ -78,6 +88,7 @@ STATIONS = {
                    "name": "7TH AVENUE STATION"},
     "stock-exchange": {"ends": (-58, 60.5), "cover": (-56, 58.5), "fall": .0096, "roof": exchange, "posts": (8.7, 7.0),
                        "striped": True, "posters": True, "name": "STOCK EXCHANGE STATION"},
+    "stop": {"ends": (-28, 28), "cover": (-25.5, 25.5), "fall": 0, "roof": plain, "name": "METRO BUS"},
 }
 
 
@@ -538,5 +549,5 @@ def build(key):
     bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / f"art/blender/metro-{key}.blend"), compress=True)
 
 
-for key in STATIONS:
+for key in sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else STATIONS:
     build(key)

@@ -19,12 +19,13 @@ export const DESTINATIONS: [string, number, number, number, number, number][] = 
   ['Rawal Lake', 33.7015, 73.1255, 3200, 900, 200],
 ]
 
-const NAMES: Record<Way, string> = { walk: 'Walk', drive: 'Drive', glide: 'Paraglide', drone: 'Drone', taxi: 'Drive a taxi', ride: 'Take a taxi' }
+const NAMES: Record<Way, string> = { walk: 'Walk', drive: 'Drive', glide: 'Paraglide', drone: 'Drone', taxi: 'Drive a taxi', ride: 'Take a taxi', metro: 'Metro Bus' }
 const HELP: Record<Way, string> = {
   walk: 'Arrows to walk · WASD orbit · Shift run · Space jump · Click to look with the mouse',
   drive: 'Arrows to go, brake and steer · WASD orbit · Space handbrake · F get out · R back to the road',
   taxi: 'Arrows to go, brake and steer · Stop beside your passenger · F get out · R back to the road',
   ride: 'Drag or WASD to look about · C change seat · F get out · G go somewhere else',
+  metro: 'Drag or WASD to look about · C change seat · F get off · G choose a stop',
   glide: '← / → turn · ↑ faster · ↓ slower · WASD orbit · Space come down · Circle under the kites, or fly along the hills, to climb',
   drone: 'Drag to look · Arrows to fly · WASD orbit · E / Q up and down · Shift faster',
 }
@@ -47,6 +48,7 @@ export const DEST_ICONS: Record<string, string> = {
 export const MODE_ICONS: Record<Way, string> = {
   taxi: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16v-3.4L17.8 9.6H6.2L4 13.6V17Z"/><path d="M9.5 9.6V6.4h5v3.2"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/><path d="M7 13.2h10"/></svg>',
   ride: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="5" r="2"/><path d="M6.5 21v-6l-2-2V9.5h3l4 2.5"/><path d="M13.5 21v-5.5l2-3.5H20"/><path d="M13.5 17.5H21"/></svg>',
+  metro: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17.5V6.5C4 5.4 4.9 4.5 6 4.5h12c1.1 0 2 .9 2 2v11H4Z"/><path d="M4 12.5h16M12 4.5v8"/><circle cx="8" cy="18" r="1.6"/><circle cx="16" cy="18" r="1.6"/></svg>',
   walk: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="5" r="2"/><path d="M8 21l2.2-6.2L8 12.5 10.5 9H14l2 3.5 3 1.5"/><path d="m10.2 14.8 3.3 1.4L16 21"/></svg>',
   drive: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16h16v-3.2L17.5 9H6.5L4 12.8V16Z"/><path d="M7 16v2M17 16v2"/><circle cx="7.5" cy="16" r="1.4"/><circle cx="16.5" cy="16" r="1.4"/><path d="M7 12.2h10"/></svg>',
   glide: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.5c4-5.2 15-5.2 19 0"/><path d="M4.5 10 12 14.2 19.5 10"/><circle cx="12" cy="16.6" r="1.5"/><path d="M12 18.1V21"/></svg>',
@@ -159,7 +161,7 @@ export class Hud {
     }
     const fab = $('modes').querySelector('.hud-fab')
     if (fab) fab.innerHTML = MODE_ICONS[mode]
-    $('help').textContent = `${HELP[mode]}${mode === 'drone' ? '' : ' · N map'}${mode === 'ride' ? '' : ' · G go somewhere'} · L labels · M sound · T time of day`
+    $('help').textContent = `${HELP[mode]}${mode === 'drone' ? '' : ' · N map'}${mode === 'ride' || mode === 'metro' ? '' : ' · G go somewhere'} · L labels · M sound · T time of day`
   }
 
   private bindSheets() {
@@ -191,7 +193,8 @@ export class Hud {
         fab.focus()
       }
     }
-    for (const button of $('destinations').querySelectorAll<HTMLButtonElement>('.hud-panel-body > button')) {
+    // On a phone the ways of getting about would cover what to press next.
+    for (const button of document.querySelectorAll<HTMLButtonElement>(`#destinations .hud-panel-body > button${TOUCH ? ', #modes .hud-panel-body > button' : ''}`)) {
       const visit = button.onclick
       button.onclick = (event) => {
         visit?.call(button, event)
