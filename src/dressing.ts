@@ -154,7 +154,7 @@ export class Dressing {
         })
         plot.parts.forEach((places, k) => {
           const name = PARTS[k]
-          const within = name === 'kerb' || name === 'edging' ? 150 : name === 'parapet' ? 500 : LIT.includes(name) ? 700 : name === 'board' || name === 'post' ? 450 : name === 'plate' || name === 'stake' ? 260 : name === 'stairhead' || name === 'wall' || name === 'porch' ? 600 : name === 'tank' || name === 'solar' ? 380 : 170
+          const within = name === 'kerb' || name === 'edging' || name === 'stone' ? 150 : name === 'parapet' ? 500 : LIT.includes(name) ? 700 : name === 'board' || name === 'post' ? 450 : name === 'plate' || name === 'stake' ? 260 : name === 'stairhead' || name === 'wall' || name === 'porch' ? 600 : name === 'tank' || name === 'solar' ? 380 : 170
           if (d >= within * this.reach) return
           this.parts[k].add(places)
           if (LIT.includes(name)) this.pools[name === 'twin' ? 1 : 0].add(places)

@@ -19,7 +19,7 @@ const MARGIN = 10 // pixels round the plan
 
 export const PLANTS = ['shade', 'eucalyptus', 'pine', 'palm', 'shrub', 'thicket']
 export const [SHADE, EUCALYPTUS, PINE, PALM, SHRUB, THICKET] = [0, 1, 2, 3, 4, 5]
-export const PARTS = ['tank', 'cooler', 'dish', 'solar', 'stairhead', 'balcony', 'porch', 'gate', 'wall', 'lamp', 'kerb', 'edging', 'parapet', 'twin', 'board', 'post', 'curved', 'plate', 'stake']
+export const PARTS = ['tank', 'cooler', 'dish', 'solar', 'stairhead', 'balcony', 'porch', 'gate', 'wall', 'lamp', 'kerb', 'edging', 'parapet', 'twin', 'board', 'post', 'curved', 'plate', 'stake', 'stone']
 
 const GRID = 7 // metres between places a plant might grow
 /** Chance of a plant at each of those, for each kind of area on the map. */
@@ -42,8 +42,16 @@ const BOARDS_APART = 400 // metres, at least
  * how many times larger than usual. */
 const SIGNS = { limit: { apart: 700, size: 1 }, merge: { apart: 60, size: 1.7 }, yield: { apart: 30, size: 1 }, parking: { apart: 600, size: 1 } }
 const SPACED = 25 // metres between any two signs
-/** 7th Avenue as a straight line, which has lamps of its own. */
-const SEVENTH = { from: [2141, -288], to: [122, -3471], within: 45 }
+/** The middle of a road from end to end, and how far from it still counts as beside it. */
+interface Course { points: [x: number, z: number][]; within: number }
+/** Which has lamps of its own. */
+const SEVENTH: Course = { points: [[2141, -288], [122, -3471]], within: 45 }
+/** Constitution Avenue, whose kerbs are bare stone. */
+const CONSTITUTION: Course = {
+  points: [[4229, -1785], [3735, -2571], [3409, -3085], [3384, -3116], [3343, -3149], [3282, -3176], [3209, -3195], [3143, -3216], [3083, -3250], [3071, -3309],
+    [3076, -3392], [3100, -3527], [3089, -3603], [3009, -3742], [2956, -3843], [2925, -3933], [2913, -4020], [2911, -4300], [2911, -4620], [2905, -5005]],
+  within: 26,
+}
 const PARAPET_EVERY = 2.9 // metres, which leaves gaps for people but not for cars
 const DROP = 1.2 // metres of fall beyond a hill road that call for a parapet
 
@@ -55,11 +63,8 @@ interface Sign { x: number; z: number; turn: number; name: string; size: number 
 /** A cell while it is being worked out. */
 interface Growing extends Omit<Plot, 'solids'> { solids: Solid[] }
 
-function onSeventh(x: number, z: number): boolean {
-  const { from: [ax, az], to: [bx, bz], within } = SEVENTH
-  const at = nearest(x, z, ax, az, bx, bz)
-  return at.distance < within
-}
+const beside = ({ points, within }: Course, x: number, z: number) =>
+  points.some(([bx, bz], i) => i > 0 && nearest(x, z, ...points[i - 1], bx, bz).distance < within)
 
 export class Planting {
   private world: World
@@ -252,7 +257,7 @@ export class Planting {
             if (!line.raised && (read(x, z).built || this.avoid(x, z) || this.onRoad(x, z))) continue
             const plot = plotAt(x, z)
             if (!plot) break
-            plot.parts[PARTS.indexOf(onSeventh(x, z) ? 'curved' : 'lamp')].add(x, this.world.ground(x, z), z, Math.atan2(-uz * side, ux * side), 1, 1, 1, WHITE)
+            plot.parts[PARTS.indexOf(beside(SEVENTH, x, z) ? 'curved' : 'lamp')].add(x, this.world.ground(x, z), z, Math.atan2(-uz * side, ux * side), 1, 1, 1, WHITE)
             plot.solids.push({ x, z, w: 0.12, d: 0, angle: 0, base: this.world.ground(x, z) - 0.3, height: 5 })
             break
           }
@@ -459,7 +464,6 @@ export class Planting {
     for (const line of tile.data!.lines) {
       const { kind, width, points: p } = line
       if (kind > 2 || line.under || line.raised || !kerbed(kind, width, tile.hilly(line))) continue
-      const places = PARTS.indexOf(kind < 2 ? 'kerb' : 'edging')
       for (const side of [-1, 1]) {
         const off = side * (width / 2 + 0.09)
         let from: [number, number] | null = null // where the next piece starts
@@ -483,8 +487,9 @@ export class Planting {
             if (!plot || read(x, z).built || this.avoid(x, z) || survey.carriageway(x, z) || crossed(drives, x, z)) continue
             const [ya, yb] = [world.ground(ax, az), world.ground(bx, bz)]
             if (Math.abs(yb - ya) > 1) continue // from an underpass to the bridge over it
-            plot.parts[places].add(x, (ya + yb) / 2, z, Math.atan2(az - bz, bx - ax), length / pieces, 1, 1,
-              kind < 2 ? YELLOW : WHITE, yb - ya)
+            const name = kind === 2 ? 'edging' : beside(CONSTITUTION, x, z) ? 'stone' : 'kerb'
+            plot.parts[PARTS.indexOf(name)].add(x, (ya + yb) / 2, z, Math.atan2(az - bz, bx - ax), length / pieces, 1, 1,
+              name === 'kerb' ? YELLOW : WHITE, yb - ya)
           }
           last = to
         }

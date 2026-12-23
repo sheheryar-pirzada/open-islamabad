@@ -23,6 +23,7 @@ export async function loadKit(info: MapInfo): Promise<{ shapes: Shapes; material
   })
   const plain = shapes.get('wall')!.attributes.uv
   for (const painted of [true, false]) shapes.set(painted ? 'kerb' : 'edging', makeKerb(painted, plain.getX(0), plain.getY(0)))
+  shapes.set('stone', makeBlock(['#a29c90', '#969085', '#a8a297', '#9c968a', '#a19a8d'], { length: 1, height: 0.3, sunk: 0.28, depth: 0.2 }, plain.getX(0), plain.getY(0), 0.012))
   shapes.set('parapet', makeBlock(['#d5d1c5', '#33332f', '#d5d1c5'], PARAPET, plain.getX(0), plain.getY(0)))
   // Along medians, an arm over each carriageway.
   const lamp = shapes.get('lamp')!
@@ -113,11 +114,11 @@ const makeKerb = (painted: boolean, u: number, v: number) => painted
   ? makeBlock(['#f0ece2', '#33332f', '#f0ece2', '#33332f'], { length: 1, height: 0.26, sunk: 0.28, depth: 0.2 }, u, v)
   : makeBlock(['#a5a198'], { length: 1, height: 0.14, sunk: 0.28, depth: 0.18 }, u, v)
 
-/** A long block painted in bands from end to end. `u` and `v` are a plain part of the picture. */
-function makeBlock(bands: string[], { length, height, sunk, depth }: typeof PARAPET, u: number, v: number): THREE.BufferGeometry {
+/** A long block painted in bands from end to end, or laid as separate stones `gap` apart. `u` and `v` are a plain part of the picture. */
+function makeBlock(bands: string[], { length, height, sunk, depth }: typeof PARAPET, u: number, v: number, gap = 0): THREE.BufferGeometry {
   const wide = length / bands.length
   return mergeGeometries(bands.map((band, i) => {
-    const part = new THREE.BoxGeometry(wide, height + sunk, depth)
+    const part = new THREE.BoxGeometry(wide - gap, height + sunk, depth)
       .translate((i + 0.5) * wide - length / 2, (height - sunk) / 2, 0)
     const { count } = part.attributes.position
     const tone = new THREE.Color(band).toArray()
