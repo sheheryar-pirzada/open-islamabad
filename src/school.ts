@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Landmark, mirror } from './landmark.ts'
 import type { Planted } from './planted.ts'
+import { served } from './served.ts'
 import type { World } from './world.ts'
 
 // These three are as in tools/build_school.py.
@@ -30,7 +31,7 @@ export class School extends Landmark {
   trees: Planted[]
 
   static async load(world: World, anisotropy: number): Promise<School> {
-    const { scene } = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/imcb-f73.glb`)
+    const { scene } = await new GLTFLoader().loadAsync(served('models/imcb-f73.glb'))
     return new School(world, scene, anisotropy)
   }
 

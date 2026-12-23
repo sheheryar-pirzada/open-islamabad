@@ -10,6 +10,7 @@ import { REFLECT, REFLECT_PARS, WET } from './daylight.ts'
 import type { Headlights, Lamps } from './headlights.ts'
 import { GROUPS, type Physics } from './physics.ts'
 import type { Leg, RoadNet, Stop } from './roads.ts'
+import { served } from './served.ts'
 import type { City, Segment } from './tiles.ts'
 import type { World } from './world.ts'
 
@@ -132,7 +133,7 @@ export function shiny(glass: boolean): THREE.Material {
 
 /** The parts of a model by name, as drawn in Blender. */
 export async function loadShapes(model: string): Promise<Map<string, THREE.BufferGeometry>> {
-  const { scene } = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/${model}.glb`)
+  const { scene } = await new GLTFLoader().loadAsync(served(`models/${model}.glb`))
   scene.updateMatrixWorld(true)
   const shapes = new Map<string, THREE.BufferGeometry>()
   scene.traverse((part) => {

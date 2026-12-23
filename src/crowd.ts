@@ -6,6 +6,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { CHOICES } from './avatar.ts'
+import { served } from './served.ts'
 
 /** As in tools/build_crowd.mjs. */
 const BONES = 56
@@ -84,10 +85,9 @@ export class Crowd {
   private view = new THREE.Frustum()
 
   static async load(most: number): Promise<Crowd> {
-    const base = `${import.meta.env.BASE_URL}models/`
     const [{ scene }, moves] = await Promise.all([
-      new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(`${base}crowd.glb`),
-      fetch(`${base}crowd-moves.bin`).then((found) => {
+      new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(served('models/crowd.glb')),
+      fetch(served('models/crowd-moves.bin')).then((found) => {
         if (!found.ok) throw new Error('Could not load the people. Run "npm run crowd".')
         return found.arrayBuffer()
       }),

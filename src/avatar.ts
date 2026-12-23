@@ -5,6 +5,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import { served } from './served.ts'
 
 export const CHOICES = {
   body: { man: 'Man', woman: 'Woman' },
@@ -96,12 +97,11 @@ interface Kit {
 }
 
 const kits = new Map<string, Promise<Kit>>()
-const MODELS = `${import.meta.env.BASE_URL}models/`
 
 function kit(body: string): Promise<Kit> {
   let found = kits.get(body)
   if (!found) {
-    found = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(`${MODELS}${body}.glb`).then(({ scene, animations }) => {
+    found = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(served(`models/${body}.glb`)).then(({ scene, animations }) => {
       const parts = new Map<string, THREE.SkinnedMesh>()
       let soles = {}
       scene.traverse((it) => {
@@ -123,7 +123,7 @@ const textures = new Map<string, THREE.Texture>()
 function texture(name: string, colour = true): THREE.Texture {
   let found = textures.get(name)
   if (!found) {
-    found = new THREE.TextureLoader().load(`${MODELS}person/${name}.webp`)
+    found = new THREE.TextureLoader().load(served(`models/person/${name}.webp`))
     found.flipY = false
     found.wrapS = found.wrapT = THREE.RepeatWrapping
     found.anisotropy = 8

@@ -5,6 +5,7 @@ import { LAMPS } from './daylight.ts'
 import { inside, type Ring } from './keepout.ts'
 import { Landmark, mirror } from './landmark.ts'
 import type { Planted } from './planted.ts'
+import { served } from './served.ts'
 import type { World } from './world.ts'
 
 // These are as in tools/build_campus.py.
@@ -27,9 +28,8 @@ export class Campus extends Landmark {
   private roofs: { ring: Ring; box: THREE.Box2 }[]
 
   static async load(world: World, anisotropy: number): Promise<Campus> {
-    const models = `${import.meta.env.BASE_URL}models/`
     const [{ scene }, plan] = await Promise.all([
-      new GLTFLoader().loadAsync(`${models}comsats.glb`), fetch(`${models}comsats.json`).then((it) => it.json() as Promise<Plan>)])
+      new GLTFLoader().loadAsync(served('models/comsats.glb')), fetch(served('models/comsats.json')).then((it) => it.json() as Promise<Plan>)])
     return new Campus(world, scene, plan, anisotropy)
   }
 

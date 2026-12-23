@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { daylit, floodlight, Landmark } from './landmark.ts'
+import { served } from './served.ts'
 import type { World } from './world.ts'
 
 const FACING = new THREE.Vector2(0.9674, -0.2532) // out of the hall and across the courtyard, away from the qibla
@@ -13,7 +14,7 @@ export class Mosque extends Landmark {
   steps: { centre: THREE.Vector3; half: THREE.Vector3; angle: number }
 
   static async load(world: World, anisotropy: number): Promise<Mosque> {
-    const { scene } = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/faisal-mosque.glb`)
+    const { scene } = await new GLTFLoader().loadAsync(served('models/faisal-mosque.glb'))
     return new Mosque(world, scene, anisotropy)
   }
 

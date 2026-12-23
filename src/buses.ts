@@ -9,6 +9,7 @@ import * as THREE from 'three'
 import type { Headlights } from './headlights.ts'
 import type { MetroStation } from './metro.ts'
 import { GROUPS, type Physics } from './physics.ts'
+import { served } from './served.ts'
 import { loadShapes, shiny, type Obstacle } from './traffic.ts'
 import type { World } from './world.ts'
 import { square, type Lanes } from './keepout.ts'
@@ -67,7 +68,7 @@ export interface Bus {
 const { clamp, lerp } = THREE.MathUtils
 
 export async function loadRoute(): Promise<BusRoute> {
-  const answer = await fetch(`${import.meta.env.BASE_URL}routes/red-line.json`)
+  const answer = await fetch(served('routes/red-line.json'))
   if (!answer.ok) throw new Error('The Metrobus route is missing. Run "npm run route".')
   return await answer.json() as BusRoute
 }

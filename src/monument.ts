@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Landmark } from './landmark.ts'
+import { served } from './served.ts'
 import type { World } from './world.ts'
 
 // Where the petals stand on the map, and the way the main steps go down, towards the museum.
@@ -14,7 +15,7 @@ export class Monument extends Landmark {
   steps: { centre: THREE.Vector3; half: THREE.Vector3; angle: number }
 
   static async load(world: World, anisotropy: number): Promise<Monument> {
-    const { scene } = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/monument.glb`)
+    const { scene } = await new GLTFLoader().loadAsync(served('models/monument.glb'))
     return new Monument(world, scene, anisotropy)
   }
 

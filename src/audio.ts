@@ -1,6 +1,7 @@
 /** Footsteps, trees, rain, crickets, the road and a calm music bed, mixed from the way the player is moving. */
 import type { Footing } from './footing.ts'
 import type { Mode } from './player.ts'
+import { served } from './served.ts'
 
 export interface Hear {
   mode: Mode
@@ -224,7 +225,7 @@ export class Soundscape {
   /** The recordings. Without them it is only quieter. */
   private async fetch(ctx: AudioContext, master: GainNode) {
     const get = async (name: string) => {
-      const res = await fetch(`${import.meta.env.BASE_URL}sounds/${name}`)
+      const res = await fetch(served(`sounds/${name}`))
       if (!res.ok) throw new Error(`${name}: ${res.status}`)
       return ctx.decodeAudioData(await res.arrayBuffer())
     }
