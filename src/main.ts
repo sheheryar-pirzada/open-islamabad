@@ -77,7 +77,7 @@ async function start() {
   const light = new Light()
   const red = loadRoute()
   const [physics, kit, mosque, monument, centaurus, stations, school, campus, jet] = await Promise.all([
-    Physics.create(world, city), loadKit(), Mosque.load(world, anisotropy), Monument.load(world, anisotropy), Centaurus.load(world, anisotropy),
+    Physics.create(world, city), loadKit(world.info), Mosque.load(world, anisotropy), Monument.load(world, anisotropy), Centaurus.load(world, anisotropy),
     MetroStation.load(world, anisotropy, red), School.load(world, anisotropy), Campus.load(world, anisotropy), loadShapes('jet')])
   const modelled = [mosque, monument, centaurus, ...stations, school, campus]
   const planted = [...school.trees, ...campus.trees]
@@ -91,7 +91,7 @@ async function start() {
   const plots = modelled.map((it) => it.plot)
   crew?.tell({ type: 'grounds', plots, lanes: buses.lanes, planted })
   const planting = new Planting(world, city, keptClear(world, plots, buses.lanes), planted)
-  const dressing = new Dressing(world, city, kit.shapes, kit.material, kit.lamp, planting, crew)
+  const dressing = new Dressing(world, city, kit, planting, crew)
   physics.dressing = detail.dressing = dressing
   const grass = new Grass(world)
   const tunnels = new THREE.Group().add(...world.underpasses.map((underpass) => makeTunnel(world, city, underpass)), ...world.flyovers.map((flyover) => makeDeck(world, flyover)))

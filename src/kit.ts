@@ -5,12 +5,14 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { PARAPET, PLACE, type Places } from './planted.ts'
 import { served } from './served.ts'
+import { BOARD, boardMaterial, makeBoard, sectorNames } from './signs.ts'
+import type { MapInfo } from './world.ts'
 
 export type Shapes = Map<string, THREE.BufferGeometry>
 
 export const wind = { value: 0 }
 
-export async function loadKit(): Promise<{ shapes: Shapes; material: THREE.Material; lamp: THREE.Material }> {
+export async function loadKit(info: MapInfo): Promise<{ shapes: Shapes; material: THREE.Material; lamp: THREE.Material; board: THREE.Material }> {
   const { scene } = await new GLTFLoader().loadAsync(served('models/city-kit.glb'))
   const shapes: Shapes = new Map()
   let map: THREE.Texture | null = null
@@ -22,7 +24,19 @@ export async function loadKit(): Promise<{ shapes: Shapes; material: THREE.Mater
   const plain = shapes.get('wall')!.attributes.uv
   for (const painted of [true, false]) shapes.set(painted ? 'kerb' : 'edging', makeKerb(painted, plain.getX(0), plain.getY(0)))
   shapes.set('parapet', makeBlock(['#d5d1c5', '#33332f', '#d5d1c5'], PARAPET, plain.getX(0), plain.getY(0)))
-  return { shapes, material: kitMaterial(map), lamp: lampMaterial(map) }
+  // Along medians, an arm over each carriageway.
+  const lamp = shapes.get('lamp')!
+  shapes.set('twin', mergeGeometries([lamp, lamp.clone().rotateY(Math.PI)]))
+  const { wide, tall, foot, low } = BOARD
+  const steel = { height: 0.12, sunk: 0, depth: 0.1 }
+  const [u, v] = [plain.getX(0), plain.getY(0)]
+  shapes.set('post', mergeGeometries([
+    makeBlock(['#7f94a3'], { length: 0.24, height: low + tall + 0.15, sunk: 0.5, depth: 0.24 }, u, v),
+    ...[low + 0.25, low + tall - 0.35].map((y) => makeBlock(['#7f94a3'], { ...steel, length: foot + wide }, u, v).translate((foot + wide) / 2, y, 0)),
+    makeBlock(['#8c9296'], { length: wide, height: tall, sunk: 0, depth: 0.03 }, u, v).translate(foot + wide / 2, low, 0.05),
+  ]))
+  shapes.set('board', makeBoard())
+  return { shapes, material: kitMaterial(map), lamp: lampMaterial(map), board: boardMaterial(sectorNames(info)) }
 }
 
 function kitMaterial(map: THREE.Texture | null): THREE.Material {
@@ -65,7 +79,7 @@ function lampMaterial(map: THREE.Texture | null): THREE.Material {
     shader.uniforms.lamps = LAMPS
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying float head;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nhead = step( 1.75, position.z ) * step( position.y, 8.96 );')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nhead = step( 1.75, abs( position.z ) ) * step( position.y, 8.96 );')
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float head; uniform float lamps;')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vec3( 3.0, 2.1, 1.1 ) * smoothstep( 0.5, 1.0, head ) * lamps;')
@@ -73,8 +87,8 @@ function lampMaterial(map: THREE.Texture | null): THREE.Material {
   return material
 }
 
-/** The light a street lamp throws on the road, laid just above it. */
-export function makeLamplight(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> {
+/** The light a street lamp throws on the road, laid just above it. One with two arms throws it both ways. */
+export function makeLamplight(twin = false): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 128
   const g = canvas.getContext('2d')!
@@ -85,14 +99,16 @@ export function makeLamplight(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasi
   const map = new THREE.CanvasTexture(canvas)
   map.colorSpace = THREE.SRGBColorSpace
   return new THREE.Mesh(
-    new THREE.PlaneGeometry(26, 26).rotateX(-Math.PI / 2).translate(0, 0.22, 2.1),
+    new THREE.PlaneGeometry(twin ? 30 : 26, twin ? 38 : 26).rotateX(-Math.PI / 2).translate(0, 0.22, twin ? 0 : 2.1),
     // Fog would show the square it is drawn on.
     new THREE.MeshBasicMaterial({ map, color: '#ffb669', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }))
 }
 
-/** A run of kerb one metre long, half of it painted black. */
-const makeKerb = (painted: boolean, u: number, v: number) =>
-  makeBlock(painted ? ['#d8d4c8', '#33332f'] : ['#a5a198'], { length: 1, height: 0.14, sunk: 0.28, depth: 0.18 }, u, v)
+/** A run of kerb, one metre long before it is stretched to about two. Painted ones stand higher, in half-metre blocks of
+ * paint and black. */
+const makeKerb = (painted: boolean, u: number, v: number) => painted
+  ? makeBlock(['#f0ece2', '#33332f', '#f0ece2', '#33332f'], { length: 1, height: 0.26, sunk: 0.28, depth: 0.2 }, u, v)
+  : makeBlock(['#a5a198'], { length: 1, height: 0.14, sunk: 0.28, depth: 0.18 }, u, v)
 
 /** A long block painted in bands from end to end. `u` and `v` are a plain part of the picture. */
 function makeBlock(bands: string[], { length, height, sunk, depth }: typeof PARAPET, u: number, v: number): THREE.BufferGeometry {

@@ -1,5 +1,6 @@
 /** The floor, walls, bridge undersides, columns and lights of an underpass. */
 import * as THREE from 'three'
+import { AMBER, ASPHALT } from './ground.ts'
 import { groundColour, groundMaterial, type City, type Tile } from './tiles.ts'
 import { DECK, type Point, type Range, type Underpass } from './underpass.ts'
 import type { World } from './world.ts'
@@ -58,7 +59,7 @@ export function makeTunnel(world: World, city: City, pass: Underpass): THREE.Gro
     const [x, z] = pass.at(right, along)
     return [x - ox, y, z - oz]
   }
-  const [concrete, stripes, road, lines, lamps] = [0, 0, 0, 0, 0].map(() => new Sheet())
+  const [concrete, stripes, road, lines, amber, lamps] = [0, 0, 0, 0, 0, 0].map(() => new Sheet())
   const wall = (right: number, a: number, b: number, low: [number, number], high: [number, number]) =>
     concrete.quad([corner(right, a, low[0]), corner(right, b, low[1]), corner(right, b, high[1]), corner(right, a, high[0])],
       [[a / 6, low[0] / 6], [b / 6, low[1] / 6], [b / 6, high[1] / 6], [a / 6, high[0] / 6]])
@@ -129,8 +130,11 @@ export function makeTunnel(world: World, city: City, pass: Underpass): THREE.Gro
         sheet.quad(spots as [Corner, Corner, Corner, Corner])
       }
       const lanes = Math.round(width / LANE)
-      for (let a = range[0] + 1; a + 3 < range[1]; a += 9) {
+      for (let a = range[0] + 1; a + 3 < range[1]; a += 7) {
         for (let n = 1; n < lanes; n++) patch(lines, (n / lanes - 0.5) * width, 0.3, a, a + 3, (r, s) => floor(r, s) + 0.02)
+      }
+      for (const [a, b] of steps(range, 3)) {
+        for (const edge of [-1, 1]) patch(amber, edge * (width / 2 - 0.45), 0.2, a, b, (r, s) => floor(r, s) + 0.02)
       }
       for (let a = range[0] + 3; a + 2 < range[1]; a += 7) patch(lamps, 0, 0.3, a, a + 1.8, (r, s) => street(r, s) - DECK - 0.03)
     }
@@ -140,17 +144,20 @@ export function makeTunnel(world: World, city: City, pass: Underpass): THREE.Gro
   const solid = [
     concrete.mesh(new THREE.MeshLambertMaterial({ map: concretePicture(), side })),
     stripes.mesh(new THREE.MeshLambertMaterial({ map: stripedPicture(), side })),
-    road.mesh(new THREE.MeshLambertMaterial({ color: '#5c5f61', side })),
+    road.mesh(new THREE.MeshLambertMaterial({ color: ASPHALT, side })),
   ]
-  const [marks, lights] = [
-    lines.mesh(new THREE.MeshLambertMaterial({ color: '#c4c2ba', side, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })),
+  const paint = (sheet: Sheet, color: string) =>
+    sheet.mesh(new THREE.MeshLambertMaterial({ color, side, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
+  const extras = [
+    paint(lines, '#c4c2ba'),
+    paint(amber, AMBER),
     lamps.mesh(new THREE.MeshBasicMaterial({ color: '#fff2cf', side })),
   ]
-  for (const mesh of [marks, lights]) {
+  for (const mesh of extras) {
     mesh.userData.solid = null
     mesh.castShadow = false
   }
-  group.add(...solid, marks, lights, ...openFloor(city, pass))
+  group.add(...solid, ...extras, ...openFloor(city, pass))
   return group
 }
 

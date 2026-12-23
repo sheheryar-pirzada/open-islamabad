@@ -1,10 +1,9 @@
 /** The roads as a network, for finding the way from one place to another. */
-import type { Segment, TileData } from './survey.ts'
+import { BUSWAY, type Segment, type TileData } from './survey.ts'
 
 /** Metres within which the end of one road joins another. */
 const JOIN = 1.2
 const SQUARE = 40 // metres, to look roads up by
-const BUSWAY = 7 // metres wide, which no other road of its kind is
 /** Metres a second on each kind of road, to judge which way is quickest. */
 const PACE = [16, 12.5, 7.5]
 const TURN = 5 // seconds lost at a sharp turn

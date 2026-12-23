@@ -5,6 +5,7 @@ import type { World } from './world.ts'
 
 export const COMMERCIAL = 1
 export const WATER = 8 // the last of these area kinds
+export const BUSWAY = 7 // metres wide, which no other road of its kind is
 
 interface Ring { points: Int16Array }
 /** A line that is `under` passes below a bridge, so it is not drawn. Nor is one `raised` on a flyover, which has a model. One that is `cut` ends square, where that begins. */
@@ -353,6 +354,30 @@ export class Survey<T extends Parcel = Parcel> {
   /** The stretches of road, path and so on in the cell at a position. */
   segmentsNear(x: number, z: number): Segment[] {
     return this.cellAt(x, z)?.segments ?? []
+  }
+
+  /** The strip between a carriageway and the one coming the other way: metres from the middle of the first to the
+   * middle of the strip, on its right, and how wide the strip is. `ux` and `uz` are the way the first one runs. */
+  median(x: number, z: number, ux: number, uz: number, width: number): { off: number; wide: number } | null {
+    let best: { off: number; wide: number } | null = null
+    let closest = Infinity
+    const cells = new Set([[-15, -15], [15, -15], [-15, 15], [15, 15]].map(([dx, dz]) => this.cellAt(x + dx, z + dz)))
+    for (const cell of cells) {
+      for (const s of cell?.segments ?? []) {
+        if (s.kind > 1 || s.under || s.raised) continue
+        const p = nearest(x, z, s.ax, s.az, s.bx, s.bz)
+        const [dx, dz] = [p.x - x, p.z - z]
+        const off = dz * ux - dx * uz // to the right
+        if (off < width / 2 || off > closest || Math.abs(dx * ux + dz * uz) > 1) continue
+        closest = off
+        const long = Math.hypot(s.bx - s.ax, s.bz - s.az) || 1
+        // One-way roads are mapped the way they run, so the other carriageway runs against this one. A slip road does not.
+        const against = ((s.bx - s.ax) * ux + (s.bz - s.az) * uz) / long < -0.97
+        const wide = off - (width + s.width) / 2
+        best = against && s.width !== BUSWAY && wide < 14 ? { off: (off + width / 2 - s.width / 2) / 2, wide } : null
+      }
+    }
+    return best
   }
 
   /** Whether a position is on the surface of a road, or of a path if `kinds` allows, away from its edges. */

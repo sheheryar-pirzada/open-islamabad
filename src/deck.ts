@@ -1,6 +1,7 @@
 /** The road, walls, underside and piers of a flyover. */
 import * as THREE from 'three'
 import { THICK, type Flyover } from './flyover.ts'
+import { AMBER, ASPHALT } from './ground.ts'
 import { concretePicture, Sheet, steps, type Corner } from './tunnel.ts'
 import type { Range } from './underpass.ts'
 import type { World } from './world.ts'
@@ -23,7 +24,7 @@ export function makeDeck(world: World, fly: Flyover): THREE.Group {
     const [x, z] = fly.at(right, along)
     return [x - ox, y, z - oz]
   }
-  const [concrete, road, lines] = [0, 0, 0].map(() => new Sheet())
+  const [concrete, road, lines, amber] = [0, 0, 0, 0].map(() => new Sheet())
   type Edge = (along: number) => number
   type Height = (right: number, along: number) => number
   /** A strip across the way, and one that stands along it. */
@@ -105,18 +106,25 @@ export function makeDeck(world: World, fly: Flyover): THREE.Group {
     block(right, along, 1.5, 1.5, street(right, along) - 0.6, high)
     block(right, along, 7, 1.9, high - 0.9, high + 0.1)
   }
-  const mark = (at: Edge, wide: number, a: number, b: number) =>
-    flat(lines, (s) => at(s) - wide / 2, (s) => at(s) + wide / 2, a, b, (r, s) => top(r, s) + 0.02)
+  const mark = (at: Edge, wide: number, a: number, b: number, sheet = lines) =>
+    flat(sheet, (s) => at(s) - wide / 2, (s) => at(s) + wide / 2, a, b, (r, s) => top(r, s) + 0.02)
   const lanes = Math.round(info.width / LANE)
-  for (let a = 2; a + 3 < length; a += 9) {
+  for (let a = 2; a + 3 < length; a += 7) {
     for (const k of [0, 1]) for (let n = 1; n < lanes; n++) mark((s) => fly.roads(s)[k] + (n / lanes - 0.5) * info.width, 0.3, a, a + 3)
     mark((s) => fly.bus(s), 0.2, a, a + 3)
   }
 
+  for (const [a, b] of steps([0, length], STEP)) {
+    for (const k of [0, 1]) for (const edge of [-1, 1]) mark((s) => fly.roads(s)[k] + edge * (half - 0.45), 0.2, a, b, amber)
+  }
+
   const side = THREE.DoubleSide
-  const paint = lines.mesh(new THREE.MeshLambertMaterial({ color: '#c4c2ba', side, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
-  paint.userData.solid = null
-  paint.castShadow = false
-  group.add(concrete.mesh(new THREE.MeshLambertMaterial({ map: concretePicture(), side })), road.mesh(new THREE.MeshLambertMaterial({ color: '#54575a', side })), paint)
+  const paints = [[lines, '#c4c2ba'], [amber, AMBER]] as const
+  const paint = paints.map(([sheet, color]) => sheet.mesh(new THREE.MeshLambertMaterial({ color, side, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })))
+  for (const mesh of paint) {
+    mesh.userData.solid = null
+    mesh.castShadow = false
+  }
+  group.add(concrete.mesh(new THREE.MeshLambertMaterial({ map: concretePicture(), side })), road.mesh(new THREE.MeshLambertMaterial({ color: ASPHALT, side })), ...paint)
   return group
 }

@@ -8,12 +8,16 @@ import * as THREE from 'three'
 import type { Dressing } from './dressing.ts'
 import { REFLECT_PARS } from './daylight.ts'
 import { areaSurface, groundUniforms, kerbed, prepareGround, roadside, SURFACE, SURFACE_PARS, WILD, type Patch } from './ground.ts'
+import { BUSWAY } from './survey.ts'
 import { CELL, type Cell, type City, type Tile } from './tiles.ts'
 
 const SIZE = 420 // metres
 const MOVE = 70 // redraw when the player is this far from the centre
 const CEILING = 450 // no use above this height
 const LANE = 3.5
+const DASH = [30, 40] // decimetres of paint, and then of road, between lanes
+const EDGE = 4.5 // decimetres from the edge of a main road to the middle of the line along it
+const LINE = 3 // decimetres across. Any thinner and it breaks up, as the plan has only one pixel in two decimetres.
 const VERGE = 0.68 // thickness of the grass
 const APRON = 7 // decimetres of paving round a building
 const WATER = 8 // the kind of area
@@ -336,11 +340,23 @@ function* draw(canvas: HTMLCanvasElement, centre: THREE.Vector2, tiles: Set<Tile
       if (kind < 3) stroke(points, SURFACE.asphalt, width * 10 + 2)
       if (i % 20 === 0) yield
     }
-    g.setLineDash([30, 60])
+    // Lines along both edges of the main roads, and then the roads again without their edges,
+    // which opens the lines wherever another road comes in.
+    for (const line of visible) {
+      const { kind, width, points } = line
+      if (kind > 1 || width === BUSWAY || tile.hilly(line)) continue
+      for (const side of [-1, 1]) stroke(points, SURFACE.edge, LINE, side * (width * 5 - EDGE))
+      yield
+    }
+    for (const [i, { kind, width, points }] of visible.entries()) {
+      if (kind < 3) stroke(points, SURFACE.asphalt, width * 10 - (kind < 2 ? EDGE * 2 + LINE : 0))
+      if (i % 20 === 0) yield
+    }
+    g.setLineDash(DASH)
     for (const { kind, width, points } of visible) {
       if (kind > 1) continue
       const lanes = Math.round(width / LANE)
-      for (let n = 1; n < lanes; n++) stroke(points, SURFACE.marking, 3, (n / lanes - 0.5) * width * 10)
+      for (let n = 1; n < lanes; n++) stroke(points, SURFACE.marking, LINE, (n / lanes - 0.5) * width * 10)
       yield
     }
     g.setLineDash([])
