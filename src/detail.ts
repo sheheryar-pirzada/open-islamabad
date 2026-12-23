@@ -8,7 +8,8 @@ import * as THREE from 'three'
 import type { Dressing } from './dressing.ts'
 import { REFLECT_PARS } from './daylight.ts'
 import { areaSurface, groundUniforms, kerbed, prepareGround, roadside, SURFACE, SURFACE_PARS, WILD, type Patch } from './ground.ts'
-import { BUSWAY } from './survey.ts'
+import { beside, CONSTITUTION } from './avenues.ts'
+import { BUSWAY, type Line } from './survey.ts'
 import { CELL, type Cell, type City, type Tile } from './tiles.ts'
 
 const SIZE = 420 // metres
@@ -344,7 +345,7 @@ function* draw(canvas: HTMLCanvasElement, centre: THREE.Vector2, tiles: Set<Tile
     // which opens the lines wherever another road comes in.
     for (const line of visible) {
       const { kind, width, points } = line
-      if (kind > 1 || width === BUSWAY || tile.hilly(line)) continue
+      if (kind > 1 || width === BUSWAY || tile.hilly(line) || bare(line, tile)) continue
       for (const side of [-1, 1]) stroke(points, SURFACE.edge, LINE, side * (width * 5 - EDGE))
       yield
     }
@@ -363,6 +364,12 @@ function* draw(canvas: HTMLCanvasElement, centre: THREE.Vector2, tiles: Set<Tile
     g.lineCap = 'round'
     g.restore()
   }
+}
+
+/** Whether a road is part of the avenue that has no lines along its edges. */
+function bare({ points }: Line, tile: Tile): boolean {
+  for (let i = 0; i < points.length; i += 2) if (!beside(CONSTITUTION, tile.x + points[i] / 10, tile.z + points[i + 1] / 10)) return false
+  return true
 }
 
 /** Follow a line, or a parallel one `offset` to its side. */

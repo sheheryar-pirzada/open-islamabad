@@ -4,12 +4,13 @@
  * The same place always comes out the same. This is slow, so a worker does nearly all of it.
  */
 import * as THREE from 'three'
+import { beside, CONSTITUTION, SEVENTH } from './avenues.ts'
 import { baysOf, floorHeight, floorsOf, FLATS, HOUSE, OFFICE, SHOPS } from './facade.ts'
 import { kerbed, SURFACE, type Patch } from './ground.ts'
 import { pack, PARAPET, Places, type Block, type Packed, type Planted, type Plot, type Solid } from './planted.ts'
 import { sectorAt } from './sectors.ts'
 import { boardColour, BOARD, PLATE, PLATES, sectorNames } from './signs.ts'
-import { BUSWAY, CELL, nearest, type Parcel, type Survey } from './survey.ts'
+import { BUSWAY, CELL, type Parcel, type Survey } from './survey.ts'
 import { timed } from './timing.ts'
 import type { World } from './world.ts'
 
@@ -42,16 +43,6 @@ const BOARDS_APART = 400 // metres, at least
  * how many times larger than usual. */
 const SIGNS = { limit: { apart: 700, size: 1 }, merge: { apart: 60, size: 1.7 }, yield: { apart: 30, size: 1 }, parking: { apart: 600, size: 1 } }
 const SPACED = 25 // metres between any two signs
-/** The middle of a road from end to end, and how far from it still counts as beside it. */
-interface Course { points: [x: number, z: number][]; within: number }
-/** Which has lamps of its own. */
-const SEVENTH: Course = { points: [[2141, -288], [122, -3471]], within: 45 }
-/** Constitution Avenue, whose kerbs are bare stone. */
-const CONSTITUTION: Course = {
-  points: [[4229, -1785], [3735, -2571], [3409, -3085], [3384, -3116], [3343, -3149], [3282, -3176], [3209, -3195], [3143, -3216], [3083, -3250], [3071, -3309],
-    [3076, -3392], [3100, -3527], [3089, -3603], [3009, -3742], [2956, -3843], [2925, -3933], [2913, -4020], [2911, -4300], [2911, -4620], [2905, -5005]],
-  within: 26,
-}
 const PARAPET_EVERY = 2.9 // metres, which leaves gaps for people but not for cars
 const DROP = 1.2 // metres of fall beyond a hill road that call for a parapet
 
@@ -62,9 +53,6 @@ interface Sign { x: number; z: number; turn: number; name: string; size: number 
 
 /** A cell while it is being worked out. */
 interface Growing extends Omit<Plot, 'solids'> { solids: Solid[] }
-
-const beside = ({ points, within }: Course, x: number, z: number) =>
-  points.some(([bx, bz], i) => i > 0 && nearest(x, z, ...points[i - 1], bx, bz).distance < within)
 
 export class Planting {
   private world: World

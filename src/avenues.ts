@@ -1,0 +1,16 @@
+/** The avenues that do not look like the other main roads. */
+import { nearest } from './survey.ts'
+
+/** The middle of a road from end to end, and how far from it still counts as beside it. */
+export interface Course { points: [x: number, z: number][]; within: number }
+/** Which has lamps of its own. */
+export const SEVENTH: Course = { points: [[2141, -288], [122, -3471]], within: 45 }
+/** Constitution Avenue, whose kerbs are bare stone, with no lines beside them. */
+export const CONSTITUTION: Course = {
+  points: [[4229, -1785], [3735, -2571], [3409, -3085], [3384, -3116], [3343, -3149], [3282, -3176], [3209, -3195], [3143, -3216], [3083, -3250], [3071, -3309],
+    [3076, -3392], [3100, -3527], [3089, -3603], [3009, -3742], [2956, -3843], [2925, -3933], [2913, -4020], [2911, -4300], [2911, -4620], [2905, -5005]],
+  within: 26,
+}
+
+export const beside = ({ points, within }: Course, x: number, z: number) =>
+  points.some(([bx, bz], i) => i > 0 && nearest(x, z, ...points[i - 1], bx, bz).distance < within)
