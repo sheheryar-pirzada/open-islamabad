@@ -34,6 +34,7 @@ import { Mosque } from './mosque.ts'
 import { Pace } from './pace.ts'
 import { Picture } from './picture.ts'
 import { Pedestrians, type Vehicle } from './pedestrians.ts'
+import { Parliament } from './parliament.ts'
 import { Physics } from './physics.ts'
 import { Planting } from './planting.ts'
 import { Player } from './player.ts'
@@ -81,8 +82,9 @@ async function start() {
   const [physics, kit, mosque, monument, centaurus, stations, school, campus, jet] = await Promise.all([
     Physics.create(world, city), loadKit(world.info), Mosque.load(world, anisotropy), Monument.load(world, anisotropy), Centaurus.load(world, anisotropy),
     MetroStation.load(world, anisotropy, red), School.load(world, anisotropy), Campus.load(world, anisotropy), loadShapes('jet')])
-  const modelled = [mosque, monument, centaurus, ...stations, school, campus, new Court(anisotropy)]
-  const planted = [...school.trees, ...campus.trees]
+  const parliament = new Parliament(anisotropy)
+  const modelled = [mosque, monument, centaurus, ...stations, school, campus, new Court(anisotropy), parliament]
+  const planted = [...school.trees, ...campus.trees, ...parliament.trees]
   const landmarks = new THREE.Group().add(...modelled.map(({ group }) => group))
   const grounds: Grounds = {
     contains: (x, z) => modelled.some((it) => it.contains(x, z)),

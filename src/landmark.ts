@@ -86,20 +86,20 @@ function plain(mesh: THREE.Mesh): THREE.BufferGeometry {
 }
 
 /** Light a surface from below after dark, `strength` at `floor` metres and falling to a quarter of that `tall` metres up. */
-export function floodlight(material: THREE.MeshLambertMaterial, strength: number, floor: number, tall: number) {
+export function floodlight(material: THREE.MeshLambertMaterial, strength: number, floor: number, tall: number, tint = '#ffecce') {
   material.customProgramCacheKey = () => 'floodlight'
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { lamps: LAMPS, flood: { value: new THREE.Vector3(strength, floor, tall) } })
+    Object.assign(shader.uniforms, { lamps: LAMPS, flood: { value: new THREE.Vector3(strength, floor, tall) }, floodTint: { value: new THREE.Color(tint) } })
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying float level;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nlevel = ( modelMatrix * vec4( position, 1.0 ) ).y;')
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float level; uniform float lamps; uniform vec3 flood;')
+      .replace('#include <common>', '#include <common>\nvarying float level; uniform float lamps; uniform vec3 flood, floodTint;')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         // Each side catches a little more or less of it, so that corners and folds still show.
         vec3 side = inverseTransformDirection( normalize( normal ), viewMatrix );
         float reached = mix( 1.0, 0.25, sqrt( clamp( ( level - flood.y ) / flood.z, 0.0, 1.0 ) ) );
-        totalEmissiveRadiance += diffuseColor.rgb * vec3( 1.0, 0.84, 0.62 ) * lamps * flood.x * reached
+        totalEmissiveRadiance += diffuseColor.rgb * floodTint * lamps * flood.x * reached
           * ( 0.65 + 0.35 * dot( side.xz, vec2( 0.8, 0.6 ) ) );`)
   }
 }

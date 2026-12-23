@@ -4,62 +4,13 @@
  * to match, and the offices behind are plain.
  */
 import * as THREE from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { COURT } from './keepout.ts'
 import { floodlight, Landmark } from './landmark.ts'
+import { drawFlag, drawn, plain, Surface, type Range, type Side } from './masonry.ts'
 
 const FLOOR = 575 // metres above sea level: the terrace, just clear of the ground behind
 const DOWN = -9 // metres from the terrace to below the lowest ground
-const PANEL = 6 // metres across one picture of marble
 const STAIRS = { half: 9, top: 4, foot: 15.4, fall: 6.2 } // the main steps, in metres
-
-type Side = 'front' | 'back' | 'left' | 'right'
-type Range = [from: number, to: number]
-
-/** Shapes of one surface. x is to the right of someone facing the front, y is up from the terrace, and z is out towards the avenue. */
-class Surface {
-  parts: THREE.BufferGeometry[] = []
-
-  /** `picture` is how many metres one picture covers. */
-  box([x0, x1]: Range, [y0, y1]: Range, [z0, z1]: Range, picture = PANEL) {
-    const shape = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
-    const { position, normal, uv } = shape.attributes
-    for (let i = 0; i < position.count; i++) {
-      const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)]
-      const [u, v] = Math.abs(normal.getX(i)) > 0.5 ? [z, y] : Math.abs(normal.getY(i)) > 0.5 ? [x, z] : [x, y]
-      uv.setXY(i, u / picture, v / picture)
-    }
-    this.parts.push(shape)
-  }
-
-  /** A whole picture on a wall, just clear of it. `at` is where the wall is, and `from` and `to` run along it. */
-  sheet(side: Side, at: number, [from, to]: Range, [y0, y1]: Range, clear = 0.05) {
-    const shape = new THREE.PlaneGeometry(to - from, y1 - y0)
-    const middle = (from + to) / 2
-    if (side === 'front') shape.translate(middle, 0, at + clear)
-    if (side === 'back') shape.rotateY(Math.PI).translate(middle, 0, at - clear)
-    if (side === 'left') shape.rotateY(-Math.PI / 2).translate(at - clear, 0, middle)
-    if (side === 'right') shape.rotateY(Math.PI / 2).translate(at + clear, 0, middle)
-    this.parts.push(shape.translate(0, (y0 + y1) / 2, 0))
-  }
-
-  /** A block whose top falls from `high` at the back to `low` at the front. */
-  shed([x0, x1]: Range, y0: number, high: number, low: number, [z0, z1]: Range, picture = PANEL) {
-    const outline = new THREE.Shape([[z0, y0], [z1, y0], [z1, low], [z0 + (z1 - z0) * 0.3, high], [z0, high]].map(([z, y]) => new THREE.Vector2(z, y)))
-    const shape = new THREE.ExtrudeGeometry(outline, { depth: x1 - x0, bevelEnabled: false }).rotateY(-Math.PI / 2).translate(x1, 0, 0)
-    const { uv } = shape.attributes
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / picture, uv.getY(i) / picture)
-    this.parts.push(shape)
-  }
-
-  mesh(name: string, material: THREE.MeshStandardMaterial): THREE.Mesh {
-    // Landmarks have x to the right of someone looking out of the front, so go round to the other side.
-    const shape = mergeGeometries(this.parts.map((part) => (part.index ? part.toNonIndexed() : part)))
-    const mesh = new THREE.Mesh(shape.rotateY(Math.PI), material)
-    mesh.name = material.name = name
-    return mesh
-  }
-}
 
 export class Court extends Landmark {
   /** The main steps, which cars keep off. */
@@ -213,8 +164,6 @@ function build(): THREE.Group {
   flag.sheet('front', -14, [0.06, 3.1], [31.7, 33.8], 0)
 
   const group = new THREE.Group()
-  const plain = (colour: string) => new THREE.MeshStandardMaterial({ color: colour })
-  const drawn = (w: number, h: number, draw: (g: CanvasRenderingContext2D) => void) => new THREE.MeshStandardMaterial({ map: picture(w, h, draw) })
   group.add(
     marble.mesh('marble', drawn(512, 512, drawMarble)), dark.mesh('dark', plain('#3d3632')), grille.mesh('grille', drawn(128, 512, drawGrille)),
     arch.mesh('arch', drawn(256, 352, drawArch)), roof.mesh('roof', drawn(128, 128, drawRoof)), lawn.mesh('lawn', plain('#5c7a35')),
@@ -241,17 +190,6 @@ function roofing(roof: Surface, [x0, x1]: Range, high: number, low: number, [z0,
   const { uv } = shape.attributes
   for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * (x1 - x0)) / 2, (uv.getY(i) * long) / 2)
   roof.parts.push(shape.rotateX(Math.atan2(high - low, z1 - from) - Math.PI / 2).translate((x0 + x1) / 2, (high + low) / 2 + 0.12, (from + z1) / 2))
-}
-
-function picture(wide: number, tall: number, draw: (g: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas')
-  canvas.width = wide
-  canvas.height = tall
-  draw(canvas.getContext('2d')!)
-  const texture = new THREE.CanvasTexture(canvas)
-  texture.colorSpace = THREE.SRGBColorSpace
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping
-  return texture
 }
 
 const STONE = '#e6e3da'
@@ -385,26 +323,4 @@ function drawSign(g: CanvasRenderingContext2D) {
   g.textAlign = 'center'
   g.textBaseline = 'middle'
   g.fillText('SUPREME COURT OF PAKISTAN', 512, 60, 980)
-}
-
-function drawFlag(g: CanvasRenderingContext2D) {
-  g.fillStyle = '#f4f4f0'
-  g.fillRect(0, 0, 192, 128)
-  g.fillStyle = '#0b4a26'
-  g.fillRect(48, 0, 144, 128)
-  g.fillStyle = '#f4f4f0'
-  g.beginPath()
-  g.arc(118, 66, 36, 0, Math.PI * 2)
-  g.fill()
-  g.fillStyle = '#0b4a26'
-  g.beginPath()
-  g.arc(128, 57, 33, 0, Math.PI * 2)
-  g.fill()
-  g.fillStyle = '#f4f4f0'
-  g.beginPath()
-  for (let k = 0; k < 10; k++) {
-    const [r, a] = [k % 2 ? 5 : 13, (k * Math.PI) / 5 - 0.9]
-    g.lineTo(138 + r * Math.cos(a), 46 + r * Math.sin(a))
-  }
-  g.fill()
 }

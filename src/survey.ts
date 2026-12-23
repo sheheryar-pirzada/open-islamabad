@@ -1,7 +1,7 @@
 /** What is on the map, tile by tile, and what is where. Nothing here draws, so the worker uses it too. */
 import * as THREE from 'three'
 import { lookOf, type Look } from './facade.ts'
-import { COURT, within } from './keepout.ts'
+import { COURT, PARLIAMENT, within } from './keepout.ts'
 import type { World } from './world.ts'
 
 export const COMMERCIAL = 1
@@ -84,11 +84,18 @@ export class Parcel {
   /** Take on the map of this tile, but for what is modelled in place of it. */
   read(map: ArrayBuffer) {
     const data = parse(map)
+    const kept = (x: number, z: number) => !within([COURT, PARLIAMENT], this.x + x / 10, this.z + z / 10)
     data.outlines = data.outlines.filter(({ points }) => {
       const n = points.length / 2
-      const [x, z] = [0, 1].map((k) => points.reduce((sum, p, i) => sum + (i % 2 === k ? p : 0), 0) / n / 10)
-      return !within([COURT], this.x + x, this.z + z)
+      const [x, z] = [0, 1].map((k) => points.reduce((sum, p, i) => sum + (i % 2 === k ? p : 0), 0) / n)
+      return kept(x, z)
     })
+    const { boxes } = data
+    const stay = Array.from({ length: data.boxCount }, (_, i) => i).filter((i) => kept(boxes[i * 6], boxes[i * 6 + 1]))
+    if (stay.length < data.boxCount) {
+      data.boxes = Int16Array.from(stay.flatMap((i) => [...boxes.subarray(i * 6, i * 6 + 6)]))
+      data.boxCount = stay.length
+    }
     this.data = data
   }
 
