@@ -2,12 +2,15 @@
 import type { World } from './world.ts'
 
 export type Ring = [right: number, forward: number][]
-export type Shape = { kind: 'mosque' | 'monument' | 'centaurus' | 'school' } | { kind: 'station'; middle: number; half: number; deep: number }
+export type Shape = { kind: 'mosque' | 'monument' | 'centaurus' | 'school' | 'court' } | { kind: 'station'; middle: number; half: number; deep: number }
   | { kind: 'campus'; edge: Ring } | { kind: 'footbridge'; half: number }
 /** The grounds of a landmark: where they are, the way it faces as a direction one metre long, and their shape. */
 export interface Plot { x: number; z: number; facing: [x: number, z: number]; shape: Shape }
 /** The way the buses go round, and which points of it are near each square of ground. */
 export interface Lanes { x: Float64Array; z: Float64Array; near: Map<number, number[]> }
+
+/** The Supreme Court, from its terrace to its railings. Maps come with a plain block there, which is left out. */
+export const COURT: Plot = { x: 3494, z: -3039.5, facing: [-0.866, 0.5], shape: { kind: 'court' } }
 
 /** The wall round the school, in metres right and forward. */
 const SCHOOL: Ring = [[-46, -39], [-51, 119], [-32, 134], [-3, 133], [35, 123], [83, 105], [98, 73], [115, 32], [119, -8], [149, -18], [160, -49]]
@@ -34,6 +37,8 @@ export function covers(shape: Shape, right: number, forward: number): boolean {
     case 'centaurus':
       // The steps come further out on the left, where the ground is lower.
       return right > -99 && right < 98 && forward > -41.5 && forward < (right > 0 ? 47.5 : 51.5)
+    case 'court':
+      return across < 70 && forward > -180 && forward < 16
     case 'school':
       return inside(SCHOOL, right, forward)
     case 'campus':

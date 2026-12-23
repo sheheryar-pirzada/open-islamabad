@@ -22,6 +22,7 @@ import { Hud, setStatus } from './hud.ts'
 import { store } from './store.ts'
 import { Input } from './input.ts'
 import { Jobs } from './jobs.ts'
+import { Court } from './court.ts'
 import { Footbridge } from './footbridge.ts'
 import { keptClear } from './keepout.ts'
 import { blow, loadKit } from './kit.ts'
@@ -80,7 +81,7 @@ async function start() {
   const [physics, kit, mosque, monument, centaurus, stations, school, campus, jet] = await Promise.all([
     Physics.create(world, city), loadKit(world.info), Mosque.load(world, anisotropy), Monument.load(world, anisotropy), Centaurus.load(world, anisotropy),
     MetroStation.load(world, anisotropy, red), School.load(world, anisotropy), Campus.load(world, anisotropy), loadShapes('jet')])
-  const modelled = [mosque, monument, centaurus, ...stations, school, campus]
+  const modelled = [mosque, monument, centaurus, ...stations, school, campus, new Court(anisotropy)]
   const planted = [...school.trees, ...campus.trees]
   const landmarks = new THREE.Group().add(...modelled.map(({ group }) => group))
   const grounds: Grounds = {

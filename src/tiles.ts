@@ -9,7 +9,7 @@ import { groundUniforms, RELIEF_FRAGMENT, SHINE_FRAGMENT } from './ground.ts'
 import { PAINT, paintGround } from './paint.ts'
 import { timed } from './timing.ts'
 import { trenchShader, type Underpass } from './underpass.ts'
-import { CELL, middle, Parcel, parse, Survey } from './survey.ts'
+import { CELL, middle, Parcel, Survey } from './survey.ts'
 import { fetchBuffer, World } from './world.ts'
 
 export { CELL, type Cell, type Line, type Outline, type RoadPoint, type Segment, type TileData } from './survey.ts'
@@ -528,7 +528,7 @@ export class City extends Survey<Tile> {
     try {
       const map = await fetchBuffer(tile.file)
       this.onTile?.(tile, map)
-      tile.data = parse(map)
+      tile.read(map)
       this.loaded++
     } catch (error) {
       this.failed = error as Error

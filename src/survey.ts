@@ -1,6 +1,7 @@
 /** What is on the map, tile by tile, and what is where. Nothing here draws, so the worker uses it too. */
 import * as THREE from 'three'
 import { lookOf, type Look } from './facade.ts'
+import { COURT, within } from './keepout.ts'
 import type { World } from './world.ts'
 
 export const COMMERCIAL = 1
@@ -22,7 +23,7 @@ export interface TileData {
   areas: Area[]
 }
 
-export function parse(buffer: ArrayBuffer): TileData {
+function parse(buffer: ArrayBuffer): TileData {
   const [boxCount, outlineCount, lineCount, areaCount] = new Uint32Array(buffer, 0, 4)
   const s = new Int16Array(buffer, 16)
   let p = boxCount * 6
@@ -78,6 +79,17 @@ export class Parcel {
     this.file = `t_${ix}_${iz}.bin`
     this.x = x0 + (ix + 0.5) * tile
     this.z = z0 + (iz + 0.5) * tile
+  }
+
+  /** Take on the map of this tile, but for what is modelled in place of it. */
+  read(map: ArrayBuffer) {
+    const data = parse(map)
+    data.outlines = data.outlines.filter(({ points }) => {
+      const n = points.length / 2
+      const [x, z] = [0, 1].map((k) => points.reduce((sum, p, i) => sum + (i % 2 === k ? p : 0), 0) / n / 10)
+      return !within([COURT], this.x + x, this.z + z)
+    })
+    this.data = data
   }
 
   /** Whether it is known what stands in each cell. */
