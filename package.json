@@ -21,6 +21,8 @@
     "campus": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_campus.py && gltf-transform weld public/models/comsats.glb public/models/comsats.glb && gltf-transform quantize public/models/comsats.glb public/models/comsats.glb --quantize-position 16 --quantize-normal 8",
     "metro": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_metro.py && for f in public/models/metro-*.glb; do gltf-transform weld $f $f && gltf-transform quantize $f $f --quantize-position 16 || exit 1; done",
     "bus": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_bus.py && gltf-transform weld public/models/metro-bus.glb public/models/metro-bus.glb && gltf-transform quantize public/models/metro-bus.glb public/models/metro-bus.glb",
+    "clouds": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_clouds.py",
+    "rain": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_rain.py",
     "person": "uv run tools/fetch_person.py && /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_person.py && node tools/pack_person.mjs && npm run crowd",
     "crowd": "node tools/build_crowd.mjs",
     "route": "uv run tools/build_route.py",
