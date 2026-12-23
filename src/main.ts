@@ -35,6 +35,7 @@ import { Pace } from './pace.ts'
 import { Picture } from './picture.ts'
 import { Pedestrians, type Vehicle } from './pedestrians.ts'
 import { Parliament } from './parliament.ts'
+import { Presidency } from './presidency.ts'
 import { Physics } from './physics.ts'
 import { Planting } from './planting.ts'
 import { Player } from './player.ts'
@@ -83,8 +84,9 @@ async function start() {
     Physics.create(world, city), loadKit(world.info), Mosque.load(world, anisotropy), Monument.load(world, anisotropy), Centaurus.load(world, anisotropy),
     MetroStation.load(world, anisotropy, red), School.load(world, anisotropy), Campus.load(world, anisotropy), loadShapes('jet')])
   const parliament = new Parliament(anisotropy)
-  const modelled = [mosque, monument, centaurus, ...stations, school, campus, new Court(anisotropy), parliament]
-  const planted = [...school.trees, ...campus.trees, ...parliament.trees]
+  const presidency = new Presidency(anisotropy)
+  const modelled = [mosque, monument, centaurus, ...stations, school, campus, new Court(anisotropy), parliament, presidency]
+  const planted = [...school.trees, ...campus.trees, ...parliament.trees, ...presidency.trees]
   const landmarks = new THREE.Group().add(...modelled.map(({ group }) => group))
   const grounds: Grounds = {
     contains: (x, z) => modelled.some((it) => it.contains(x, z)),
