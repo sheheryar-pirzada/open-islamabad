@@ -11,6 +11,8 @@ import type { World } from './world.ts'
 
 const AHEAD = 3 // blocks to have the worker busy with. Few, so that it is soon on to the nearest after a turn.
 
+const LIT = ['lamp', 'twin', 'curved'] // parts that are street lights
+
 /** A block. `x` and `z` are its middle, and `scrub` is whether that is there or on its way. */
 interface Planned { bi: number; bj: number; x: number; z: number; plots: Plot[]; scrub: boolean }
 
@@ -32,14 +34,14 @@ export class Dressing {
   private wait = 0
   private reach: number
 
-  constructor(world: World, city: City, { shapes, material, lamp, board }: Awaited<ReturnType<typeof loadKit>>, planting: Planting, crew: Crew | null) {
+  constructor(world: World, city: City, { shapes, material, lamp, board, plate }: Awaited<ReturnType<typeof loadKit>>, planting: Planting, crew: Crew | null) {
     this.world = world
     this.city = city
     this.planting = planting
     this.crew = crew
     this.reach = matchMedia('(pointer: coarse)').matches ? 0.5 : 1
     this.plants = PLANTS.map((name) => [0, 1, 2].map((level) => new Pool(shapes.get(`${name}-${level}`)!, material, level < 2)))
-    this.parts = PARTS.map((name) => new Pool(shapes.get(name)!, name === 'lamp' || name === 'twin' ? lamp : name === 'board' ? board : material, true))
+    this.parts = PARTS.map((name) => new Pool(shapes.get(name)!, LIT.includes(name) ? lamp : name === 'board' ? board : name === 'plate' ? plate : material, true))
     this.pools = this.lamplight.map(({ geometry, material }) => new Pool(geometry, material, false))
     for (const pool of [...this.plants.flat(), ...this.parts, ...this.pools]) this.group.add(pool.group)
   }
@@ -152,11 +154,10 @@ export class Dressing {
         })
         plot.parts.forEach((places, k) => {
           const name = PARTS[k]
-          const within = name === 'kerb' || name === 'edging' ? 150 : name === 'parapet' ? 500 : name === 'lamp' || name === 'twin' ? 700 : name === 'board' || name === 'post' ? 450 : name === 'stairhead' || name === 'wall' || name === 'porch' ? 600 : name === 'tank' || name === 'solar' ? 380 : 170
+          const within = name === 'kerb' || name === 'edging' ? 150 : name === 'parapet' ? 500 : LIT.includes(name) ? 700 : name === 'board' || name === 'post' ? 450 : name === 'plate' || name === 'stake' ? 260 : name === 'stairhead' || name === 'wall' || name === 'porch' ? 600 : name === 'tank' || name === 'solar' ? 380 : 170
           if (d >= within * this.reach) return
           this.parts[k].add(places)
-          if (name === 'lamp') this.pools[0].add(places)
-          if (name === 'twin') this.pools[1].add(places)
+          if (LIT.includes(name)) this.pools[name === 'twin' ? 1 : 0].add(places)
         })
       }
     }

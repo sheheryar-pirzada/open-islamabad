@@ -5,14 +5,14 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { PARAPET, PLACE, type Places } from './planted.ts'
 import { served } from './served.ts'
-import { BOARD, boardMaterial, makeBoard, sectorNames } from './signs.ts'
+import { BOARD, boardMaterial, makeBoard, makePlate, PLATE, plateMaterial, sectorNames } from './signs.ts'
 import type { MapInfo } from './world.ts'
 
 export type Shapes = Map<string, THREE.BufferGeometry>
 
 export const wind = { value: 0 }
 
-export async function loadKit(info: MapInfo): Promise<{ shapes: Shapes; material: THREE.Material; lamp: THREE.Material; board: THREE.Material }> {
+export async function loadKit(info: MapInfo): Promise<{ shapes: Shapes; material: THREE.Material; lamp: THREE.Material; board: THREE.Material; plate: THREE.Material }> {
   const { scene } = await new GLTFLoader().loadAsync(served('models/city-kit.glb'))
   const shapes: Shapes = new Map()
   let map: THREE.Texture | null = null
@@ -27,6 +27,7 @@ export async function loadKit(info: MapInfo): Promise<{ shapes: Shapes; material
   // Along medians, an arm over each carriageway.
   const lamp = shapes.get('lamp')!
   shapes.set('twin', mergeGeometries([lamp, lamp.clone().rotateY(Math.PI)]))
+  shapes.set('curved', makeCurvedLamp(plain.getX(0), plain.getY(0)))
   const { wide, tall, foot, low } = BOARD
   const steel = { height: 0.12, sunk: 0, depth: 0.1 }
   const [u, v] = [plain.getX(0), plain.getY(0)]
@@ -36,7 +37,9 @@ export async function loadKit(info: MapInfo): Promise<{ shapes: Shapes; material
     makeBlock(['#8c9296'], { length: wide, height: tall, sunk: 0, depth: 0.03 }, u, v).translate(foot + wide / 2, low, 0.05),
   ]))
   shapes.set('board', makeBoard())
-  return { shapes, material: kitMaterial(map), lamp: lampMaterial(map), board: boardMaterial(sectorNames(info)) }
+  shapes.set('plate', makePlate())
+  shapes.set('stake', makeBlock(['#a7acae'], { length: 0.07, height: PLATE.low + PLATE.side * 0.8, sunk: 0.4, depth: 0.07 }, u, v))
+  return { shapes, material: kitMaterial(map), lamp: lampMaterial(map), board: boardMaterial(sectorNames(info)), plate: plateMaterial() }
 }
 
 function kitMaterial(map: THREE.Texture | null): THREE.Material {
@@ -121,6 +124,38 @@ function makeBlock(bands: string[], { length, height, sunk, depth }: typeof PARA
     part.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => tone).flat(), 3))
     part.setAttribute('uv', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => [u, v]).flat(), 2))
     return part
+  }))
+}
+
+/** The lamps beside 7th Avenue, whose arm is held by a crescent behind the pole with holes cut in it. As with the plain
+ * ones, the arm reaches towards +z, and what glows is the underside of its head. */
+function makeCurvedLamp(u: number, v: number): THREE.BufferGeometry {
+  const crescent = new THREE.Shape()
+  crescent.moveTo(0, 9)
+  crescent.quadraticCurveTo(1.35, 8.1, 0, 7.2)
+  crescent.quadraticCurveTo(0.8, 8.1, 0, 9)
+  for (const [x, y, r] of [[0.53, 8.1, 0.09], [0.49, 8.36, 0.075], [0.49, 7.84, 0.075], [0.37, 8.58, 0.05], [0.37, 7.62, 0.05]]) {
+    crescent.holes.push(new THREE.Path().absarc(x, y, r, 0, Math.PI * 2, true))
+  }
+  /** A bar in the plane of the arm, from one place to another, each as metres out over the road and up. */
+  const arm = (z0: number, y0: number, z1: number, y1: number, thick: number, wide = thick) =>
+    new THREE.BoxGeometry(wide, thick, Math.hypot(z1 - z0, y1 - y0)).rotateX(-Math.atan2(y1 - y0, z1 - z0)).translate(0, (y0 + y1) / 2, (z0 + z1) / 2)
+  const steel = [
+    new THREE.CylinderGeometry(0.055, 0.1, 9.5, 8).translate(0, 4.45, 0),
+    new THREE.BoxGeometry(0.4, 0.5, 0.4).translate(0, -0.05, 0),
+    // Which has x backwards, behind the pole.
+    new THREE.ExtrudeGeometry(crescent, { depth: 0.06, bevelEnabled: false, curveSegments: 8 }).translate(0, 0, -0.03).rotateY(Math.PI / 2),
+    arm(0, 8.75, 1.75, 9.05, 0.08), arm(0, 9, 1.3, 9.35, 0.05), arm(0, 7.2, 0.5, 7.02, 0.05),
+    arm(1.65, 9.03, 2.5, 9.09, 0.1, 0.26),
+  ]
+  const lens = new THREE.BoxGeometry(0.2, 0.05, 0.6).translate(0, 8.93, 2.1)
+  return mergeGeometries([...steel.map((part) => [part, '#9097a0'] as const), [lens, '#e8e4d8'] as const].map(([part, colour]) => {
+    const out = part.index ? part.toNonIndexed() : part
+    const { count } = out.attributes.position
+    const tone = new THREE.Color(colour).toArray()
+    out.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => tone).flat(), 3))
+    out.setAttribute('uv', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => [u, v]).flat(), 2))
+    return out
   }))
 }
 

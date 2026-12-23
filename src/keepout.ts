@@ -3,7 +3,7 @@ import type { World } from './world.ts'
 
 export type Ring = [right: number, forward: number][]
 export type Shape = { kind: 'mosque' | 'monument' | 'centaurus' | 'school' } | { kind: 'station'; middle: number; half: number; deep: number }
-  | { kind: 'campus'; edge: Ring }
+  | { kind: 'campus'; edge: Ring } | { kind: 'footbridge'; half: number }
 /** The grounds of a landmark: where they are, the way it faces as a direction one metre long, and their shape. */
 export interface Plot { x: number; z: number; facing: [x: number, z: number]; shape: Shape }
 /** The way the buses go round, and which points of it are near each square of ground. */
@@ -38,6 +38,8 @@ export function covers(shape: Shape, right: number, forward: number): boolean {
       return inside(SCHOOL, right, forward)
     case 'campus':
       return inside(shape.edge, right, forward)
+    case 'footbridge': // which runs forward, and has the road and its kerbs in the middle
+      return across < 4 && Math.abs(forward) > 13.4 && Math.abs(forward) < shape.half
     case 'station':
       return Math.abs(right - shape.middle) < shape.half && Math.abs(forward) < shape.deep
   }

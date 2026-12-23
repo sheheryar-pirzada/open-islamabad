@@ -22,6 +22,7 @@ import { Hud, setStatus } from './hud.ts'
 import { store } from './store.ts'
 import { Input } from './input.ts'
 import { Jobs } from './jobs.ts'
+import { Footbridge } from './footbridge.ts'
 import { keptClear } from './keepout.ts'
 import { blow, loadKit } from './kit.ts'
 import { Line } from './line.ts'
@@ -88,15 +89,17 @@ async function start() {
     shoeless: (feet) => modelled.some((it) => it.shoeless(feet)),
   }
   const buses = await Buses.load(world, physics, stations, await red)
-  const plots = modelled.map((it) => it.plot)
+  const footbridges = Footbridge.all(world)
+  const plots = [...modelled, ...footbridges].map((it) => it.plot)
   crew?.tell({ type: 'grounds', plots, lanes: buses.lanes, planted })
   const planting = new Planting(world, city, keptClear(world, plots, buses.lanes), planted)
   const dressing = new Dressing(world, city, kit, planting, crew)
   physics.dressing = detail.dressing = dressing
   const grass = new Grass(world)
-  const tunnels = new THREE.Group().add(...world.underpasses.map((underpass) => makeTunnel(world, city, underpass)), ...world.flyovers.map((flyover) => makeDeck(world, flyover)))
+  const tunnels = new THREE.Group().add(...world.underpasses.map((underpass) => makeTunnel(world, city, underpass)), ...world.flyovers.map((flyover) => makeDeck(world, flyover)),
+    ...footbridges.map((it) => it.group))
   for (const model of [...landmarks.children, ...tunnels.children]) physics.addModel(model)
-  for (const { steps } of modelled) physics.addBarrier(steps.centre, steps.half, steps.angle)
+  for (const { centre, half, angle } of [...modelled.map((it) => it.steps), ...footbridges.flatMap((it) => it.stops)]) physics.addBarrier(centre, half, angle)
   const traffic = await Traffic.create(world, city, physics, (x, z) => !grounds.contains(x, z))
   const people = await Pedestrians.load(world, city, physics, dressing, grounds, { mosque, monument, centaurus, stations, campus })
   const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds, traffic.shapes, jet)
