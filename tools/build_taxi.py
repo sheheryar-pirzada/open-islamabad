@@ -410,9 +410,14 @@ def srgb(text):
 
 
 def bake(name, things, paint, look):
-    """One object from many, with the colours of the materials moved on to the vertices."""
+    """One object from many, with the colours of the materials moved on to the vertices.
+
+    Something marked `own` already has the normals it needs. A third number in the palette is how solid glass is.
+    """
     points, normals, colours, shine = [], [], [], []
     for ob in things:
+        if ob.get("own"):
+            continue
         for p in ob.data.polygons:
             p.use_smooth = True
         ob.data.set_sharp_from_angle(angle=math.radians(32))
@@ -426,11 +431,11 @@ def bake(name, things, paint, look):
             if tri.area < 1e-9:
                 continue
             stuff = mesh.materials[tri.material_index].name
-            tone, gloss = (paint[stuff], .9) if stuff in paint else PALETTE[stuff]
+            tone, gloss, *solid = (paint[stuff], .9) if stuff in paint else PALETTE[stuff]
             for loop in tri.loops:
                 points.append(mesh.vertices[mesh.loops[loop].vertex_index].co[:])
                 normals.append(mesh.corner_normals[loop].vector[:])
-                colours.append([*srgb(tone), 1])
+                colours.append([*srgb(tone), *(solid or [1])])
                 shine.append((gloss, stuff in paint))
     count = len(points)
     mesh = bpy.data.meshes.new(name)

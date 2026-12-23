@@ -53,6 +53,8 @@ It pulls up by itself if it is about to fly into the ground, as the real one doe
 
 They are built by scripts, so Blender is only needed to change them. Each has its own command, such as `npm run mosque` or `npm run taxi`: see `package.json`. The commands expect Blender in the macOS Applications folder.
 
+The private cars follow the Honda Civic, Toyota Corolla and Suzuki Alto common in the city, measured from openly licensed photos on Wikimedia Commons. They carry no maker's name or badge.
+
 The clouds and the rain are made in Blender too, with `npm run clouds` and `npm run rain`, and photographed for the game to draw. The clouds are lit from six sides, so that the game can light them for any time of day. They take the best part of an hour.
 
 To see some weather, add `?weather=` and a [WMO code](https://open-meteo.com/en/docs#weather_variable_documentation) to the address: 2 for scattered clouds, 3 for overcast or 65 for heavy rain. `&time=evening` picks the time of day.

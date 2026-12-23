@@ -17,7 +17,7 @@ import type { World } from './world.ts'
 const NEAREST = 45 // metres from the player that one may appear, once the first have been placed
 const FURTHEST = 700
 const GONE = 950
-const CLOSE_UP = 75 // metres within which the full model is drawn
+const CLOSE_UP = [75, 45] // metres within which the full model is drawn, and on a phone
 const SOLID = 60
 const CEILING = 900 // too high up to see them
 const PACE = [16, 12.5, 8.5] // metres a second on each kind of road
@@ -38,14 +38,14 @@ const KINDS: Kind[] = [
   { name: 'yellow', ...TAXI },
   { name: 'black', ...TAXI },
   // The rest as in tools/build_cars.py
-  { name: 'saloon', wheel: 'saloon-wheel', front: -1.385, rear: 1.315, track: 0.775, radius: 0.32, long: 2.32, wide: 0.9, high: 1.43,
-    head: { x: 0.66, y: 0.68, z: -2.22 }, tail: { x: 0.68, y: 0.88, z: 2.24 },
+  { name: 'saloon', wheel: 'saloon-wheel', front: -1.385, rear: 1.315, track: 0.775, radius: 0.322, long: 2.315, wide: 0.9, high: 1.42,
+    head: { x: 0.7, y: 0.68, z: -2.07 }, tail: { x: 0.7, y: 0.9, z: 2.07 },
     paints: [WHITE, BLACK, WHITE, GREY, SILVER, RED, WHITE, BLUE, BLACK] },
-  { name: 'family', wheel: 'family-wheel', front: -1.35, rear: 1.25, track: 0.735, radius: 0.3, long: 2.22, wide: 0.85, high: 1.5,
-    head: { x: 0.63, y: 0.69, z: -2.12 }, tail: { x: 0.64, y: 0.9, z: 2.14 },
+  { name: 'family', wheel: 'family-wheel', front: -1.38, rear: 1.32, track: 0.76, radius: 0.317, long: 2.31, wide: 0.888, high: 1.465,
+    head: { x: 0.66, y: 0.74, z: -2.1 }, tail: { x: 0.64, y: 0.92, z: 2.13 },
     paints: [WHITE, SILVER, GREY, WHITE, RED, BLACK, SILVER, BLUE] },
-  { name: 'hatch', wheel: 'hatch-wheel', front: -1.15, rear: 1.31, track: 0.645, radius: 0.27, long: 1.7, wide: 0.74, high: 1.49,
-    head: { x: 0.54, y: 0.695, z: -1.6 }, tail: { x: 0.5, y: 0.48, z: 1.64 },
+  { name: 'hatch', wheel: 'hatch-wheel', front: -1.15, rear: 1.31, track: 0.648, radius: 0.281, long: 1.698, wide: 0.738, high: 1.475,
+    head: { x: 0.57, y: 0.71, z: -1.63 }, tail: { x: 0.49, y: 0.5, z: 1.72 },
     paints: [WHITE, SILVER, WHITE, '#3f7fae', GREY, WHITE, BLACK, SILVER] },
 ]
 /** The player's car, which is one of them. */
@@ -158,6 +158,7 @@ export class Traffic {
   private physics: Physics
   private allowed: (x: number, z: number) => boolean
   private meshes: Record<string, THREE.InstancedMesh>
+  private closeUp: number
   private bodies: { body: RAPIER.RigidBody; taxi: Taxi | null }[] = []
   /** The parts of the cars, for the player's own. */
   shapes: Map<string, THREE.BufferGeometry>
@@ -178,7 +179,9 @@ export class Traffic {
     this.physics = physics
     this.allowed = allowed
     this.shapes = shapes
-    const count = matchMedia('(pointer: coarse)').matches ? 26 : 60
+    const phone = matchMedia('(pointer: coarse)').matches
+    const count = phone ? 26 : 60
+    this.closeUp = CLOSE_UP[phone ? 1 : 0]
     const [paint, glass] = [shiny(false), shiny(true)]
     const mesh = (name: string, most: number) => {
       const made = new THREE.InstancedMesh(shapes.get(name)!, name.endsWith('glass') ? glass : paint, most)
@@ -609,7 +612,7 @@ export class Traffic {
       const { name, wheel, front, rear, track, radius, paints } = taxi.kind
       const paint = paints.length ? taxi.paint : undefined
       BODY.compose(taxi.position, this.pose(taxi, TURN), ONE)
-      if (taxi.position.distanceTo(camera) > CLOSE_UP) {
+      if (taxi.position.distanceTo(camera) > this.closeUp) {
         put(`${name}-far`, BODY, paint)
         continue
       }
