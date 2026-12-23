@@ -44,4 +44,13 @@ export class Mosque extends Landmark {
       || (right > 61 && right < 81 && forward > 41 && (forward < 105 || (forward > 144 && forward < 204)))
       || (across < 14.5 && forward > 151 && forward < 179) // the pavilion
   }
+
+  /** From the top of the entrance steps on: the courtyard and the hall, and the two floors that lie lower. */
+  shoeless(feet: THREE.Vector3): boolean {
+    if (!this.contains(feet.x, feet.z)) return false
+    const [right, forward] = this.local(feet.x, feet.z)
+    const lowest = Math.abs(right) < 27 && Math.abs(forward - 124.7) < 27 ? -5.2 // the fountain court
+      : right < -55 && forward < 44 ? -2.2 : 0 // the long pool towards the hills
+    return feet.y > FLOOR + lowest - 0.3
+  }
 }

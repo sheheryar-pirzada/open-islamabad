@@ -33,6 +33,7 @@ export interface Figure {
   who: number
   outfit: string
   height: number
+  barefoot: boolean
   position: THREE.Vector3
   yaw: number
   /** Metres a second, as it looks. It follows the true speed a moment later. */
@@ -46,6 +47,8 @@ const PARS = /* glsl */`
   attribute vec4 tone, roots, joints, weights, stepA, stepB;
   uniform highp sampler2D moves, colours;
   vec4 row0, row1, row2; float counted;
+  // Whoever is barefoot has a number below zero. Shoes are marked in the third of the roots, and feet that shoes would hide in the fourth.
+  bool hidden() { return ( stepA.w < 0.0 ? roots.z : roots.w ) > 0.5; }
   void gather( float moment, float share ) {
     for ( int i = 0; i < 4; i ++ ) {
       float w = weights[ i ] * share;
@@ -68,13 +71,15 @@ const PARS = /* glsl */`
     float whole = 1.0 / max( counted, 0.01 );
     row0 *= whole; row1 *= whole; row2 *= whole;
   }`
-const MOVED = 'vec4 rest = vec4( position, 1.0 );\nvec3 transformed = vec3( dot( row0, rest ), dot( row1, rest ), dot( row2, rest ) );'
+const MOVED = 'vec4 rest = vec4( position, 1.0 );\nvec3 transformed = vec3( dot( row0, rest ), dot( row1, rest ), dot( row2, rest ) );\nif ( hidden() ) transformed = vec3( 0.0 );'
 
 const { damp, clamp } = THREE.MathUtils
 
 export class Crowd {
   group = new THREE.Group()
   private meshes = new Map<string, { mesh: THREE.InstancedMesh; a: THREE.InstancedBufferAttribute; b: THREE.InstancedBufferAttribute }[]>()
+  /** How thick the soles are that go with each outfit. */
+  private soles = new Map<string, number>()
   private colours: THREE.DataTexture
   private view = new THREE.Frustum()
 
@@ -103,7 +108,7 @@ export class Crowd {
         .replace('#include <common>', `#include <common>\nvarying vec3 worn; ${PARS}`)
         .replace('#include <beginnormal_vertex>', 'pose();\nvec3 objectNormal = vec3( dot( row0.xyz, normal ), dot( row1.xyz, normal ), dot( row2.xyz, normal ) );')
         .replace('#include <begin_vertex>', /* glsl */`${MOVED}
-          int who = int( stepA.w + 0.5 ), slot = int( tone.w + 0.5 );
+          int who = int( abs( stepA.w ) - 0.5 ), slot = int( tone.w + 0.5 );
           vec4 own = texelFetch( colours, ivec2( slot, who ), 0 );
           vec3 shade = tone.rgb / 255.0;
           worn = own.rgb * shade * shade * 2.0;
@@ -148,6 +153,7 @@ export class Crowd {
       this.group.add(mesh)
       if (!this.meshes.has(name)) this.meshes.set(name, [])
       this.meshes.get(name)![Number(level)] = { mesh, a, b }
+      this.soles.set(name, part.userData.sole ?? part.parent!.userData.sole)
     })
   }
 
@@ -177,7 +183,7 @@ export class Crowd {
     ;(this.colours.image.data as Float32Array).set(row, who * SLOTS * 4)
     this.colours.needsUpdate = true
     return {
-      who, outfit, height: (woman ? 0.97 : 1) * (0.94 + Math.random() * 0.1),
+      who, outfit, height: (woman ? 0.97 : 1) * (0.94 + Math.random() * 0.1), barefoot: false,
       position: new THREE.Vector3(), yaw: 0, gait: 0, stride: Math.random(), idle: Math.random(),
     }
   }
@@ -202,7 +208,9 @@ export class Crowd {
       if (!this.view.intersectsSphere(BALL)) continue
       const { mesh, a, b } = this.meshes.get(it.outfit)![WITHIN.findIndex((within) => away < within)]
       const n = mesh.count++
-      mesh.setMatrixAt(n, MATRIX.compose(it.position, TURN.setFromAxisAngle(UP, it.yaw), SIZE.setScalar(it.height)))
+      FEET.copy(it.position)
+      if (it.barefoot) FEET.y -= this.soles.get(it.outfit)! * it.height
+      mesh.setMatrixAt(n, MATRIX.compose(FEET, TURN.setFromAxisAngle(UP, it.yaw), SIZE.setScalar(it.height)))
       const { slow, fast, share } = between(it.gait / it.height)
       const first = it.outfit.startsWith('woman') ? MOMENTS : 0
       const at = (clip: Clip): [number, number, number] => {
@@ -211,7 +219,7 @@ export class Crowd {
         const whole = Math.floor(moment) % count
         return [first + STARTS[clip] + whole, first + STARTS[clip] + ((whole + 1) % count), moment - Math.floor(moment)]
       }
-      a.setXYZW(n, ...at(slow), it.who)
+      a.setXYZW(n, ...at(slow), it.barefoot ? -1 - it.who : 1 + it.who)
       b.setXYZW(n, ...at(fast), share)
     }
     for (const levels of this.meshes.values()) {
@@ -231,6 +239,6 @@ function between(speed: number) {
   return { slow, fast, low, high, short, far, share: clamp((speed - low) / (high - low), 0, 1) }
 }
 
-const [MATRIX, TURN, SIZE] = [new THREE.Matrix4(), new THREE.Quaternion(), new THREE.Vector3()]
+const [MATRIX, TURN, SIZE, FEET] = [new THREE.Matrix4(), new THREE.Quaternion(), new THREE.Vector3(), new THREE.Vector3()]
 const UP = new THREE.Vector3(0, 1, 0)
 const BALL = new THREE.Sphere()

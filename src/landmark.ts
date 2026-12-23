@@ -67,6 +67,10 @@ export abstract class Landmark implements Grounds {
   }
 
   abstract roofed(x: number, z: number): boolean
+
+  shoeless(_feet: THREE.Vector3): boolean {
+    return false
+  }
 }
 
 /** Just the triangles of a mesh, where they stand. */

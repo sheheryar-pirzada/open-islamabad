@@ -717,6 +717,7 @@ export class Pedestrians {
   }
 
   private finish(it: Person, dt: number) {
+    it.barefoot = !!it.place?.mark.shoeless(it.position)
     if (it.fleeing > 0 && !it.place) it.position.y = this.world.ground(it.position.x, it.position.z, it.position.y + 0.5)
     this.crowd.step(it, it.speed, dt)
   }

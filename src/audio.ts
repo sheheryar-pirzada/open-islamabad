@@ -12,6 +12,7 @@ export interface Hear {
   running: boolean
   /** Which foot is about to land: -1 for the left, 1 for the right, or neither. */
   tread: -1 | 0 | 1
+  barefoot?: boolean
   /** What it will land on. Only asked when it does. */
   footing?: () => Footing
   /** How many trees are about, from 0 to 1. */
@@ -283,19 +284,21 @@ export class Soundscape {
     if (now >= this.nextChord) this.shiftChord(now)
     if (now >= this.nextNote) this.melody(now)
 
+    // Bare feet are softer and duller.
+    const [soft, dull] = hear.barefoot ? [0.5, 0.8] : [1, 1]
     // Coming down from a jump, with both feet at once.
     const down = walking && hear.grounded
     if (down && this.aloft > 0.3 && hear.footing) {
       const footing = hear.footing()
-      this.foot(footing, -1, 0.62, 0.86)
-      this.foot(footing, 1, 0.5, 0.92, 0.03)
+      this.foot(footing, -1, 0.62 * soft, 0.86 * dull)
+      this.foot(footing, 1, 0.5 * soft, 0.92 * dull, 0.03)
       this.lastStep = now
     }
     this.aloft = walking && !hear.grounded ? this.aloft + dt : 0
     if (hear.tread && hear.moving && walking && this.aloft < 0.12 && now - this.lastStep > QUICKEST && hear.footing) {
       this.lastStep = now
       // Faster feet are only a little louder, and quicker to leave the ground.
-      this.foot(hear.footing(), hear.tread, 0.36 + 0.022 * Math.min(pace, 7), 0.97 + 0.012 * pace)
+      this.foot(hear.footing(), hear.tread, (0.36 + 0.022 * Math.min(pace, 7)) * soft, (0.97 + 0.012 * pace) * dull)
     }
   }
 
