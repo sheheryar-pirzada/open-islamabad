@@ -3,10 +3,9 @@
  * are modelled on the real ones. Every other stop has the same plain one, set down between the lanes there.
  */
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { BusRoute } from './buses.ts'
 import { Landmark, mirror } from './landmark.ts'
-import { served } from './served.ts'
+import { loadModel } from './load.ts'
 import type { World } from './world.ts'
 
 interface Site {
@@ -90,7 +89,7 @@ export class MetroStation extends Landmark {
     })
     const others = [...new Set(route.stops.map(([name]) => name))].filter((name) => !own.some(({ stop }) => stop === name))
     const models = new Map(await Promise.all([...own.map(({ model }) => model), 'metro-stop'].map(async (model) =>
-      [model, (await new GLTFLoader().loadAsync(served(`models/${model}.glb`))).scene] as const)))
+      [model, (await loadModel(model)).scene] as const)))
     await document.fonts?.load('600 40px Oswald').catch(() => [])
     return [...own, ...others.map((name) => plan(world, route, name))].map((site) => new MetroStation(models.get(site.model)!, anisotropy, site))
   }

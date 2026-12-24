@@ -44,7 +44,7 @@ export type Warning = '' | 'PULL UP' | 'STALL' | 'TURNING BACK'
 const REST: Stick = { roll: 0, pull: 0, yaw: 0, throttle: 0, burner: false, brake: false }
 
 export class Jet {
-  model: JetModel
+  model = new JetModel()
   position = new THREE.Vector3()
   turn = new THREE.Quaternion()
   velocity = new THREE.Vector3(0, 0, -200)
@@ -83,8 +83,7 @@ export class Jet {
   private low = 0
   private fast = false
 
-  constructor(shapes: Map<string, THREE.BufferGeometry>, map: World, physics: Physics) {
-    this.model = new JetModel(shapes)
+  constructor(map: World, physics: Physics) {
     this.map = map
     this.physics = physics
   }

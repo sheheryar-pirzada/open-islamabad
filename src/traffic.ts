@@ -5,7 +5,6 @@
  */
 import RAPIER from '@dimforge/rapier3d-compat'
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { REFLECT, REFLECT_PARS, WET } from './daylight.ts'
 import type { Headlights, Lamps } from './headlights.ts'
 import { livery } from './motorbike-art.ts'
@@ -13,7 +12,7 @@ import * as motorbike from './motorbike.ts'
 import { GROUPS, type Physics } from './physics.ts'
 import type { Leg, RoadNet, Stop } from './roads.ts'
 import { makeRiders } from './riders.ts'
-import { served } from './served.ts'
+import { loadModel } from './load.ts'
 import type { City, Segment } from './tiles.ts'
 import { paintTrucks } from './truck-art.ts'
 import * as truck from './truck.ts'
@@ -168,7 +167,7 @@ export function shiny(glass: boolean, map: THREE.Texture | null = null): THREE.M
 
 /** The parts of a model by name, as drawn in Blender. */
 export async function loadShapes(model: string): Promise<Map<string, THREE.BufferGeometry>> {
-  const { scene } = await new GLTFLoader().loadAsync(served(`models/${model}.glb`))
+  const { scene } = await loadModel(model)
   scene.updateMatrixWorld(true)
   const shapes = new Map<string, THREE.BufferGeometry>()
   scene.traverse((part) => {

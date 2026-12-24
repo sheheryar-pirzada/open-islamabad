@@ -1,8 +1,7 @@
 /** The Centaurus, made by tools/build_centaurus.py: three towers standing through the wavy roof of the mall. */
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Landmark, mirror } from './landmark.ts'
-import { served } from './served.ts'
+import { loadModel } from './load.ts'
 import type { World } from './world.ts'
 
 const FACING = new THREE.Vector2(0.5277, 0.8494) // the front looks across Jinnah Avenue
@@ -13,7 +12,7 @@ export class Centaurus extends Landmark {
   steps: { centre: THREE.Vector3; half: THREE.Vector3; angle: number }
 
   static async load(world: World, anisotropy: number): Promise<Centaurus> {
-    const { scene } = await new GLTFLoader().loadAsync(served('models/centaurus.glb'))
+    const { scene } = await loadModel('centaurus')
     return new Centaurus(world, scene, anisotropy)
   }
 

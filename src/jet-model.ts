@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { DAY, LAMPS } from './daylight.ts'
 import { served } from './served.ts'
-import { shiny } from './traffic.ts'
+import { loadShapes, shiny } from './traffic.ts'
 import { Trail } from './trail.ts'
 
 const at = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
@@ -65,8 +65,12 @@ export class JetModel {
   readonly trails = new THREE.Group()
   readonly pose: Pose = { roll: 0, pitch: 0, yaw: 0, brake: 0, power: 0.6, burner: 0, vapour: 0, cone: 0 }
   private parts = new Map<string, { hinge: THREE.Object3D; axis: THREE.Vector3 }>()
-  private glass: THREE.Object3D
-  private pilot: THREE.Object3D
+  /** What the pilot does not see from the seat. */
+  private outside: THREE.Object3D[] = []
+  private seated = false
+  private coming: Promise<void> | null = null
+  /** Whether it is here to be flown. */
+  ready = false
   private smoke = ['#0a7a3e', '#f2f4f0'].map((colour) => new Trail({ colour, life: 20, width: [0.5, 15], opacity: 0.85, gap: 9, most: 700 }))
   private tips = [0, 1].map(() => new Trail({ colour: '#ffffff', life: 0.8, width: [0.12, 0.7], opacity: 0.6, gap: 3, most: 130 }))
   private contrail = new Trail({ colour: '#ffffff', life: 26, width: [1.2, 26], opacity: 0.7, gap: 14, most: 800 })
@@ -79,9 +83,23 @@ export class JetModel {
   private lamps: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>
   private clock = { value: 0 }
 
-  constructor(shapes: Map<string, THREE.BufferGeometry>) {
+  /** Fetch the jet itself, which is left until someone wants to fly it. If that fails it can be asked for again. */
+  load(): Promise<void> {
+    this.coming ??= Promise.all([loadShapes('jet'), new THREE.TextureLoader().loadAsync(served('models/jet.webp'))])
+      .then(([shapes, picture]) => {
+        this.build(shapes, picture)
+        this.ready = true
+      })
+      .catch((error: unknown) => {
+        this.coming = null
+        throw error
+      })
+    return this.coming
+  }
+
+  private build(shapes: Map<string, THREE.BufferGeometry>, picture: THREE.Texture) {
     const { group } = this
-    const paint = painted()
+    const paint = painted(picture)
     const glass = shiny(true)
     const part = (name: string, to: THREE.Object3D = group) => {
       const shape = shapes.get(name)
@@ -97,8 +115,8 @@ export class JetModel {
     }
     part('body')
     part('visor').material = new THREE.MeshBasicMaterial({ color: '#8fd6b0', transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false })
-    this.glass = part('glass')
-    this.pilot = part('pilot')
+    this.outside = [part('glass'), part('pilot')]
+    this.inside = this.seated
     for (const [name, [from, to]] of Object.entries(HINGES)) {
       const hinge = new THREE.Group()
       hinge.position.copy(from)
@@ -106,7 +124,10 @@ export class JetModel {
       group.add(hinge)
       this.parts.set(name, { hinge, axis: to.clone().sub(from).normalize() })
     }
+  }
 
+  constructor() {
+    const { group } = this
     // The fire: a long cone, brightest where the gas meets the air again and again.
     const lathe = (points: [number, number][], sides: number) =>
       new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(r, y)), sides).rotateX(Math.PI / 2)
@@ -184,11 +205,12 @@ export class JetModel {
 
   /** Leave out what the pilot does not see from the seat. */
   set inside(inside: boolean) {
-    this.glass.visible = this.pilot.visible = !inside
+    this.seated = inside
+    for (const part of this.outside) part.visible = !inside
   }
 
   get inside(): boolean {
-    return !this.pilot.visible
+    return this.seated
   }
 
   clear() {
@@ -236,8 +258,7 @@ export class JetModel {
 }
 
 /** The paint of the jet, on its second texture coordinates. The instruments are lit in the dark. */
-function painted(): THREE.Material {
-  const map = new THREE.TextureLoader().load(served('models/jet.webp'))
+function painted(map: THREE.Texture): THREE.Material {
   map.flipY = false
   map.channel = 1
   map.anisotropy = 8

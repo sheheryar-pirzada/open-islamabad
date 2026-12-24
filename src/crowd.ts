@@ -3,10 +3,8 @@
  * them, from a table of where every bone is at each moment, so each person costs very little.
  */
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { CHOICES } from './avatar.ts'
-import { served } from './served.ts'
+import { loadBuffer, loadModel } from './load.ts'
 
 /** As in tools/build_crowd.mjs. */
 const BONES = 56
@@ -86,11 +84,8 @@ export class Crowd {
 
   static async load(most: number): Promise<Crowd> {
     const [{ scene }, moves] = await Promise.all([
-      new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(served('models/crowd.glb')),
-      fetch(served('models/crowd-moves.bin')).then((found) => {
-        if (!found.ok) throw new Error('Could not load the people. Run "npm run crowd".')
-        return found.arrayBuffer()
-      }),
+      loadModel('crowd'),
+      loadBuffer('models/crowd-moves.bin', 'Could not load the people. Run "npm run crowd".'),
     ])
     return new Crowd(scene, new Uint16Array(moves), most)
   }

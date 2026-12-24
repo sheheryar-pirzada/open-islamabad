@@ -1,9 +1,8 @@
 /** People on motorbikes: the figures of src/crowd.ts, seated once and for all in the poses from tools/build_riders.mjs. */
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { farMotorbike } from './motorbike.ts'
+import { loadModel } from './load.ts'
 import { served } from './served.ts'
 import { BLACK, Shaping, type Finish } from './shaping.ts'
 
@@ -36,7 +35,7 @@ const HEAD = 47 // its place among the bones, as in tools/build_crowd.mjs
 /** Shapes by name: `<kind>-near`, `-riders` and `-far`, which has the motorbike too. */
 export async function makeRiders(): Promise<Map<string, THREE.BufferGeometry>> {
   const [{ scene }, poses] = await Promise.all([
-    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(served('models/crowd.glb')),
+    loadModel('crowd'),
     fetch(served('models/riding.json')).then((found) => {
       if (!found.ok) throw new Error('Could not load the riders. Run "npm run riders".')
       return found.json() as Promise<Record<Pose, number[]>>

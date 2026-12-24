@@ -47,7 +47,7 @@ import { School } from './school.ts'
 import { Light, makeHorizon, makeSky, type Grounds } from './scenery.ts'
 import { City } from './tiles.ts'
 import { timed, timings } from './timing.ts'
-import { loadShapes, Traffic } from './traffic.ts'
+import { Traffic } from './traffic.ts'
 import { Trip, type Card } from './trip.ts'
 import { makeDeck } from './deck.ts'
 import { makeTunnel } from './tunnel.ts'
@@ -82,9 +82,9 @@ async function start() {
   const sky = makeSky()
   const light = new Light()
   const red = loadRoute()
-  const [physics, kit, mosque, monument, centaurus, stations, school, campus, jet] = await Promise.all([
+  const [physics, kit, mosque, monument, centaurus, stations, school, campus] = await Promise.all([
     Physics.create(world, city), loadKit(world.info), Mosque.load(world, anisotropy), Monument.load(world, anisotropy), Centaurus.load(world, anisotropy),
-    MetroStation.load(world, anisotropy, red), School.load(world, anisotropy), Campus.load(world, anisotropy), loadShapes('jet')])
+    MetroStation.load(world, anisotropy, red), School.load(world, anisotropy), Campus.load(world, anisotropy)])
   const parliament = new Parliament(anisotropy)
   const presidency = new Presidency(anisotropy)
   const modelled = [mosque, monument, centaurus, ...stations, school, campus, new Court(anisotropy), parliament, presidency, new Cabinet(anisotropy), ...Fountain.all(anisotropy)]
@@ -109,7 +109,9 @@ async function start() {
   for (const { centre, half, angle } of [...modelled.map((it) => it.steps), ...footbridges.flatMap((it) => it.stops)]) physics.addBarrier(centre, half, angle)
   const traffic = await Traffic.create(world, city, physics, (x, z) => !grounds.contains(x, z))
   const people = await Pedestrians.load(world, city, physics, dressing, grounds, { mosque, monument, centaurus, stations, campus })
-  const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds, traffic.shapes, jet)
+  const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds, traffic.shapes)
+  // Whoever left in the jet comes back in it.
+  if (store.load().last?.mode === 'fly') await player.jet.model.load().catch(console.error)
   welcome.attach({
     wear: (look) => player.wear(look),
     // Come down to stand before the mosque, unless already out and about.
@@ -152,7 +154,7 @@ async function start() {
       other: guide.place && !jobs.busy ? { label: 'Stop showing the way', pick: () => guide.clear() } : undefined,
     })
   }
-  const card = (): Card | null => chat.card ?? rides.card ?? jobs.card ?? line.card ?? (guide.place && {
+  const card = (): Card | null => (player.awaitingJet ? { pointer: null, title: 'Getting the F-16 ready', note: 'Only the first time', choices: [] } : null) ?? chat.card ?? rides.card ?? jobs.card ?? line.card ?? (guide.place && {
     pointer: guide.pointer, title: guide.words, note: `${guide.place.name} · ${far(guide.left)} · ${lasting(guide.seconds)}`,
     choices: [{ label: 'Cancel', key: 'X', pick: () => guide.clear() }],
   })
@@ -174,6 +176,7 @@ async function start() {
   const lights = new Headlights()
   scene.add(air.clouds.mesh, air.rain.group, lights.group)
   const sound = new Soundscape(saved.prefs.muted, (muted) => store.savePrefs({ ...store.load().prefs, muted }))
+  player.onNoJet = () => trip.tell('The F-16 could not be fetched', 'Check the connection and choose it again')
   player.jet.onFeat = (title, note) => trip.tell(title, note, 3.5)
   player.jet.onBoom = () => sound.boom()
   // Too close to a building: it goes dark, and they are back up in the sky.

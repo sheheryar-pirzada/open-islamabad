@@ -58,6 +58,10 @@ export class Player {
   /** Where the player is: the person, the car, the pilot or the drone. */
   position = new THREE.Vector3()
   onMode: (mode: Mode) => void = () => {}
+  /** Waiting for the jet to be fetched, which it is the first time. They carry on as they were until then. */
+  awaitingJet = false
+  /** Called if it could not be. */
+  onNoJet: () => void = () => {}
   /** Called when the car is set down on a road, which should be clear. */
   onCar: (at: THREE.Vector3) => void = () => {}
   /** Taxis to ride in: the one close enough to get into, and what to do when hailing, getting in and getting out. */
@@ -99,7 +103,7 @@ export class Player {
   private post: THREE.Vector3 | null = null // where the camera stands as the jet goes past
 
   constructor(world: World, city: City, physics: Physics, input: Input, camera: THREE.PerspectiveCamera,
-    drone: Drone, grounds: Grounds, shapes: Map<string, THREE.BufferGeometry>, jet: Map<string, THREE.BufferGeometry>) {
+    drone: Drone, grounds: Grounds, shapes: Map<string, THREE.BufferGeometry>) {
     this.world = world
     this.city = city
     this.physics = physics
@@ -115,7 +119,7 @@ export class Player {
     }
     this.car = this.cars.own
     this.glider = new Glider(physics, world, city)
-    this.jet = new Jet(jet, world, physics)
+    this.jet = new Jet(world, physics)
     this.walker.person.group.visible = false
     this.group.add(this.walker.person.group, ...Object.values(this.cars).map((car) => car.model.group), this.glider.wing.group, this.jet.model.group, this.jet.model.trails)
     input.onKey = (code) => {
@@ -207,6 +211,7 @@ export class Player {
 
   /** Start getting about some way. */
   take(way: Way) {
+    if (way !== 'fly') this.awaitingJet = false
     if (way === 'metro') {
       this.metro?.call()
       return
@@ -354,7 +359,8 @@ export class Player {
 
   /** Put the player back where a previous visit left off. */
   restore(place: { mode: Mode; x: number; y: number; z: number; yaw: number; pitch: number }) {
-    const { mode, x, y, z, yaw, pitch } = place
+    const { x, y, z, yaw, pitch } = place
+    const mode = place.mode === 'fly' && !this.jet.model.ready ? 'drone' : place.mode // it could not be fetched
     this.drone.jump({ position: new THREE.Vector3(x, y, z), yaw, pitch })
     if (mode === 'drone') {
       this.updatePosition()
@@ -373,7 +379,25 @@ export class Player {
     this.updatePosition()
   }
 
+  /** Take off once the jet is here, unless they have chosen something else by then. */
+  private async callJet() {
+    if (this.awaitingJet) return
+    this.awaitingJet = true
+    try {
+      await this.jet.model.load()
+      if (this.awaitingJet) this.go('fly')
+    } catch (error) {
+      console.error(error)
+      if (this.awaitingJet) this.onNoJet()
+    }
+    this.awaitingJet = false
+  }
+
   go(mode: Mode) {
+    if (mode === 'fly' && !this.jet.model.ready) {
+      void this.callJet()
+      return
+    }
     const from = this.mode
     if (mode === from) {
       this.gettingOut = false
@@ -430,7 +454,7 @@ export class Player {
   private enter(mode: Mode, yaw: number) {
     const from = this.mode
     this.mode = mode
-    this.gettingOut = false
+    this.gettingOut = this.awaitingJet = false
     if (from === 'walk') this.walker.stop()
     if (from === 'ride' && this.taxi) {
       const { taxi } = this

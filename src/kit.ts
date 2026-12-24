@@ -1,10 +1,9 @@
 /** The models made by tools/build_kit.py, drawn many at a time. */
 import * as THREE from 'three'
 import { GLINT, LAMPS, SUN } from './daylight.ts'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { PARAPET, PLACE, type Places } from './planted.ts'
-import { served } from './served.ts'
+import { loadModel } from './load.ts'
 import { BOARD, boardMaterial, makeBoard, makePlate, PLATE, plateMaterial, sectorNames } from './signs.ts'
 import type { MapInfo } from './world.ts'
 
@@ -13,7 +12,7 @@ export type Shapes = Map<string, THREE.BufferGeometry>
 export const wind = { value: 0 }
 
 export async function loadKit(info: MapInfo): Promise<{ shapes: Shapes; material: THREE.Material; lamp: THREE.Material; board: THREE.Material; plate: THREE.Material }> {
-  const { scene } = await new GLTFLoader().loadAsync(served('models/city-kit.glb'))
+  const { scene } = await loadModel('city-kit')
   const shapes: Shapes = new Map()
   let map: THREE.Texture | null = null
   scene.traverse((part) => {

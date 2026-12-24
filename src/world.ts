@@ -1,7 +1,7 @@
 /** The files written by tools/build_map.py, and ground height lookups. */
 import { Flyover, type FlyoverInfo } from './flyover.ts'
 import type { Levels } from './levels.ts'
-import { served } from './served.ts'
+import { loadBuffer } from './load.ts'
 import { Underpass, type UnderpassInfo } from './underpass.ts'
 
 export interface MapInfo {
@@ -22,13 +22,8 @@ export interface MapInfo {
   sectors: [name: string, label: [x: number, z: number], rings: [x: number, z: number][][]][]
 }
 
-export async function fetchBuffer(name: string): Promise<ArrayBuffer> {
-  const res = await fetch(served(`map/${name}`))
-  // Vite answers a missing file with the index page, so check the type too.
-  if (!res.ok || res.headers.get('content-type')?.includes('text/html')) {
-    throw new Error(`Missing map file ${name}. Run "npm run data" and "npm run map" first.`)
-  }
-  return res.arrayBuffer()
+export function fetchBuffer(name: string): Promise<ArrayBuffer> {
+  return loadBuffer(`map/${name}`, `Missing map file ${name}. Run "npm run data" and "npm run map" first.`)
 }
 
 export class World {

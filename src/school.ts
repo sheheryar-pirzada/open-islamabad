@@ -1,9 +1,8 @@
 /** Islamabad Model College for Boys, F-7/3, made by tools/build_school.py: the school, its two grounds and the wall round them. */
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Landmark, mirror } from './landmark.ts'
 import type { Planted } from './planted.ts'
-import { served } from './served.ts'
+import { loadModel } from './load.ts'
 import type { World } from './world.ts'
 
 // These three are as in tools/build_school.py.
@@ -31,7 +30,7 @@ export class School extends Landmark {
   trees: Planted[]
 
   static async load(world: World, anisotropy: number): Promise<School> {
-    const { scene } = await new GLTFLoader().loadAsync(served('models/imcb-f73.glb'))
+    const { scene } = await loadModel('imcb-f73')
     return new School(world, scene, anisotropy)
   }
 

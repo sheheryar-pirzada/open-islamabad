@@ -1,6 +1,6 @@
 # Open Islamabad
 
-**[Play it in your browser](https://open-islamabad.pages.dev)** (a first visit downloads about 47 MB)
+**[Play it in your browser](https://open-islamabad.pages.dev)** (a first visit downloads about 31 MB)
 
 Explore Islamabad in the browser: on foot, at the wheel, in a taxi, on the Metro Bus, under a paraglider, in an F-16 or as a drone. The streets, buildings and hills are laid out from open map data. Faisal Mosque, the Pakistan Monument, the Centaurus, COMSATS University and the Metro stations are modelled by hand.
 
@@ -20,7 +20,7 @@ npm run dev
 
 The map is not kept in Git, so the game does not start until `npm run map` has been run.
 
-`npm run build` puts the finished game in `dist`. It is all static files, so any web host will do.
+`npm run build` puts the finished game in `dist`, with the models and the map packed smaller for the game to unpack. It is all static files, so any web host will do.
 
 ## Controls
 

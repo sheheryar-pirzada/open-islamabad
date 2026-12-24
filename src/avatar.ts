@@ -3,9 +3,8 @@
  * everything they can wear, and how they move come from tools/build_person.py. Faces -z.
  */
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { POSES, Seating } from './astride.ts'
+import { loadModel } from './load.ts'
 import { served } from './served.ts'
 
 export const CHOICES = {
@@ -102,7 +101,7 @@ const kits = new Map<string, Promise<Kit>>()
 function kit(body: string): Promise<Kit> {
   let found = kits.get(body)
   if (!found) {
-    found = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(served(`models/${body}.glb`)).then(({ scene, animations }) => {
+    found = loadModel(body).then(({ scene, animations }) => {
       const parts = new Map<string, THREE.SkinnedMesh>()
       let soles = {}
       scene.traverse((it) => {
