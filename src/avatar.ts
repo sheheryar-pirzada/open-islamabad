@@ -164,6 +164,8 @@ export class Person {
   private actions = new Map<string, THREE.AnimationAction>()
   private bones = new Map<string, THREE.Bone>()
   private arms: Limb[] = []
+  /** How the clip alone last had the arms, for `hang`. */
+  private hung: THREE.Quaternion[] = []
   /** The middle of the hips above the feet, as modelled. */
   private hips = new THREE.Vector3()
   private stride = 0 // how far through one, from 0 to 1
@@ -233,6 +235,7 @@ export class Person {
     this.figure.clear()
     this.bones.clear()
     this.actions.clear()
+    this.hung = []
     const copy = root.clone()
     copy.traverse((it) => {
       if (it instanceof THREE.Bone) this.bones.set(it.name, it)
@@ -387,16 +390,27 @@ export class Person {
     this.play({ [slow]: [(1 - share) * ground, at(slow)], [fast]: [share * ground, at(fast)], air: [this.aloft, this.clock / 1.33] })
   }
 
-  /** Sitting back in a harness, holding the brake lines. `pull` is -1 left to 1 right. */
-  hang(pull: number) {
+  /** Sitting back in a harness, holding the brake lines. Each hand is pulled down from 0 to 1. */
+  hang(left: number, right: number) {
     this.seated = null
+    // The mixer leaves a bone alone when its clip has not moved it, so take back the last turn, or they would add up.
+    const bones = this.arms.flatMap(({ upper, fore }) => [upper, fore])
+    if (this.hung.length) bones.forEach((bone, i) => bone.quaternion.copy(this.hung[i]))
     this.play({ hang: [1, performance.now() / 3000] })
+    this.hung = bones.map((bone) => bone.quaternion.clone())
     this.group.rotation.x = 0
     this.arms.forEach(({ upper, fore }, i) => {
-      const down = Math.max(i ? pull : -pull, 0)
+      const down = i ? right : left
+      this.turn(upper, new THREE.Vector3(0, 0, 1), i ? -0.17 : 0.17) // hands as far apart as the straps they hold on to
       this.turn(upper, new THREE.Vector3(1, 0, 0), -0.55 * down)
       this.turn(fore, new THREE.Vector3(1, 0, 0), 0.5 * down)
     })
+  }
+
+  /** Where a bone is now, beside the figure's parts. Nothing until they are here. */
+  joint(name: string): THREE.Vector3 | null {
+    const bone = this.bones.get(name)
+    return bone ? this.group.worldToLocal(bone.getWorldPosition(new THREE.Vector3())) : null
   }
 
   /** Turn a bone about an axis of the whole figure. */
