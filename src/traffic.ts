@@ -8,9 +8,11 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { REFLECT, REFLECT_PARS, WET } from './daylight.ts'
 import type { Headlights, Lamps } from './headlights.ts'
+import { paintMotorbikes } from './motorbike-art.ts'
 import * as motorbike from './motorbike.ts'
 import { GROUPS, type Physics } from './physics.ts'
 import type { Leg, RoadNet, Stop } from './roads.ts'
+import { makeRiders } from './riders.ts'
 import { served } from './served.ts'
 import type { City, Segment } from './tiles.ts'
 import { paintTrucks } from './truck-art.ts'
@@ -21,6 +23,7 @@ const NEAREST = 45 // metres from the player that one may appear, once the first
 const FURTHEST = 700
 const GONE = 950
 const CLOSE_UP = 75 // metres within which the full model is drawn
+const FACES = 14 // and within which people on motorbikes are drawn in full
 const SOLID = 60
 const CEILING = 900 // too high up to see them
 const PACE = [16, 12.5, 8.5] // metres a second on each kind of road
@@ -44,10 +47,10 @@ export interface Kind {
 const TAXI = { wheel: 'wheel', front: -1.02, rear: 1.14, track: 0.6, radius: 0.262, long: 1.65, wide: 0.7, high: 1.4,
   head: { x: 0.49, y: 0.565, z: -1.62 }, tail: { x: 0.57, y: 0.66, z: 1.64 }, paints: [] } // as in tools/build_taxi.py
 const [WHITE, SILVER, GREY, BLACK, RED, BLUE] = ['#eceded', '#b4b8bb', '#4d5257', '#101114', '#8c121c', '#27507f']
-const BIKE = { wheel: 'bike-wheel', front: motorbike.FRONT, rear: motorbike.REAR, track: 0.3, radius: motorbike.RADIUS, long: 0.95, wide: 0.36, high: 1.65,
-  head: { x: 0.01, y: 0.8, z: -0.52 }, tail: { x: 0.01, y: 0.66, z: 0.88 }, paints: [RED, RED, BLACK, RED, BLUE, RED, BLACK] }
-const TRUCK = { wheel: 'truck-wheel', front: truck.FRONT, rear: truck.REAR, track: truck.TRACK, radius: truck.RADIUS, long: 3.95, wide: 1.27, high: 3.8,
-  head: { x: 0.86, y: 1.3, z: -3.76 }, tail: { x: 1.0, y: 0.97, z: 3.9 }, heavy: true }
+const BIKE = { wheel: 'bike-wheel', front: motorbike.FRONT, rear: motorbike.REAR, track: 0.3, radius: motorbike.RADIUS, long: 0.95, wide: 0.36, high: 1.7,
+  head: { x: 0.01, y: 0.82, z: -0.53 }, tail: { x: 0.01, y: 0.65, z: 0.92 }, paints: ['#c20f15', '#c20f15', '#101113', '#c20f15', '#1a2fae', '#c20f15', '#101113'] }
+const TRUCK = { wheel: 'truck-wheel', front: truck.FRONT, rear: truck.REAR, track: truck.TRACK, radius: truck.RADIUS, long: 3.98, wide: 1.28, high: 4.4,
+  head: { x: 0.845, y: 1.4, z: -3.84 }, tail: { x: 1.0, y: 0.99, z: 3.92 }, heavy: true }
 const KINDS: Kind[] = [
   { name: 'yellow', ...TAXI },
   { name: 'black', ...TAXI },
@@ -61,8 +64,10 @@ const KINDS: Kind[] = [
   { name: 'hatch', wheel: 'hatch-wheel', front: -1.15, rear: 1.31, track: 0.645, radius: 0.27, long: 1.7, wide: 0.74, high: 1.49,
     head: { x: 0.54, y: 0.695, z: -1.6 }, tail: { x: 0.5, y: 0.48, z: 1.64 },
     paints: [WHITE, SILVER, WHITE, '#3f7fae', GREY, WHITE, BLACK, SILVER] },
-  { name: 'solo', ...BIKE, clothes: [WHITE, '#6d7f94', '#7a2b2f', '#c9b48c', '#3b5a45', '#2c3e63', '#b9bcc0', '#8a5a34'] },
-  { name: 'pair', ...BIKE, clothes: ['#dcd6c6', '#8fa3b5', '#7d7768', '#e6e4dc', '#5b6b5c', '#a48d6c', '#4b5563'] },
+  { name: 'solo', ...BIKE, clothes: ['#e8e8e6', '#7f9fc4', '#7a2b2f', '#c9b48c', '#3b5a45', '#2c3e63', '#8b9096'] },
+  { name: 'lone', ...BIKE, clothes: ['#e2dccb', '#8fa3b5', '#77705f', '#eeeee9', '#566657', '#a48d6c', '#4b5563'] },
+  { name: 'pair', ...BIKE, clothes: ['#dcd6c6', '#6f8296', '#7d7768', '#e6e4dc', '#4b5563'] },
+  { name: 'couple', ...BIKE, clothes: ['#e9e6dc', '#9aa7b1', '#8a7c66', '#5a6675'] },
   { name: 'truck-0', ...TRUCK, paints: ['#f1bd1c', '#1d7a4c', '#1c58b8'] },
   { name: 'truck-1', ...TRUCK, paints: ['#c2272b', '#e8862a', '#0f7f86'] },
 ]
@@ -70,7 +75,7 @@ const KINDS: Kind[] = [
 export const SALOON = KINDS.find(({ name }) => name === 'saloon')!
 /** And the taxi they can drive. */
 export const YELLOW = KINDS[0]
-const MIX = [4, 5, 0, 2, 6, 3, 5, 4, 1, 7, 5, 2, 6, 4, 3, 5, 2, 0, 4, 8] // which kinds, over and over
+const MIX = [4, 5, 0, 2, 7, 3, 6, 4, 1, 9, 5, 2, 8, 4, 3, 6, 2, 0, 4, 10] // which kinds, over and over
 
 /** What a taxi on hire has been told to do. */
 export interface Hire {
@@ -121,6 +126,7 @@ const { clamp } = THREE.MathUtils
 const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
 
 /** Paint and glass that catch the sun, and reflect the sky at a glancing angle. `map` is a picture on some of it. */
+/** `map` goes over the paint, which shows wherever it is clear. */
 export function shiny(glass: boolean, map: THREE.Texture | null = null): THREE.Material {
   const material = new THREE.MeshLambertMaterial(
     { map, vertexColors: true, transparent: glass, opacity: glass ? 0.42 : 1, depthWrite: !glass, side: glass ? THREE.DoubleSide : THREE.FrontSide })
@@ -135,16 +141,24 @@ export function shiny(glass: boolean, map: THREE.Texture | null = null): THREE.M
         #endif`)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying float gloss; ${REFLECT_PARS}`)
+      .replace('#include <map_fragment>', '')
+      .replace('#include <color_fragment>', /* glsl */`#include <color_fragment>
+        #ifdef USE_MAP
+          vec4 over = texture2D( map, vMapUv ); // with its colours already multiplied by how solid it is
+          diffuseColor.rgb = diffuseColor.rgb * ( 1.0 - over.a ) + over.rgb;
+        #endif`)
       .replace('#include <opaque_fragment>', /* glsl */`
         vec3 look = normalize( vViewPosition ), facing = normalize( normal );
         float glance = pow( 1.0 - clamp( dot( facing, look ), 0.0, 1.0 ), 4.0 );
         vec3 away = inverseTransformDirection( reflect( - look, facing ), viewMatrix );
         vec3 sky = skyLight( away, 60.0, 0.0 );
-        float mirror = gloss * gloss * ( 0.07 + 0.6 * glance );
+        // Beyond 1 it is metal, which shows more of what is around it than of its own colour.
+        float metal = clamp( gloss - 1.0, 0.0, 1.0 ), polish = min( gloss, 1.0 );
+        float mirror = max( polish * polish * ( 0.07 + 0.6 * glance ), metal * ( 0.72 + 0.28 * glance ) );
         outgoingLight = mix( outgoingLight, sky, mirror );
         #if NUM_DIR_LIGHTS > 0
           vec3 halfway = normalize( directionalLights[ 0 ].direction + look );
-          outgoingLight += directLight.color * gloss * gloss * 0.35 * pow( max( dot( facing, halfway ), 0.0 ), 140.0 );
+          outgoingLight += directLight.color * polish * polish * ( 0.35 + 0.5 * metal ) * pow( max( dot( facing, halfway ), 0.0 ), 140.0 );
         #endif
         diffuseColor.a = min( 1.0, diffuseColor.a + mirror );
         #include <opaque_fragment>`)
@@ -187,8 +201,8 @@ export class Traffic {
   private settled = false
 
   static async create(world: World, city: City, physics: Physics, allowed: (x: number, z: number) => boolean): Promise<Traffic> {
-    const [taxi, cars] = await Promise.all([loadShapes('taxi'), loadShapes('cars')])
-    const shapes = new Map([...taxi, ...cars, ...motorbike.makeMotorbikes(), ...truck.makeTrucks()])
+    const [taxi, cars, riders] = await Promise.all([loadShapes('taxi'), loadShapes('cars'), makeRiders()])
+    const shapes = new Map([...taxi, ...cars, ...riders, ...motorbike.makeMotorbikes(), ...truck.makeTrucks()])
     return new Traffic(world, city, physics, allowed, shapes)
   }
 
@@ -201,9 +215,12 @@ export class Traffic {
     this.shapes = shapes
     const small = matchMedia('(pointer: coarse)').matches
     const count = small ? 36 : 84
-    const [paint, glass, pictures] = [shiny(false), shiny(true), shiny(false, paintTrucks(small))]
+    const [paint, glass, pictures, livery, cloth] = [shiny(false), shiny(true), shiny(false, paintTrucks(small)), shiny(false, paintMotorbikes()), shiny(false)]
+    cloth.side = THREE.DoubleSide
+    const riding = new Set(KINDS.filter(({ clothes }) => clothes).map(({ name }) => name))
+    const look = (name: string) => name.endsWith('glass') ? glass : name.startsWith('truck') ? pictures : name === 'bike-body' ? livery : riding.has(name.split('-')[0]) ? cloth : paint
     const mesh = (name: string, most: number) => {
-      const made = new THREE.InstancedMesh(shapes.get(name)!, name.endsWith('glass') ? glass : name.startsWith('truck') ? pictures : paint, most)
+      const made = new THREE.InstancedMesh(shapes.get(name)!, look(name), most)
       made.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
       made.frustumCulled = false
       made.castShadow = !name.endsWith('glass')
@@ -225,12 +242,12 @@ export class Traffic {
     }
     this.meshes = {}
     for (const [kind, most] of seen) {
-      for (const part of ['body', 'glass', 'driver', 'riders', 'far']) {
+      for (const part of ['body', 'glass', 'driver', 'near', 'riders', 'far']) {
         if (shapes.has(`${kind.name}-${part}`)) this.meshes[`${kind.name}-${part}`] = mesh(`${kind.name}-${part}`, most)
       }
       this.meshes[kind.wheel] ??= mesh(kind.wheel, count * 4)
     }
-    this.meshes['bike-fork'] = mesh('bike-fork', count)
+    for (const part of ['bike-body', 'bike-fork']) this.meshes[part] = mesh(part, count)
     // Something to bump into, for the few that are closest.
     for (let i = 0; i < 8; i++) {
       const body = physics.sim.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased())
@@ -640,9 +657,9 @@ export class Traffic {
         put(`${name}-far`, BODY, clothes ? taxi.clothes : paint) // which show more than the bike
         continue
       }
-      put(`${name}-body`, BODY, paint)
+      put(clothes ? 'bike-body' : `${name}-body`, BODY, paint)
       if (clothes) {
-        put(`${name}-riders`, BODY, taxi.clothes)
+        put(`${name}-${taxi.position.distanceTo(camera) < FACES ? 'near' : 'riders'}`, BODY, taxi.clothes)
         // The fork turns about the steering head, and the front wheel with it.
         FORK.makeRotationY(taxi.steer).setPosition(-Math.sin(taxi.steer) * HEAD, 0, HEAD - Math.cos(taxi.steer) * HEAD).premultiply(BODY)
         put('bike-fork', FORK, paint)

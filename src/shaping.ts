@@ -3,15 +3,17 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
 export type P = [x: number, y: number, z: number]
-/** A colour and how shiny it is. One called `paint` takes the colour of each vehicle. */
+/** A colour, and how shiny it is: up to 1, and from there to 2 for metal. One called `paint` takes the colour of each vehicle. */
 export interface Finish { colour: string; shine: number; paint?: boolean }
 /** A slice across a shape: its middle, and half its width and height. */
 export interface Slice { z: number; y: number; wide: number; high: number; x?: number }
 /** Part of a picture, from 0 to 1 across and up. */
 export type Patch = [u0: number, v0: number, u1: number, v1: number]
+/** Where in the picture a place on a shape is. */
+export type Onto = (x: number, y: number, z: number) => [u: number, v: number]
 
 export const PAINT: Finish = { colour: '#ffffff', shine: 0.9, paint: true }
-export const CHROME: Finish = { colour: '#c9ccce', shine: 1 }
+export const CHROME: Finish = { colour: '#c4c8cb', shine: 2 }
 export const BLACK: Finish = { colour: '#17181a', shine: 0.35 }
 export const RUBBER: Finish = { colour: '#1c1c1d', shine: 0.08 }
 export const STEEL: Finish = { colour: '#8d9194', shine: 0.6 }
@@ -22,7 +24,7 @@ export class Shaping {
   private parts: THREE.BufferGeometry[] = []
   /** Less than 1 for something seen from far away. */
   private detail: number
-  /** Where the picture is plain white. */
+  /** Where the picture is clear, so that the paint shows. */
   private blank: [number, number]
 
   constructor(detail = 1, blank: [number, number] = [0, 0]) {
@@ -30,7 +32,7 @@ export class Shaping {
     this.blank = blank
   }
 
-  add(shape: THREE.BufferGeometry, { colour, shine, paint }: Finish, picture = false): this {
+  add(shape: THREE.BufferGeometry, { colour, shine, paint }: Finish, picture: boolean | Onto = false): this {
     const part = shape.index ? shape.toNonIndexed() : shape
     const { position, uv } = part.attributes
     const n = position.count
@@ -39,7 +41,7 @@ export class Shaping {
     for (let i = 0; i < n; i++) {
       tone.toArray(colours, i * 3)
       gloss.set([shine, paint ? 0 : 1], i * 2) // as in the models from Blender
-      seen.set(picture ? [uv.getX(i), uv.getY(i)] : this.blank, i * 2)
+      seen.set(typeof picture === 'function' ? picture(position.getX(i), position.getY(i), position.getZ(i)) : picture ? [uv.getX(i), uv.getY(i)] : this.blank, i * 2)
     }
     const out = new THREE.BufferGeometry()
     out.setAttribute('position', position)
@@ -57,6 +59,11 @@ export class Shaping {
 
   box([x0, x1]: [number, number], [y0, y1]: [number, number], [z0, z1]: [number, number], finish: Finish) {
     return this.add(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), finish)
+  }
+
+  /** A small block of a size, turned about the x axis. */
+  block(at: P, size: P, turn: number, finish: Finish) {
+    return this.add(new THREE.BoxGeometry(...size).rotateX(turn).translate(...at), finish)
   }
 
   /** The same on both sides. */
@@ -92,7 +99,7 @@ export class Shaping {
   }
 
   /** A smooth body through slices along it. `square` is 2 for round slices and more for boxy ones. */
-  loft(through: Slice[], square: number, finish: Finish, sides = 20) {
+  loft(through: Slice[], square: number, finish: Finish, sides = 20, picture: boolean | Onto = false) {
     const slices = [...through].sort((a, b) => a.z - b.z)
     const n = this.round(sides)
     const ring = ({ x = 0, y, z, wide, high }: Slice): P[] => Array.from({ length: n }, (_, i) => {
@@ -123,34 +130,62 @@ export class Shaping {
     shape.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
     shape.setIndex(index)
     shape.computeVertexNormals()
-    return this.add(shape, finish)
+    return this.add(shape, finish, picture)
   }
 
-  /** Part of a hoop about the x axis, like a mudguard. `outline` is x and distance from the middle. Angles are from the top, forwards. */
-  hoop(at: P, outline: [number, number][], from: number, to: number, finish: Finish, sides = 18) {
+  /**
+   * Part of a hoop about the x axis, like a mudguard. `outline` is x and distance from the middle, from left to right.
+   * Angles are from the top, forwards. `under` also shows it from inside.
+   */
+  hoop(at: P, outline: [number, number][], from: number, to: number, finish: Finish, sides = 18, under = true) {
     const steps = this.round(sides)
+    return this.skin((across, along) => {
+      const place = across * (outline.length - 1)
+      const [k, a] = [Math.min(Math.floor(place), outline.length - 2), from + (to - from) * along]
+      const t = place - k
+      const [x, r] = [0, 1].map((i) => outline[k][i] + (outline[k + 1][i] - outline[k][i]) * t)
+      return [at[0] + x, at[1] + Math.cos(a) * r, at[2] - Math.sin(a) * r]
+    }, [outline.length - 1, steps], finish, under)
+  }
+
+  /** Any curved surface. `at` gives the place for two numbers from 0 to 1, across and up as seen from its face. */
+  skin(at: (across: number, up: number) => P, [nx, ny]: [number, number], finish: Finish, both = false, picture: boolean | Onto = false) {
     const points: number[] = []
-    const index: number[] = []
-    for (let k = 0; k <= steps; k++) {
-      const a = from + ((to - from) * k) / steps
-      for (const [x, r] of outline) points.push(at[0] + x, at[1] + Math.cos(a) * r, at[2] - Math.sin(a) * r)
-    }
-    const n = outline.length
-    for (let k = 0; k < steps; k++) {
-      for (let i = 0; i + 1 < n; i++) {
-        const a = k * n + i
-        index.push(a, a + 1, a + n, a + 1, a + n + 1, a + n)
-        index.push(a, a + n, a + 1, a + 1, a + n, a + n + 1) // and the underside
+    const [index, behind]: number[][] = [[], []]
+    for (let j = 0; j <= ny; j++) {
+      for (let i = 0; i <= nx; i++) {
+        points.push(...at(i / nx, j / ny))
+        if (i === nx || j === ny) continue
+        const a = j * (nx + 1) + i
+        index.push(a, a + 1, a + nx + 1, a + 1, a + nx + 2, a + nx + 1)
+        behind.push(a, a + nx + 1, a + 1, a + 1, a + nx + 1, a + nx + 2)
       }
     }
+    for (const order of both ? [index, behind] : [index]) {
+      const shape = new THREE.BufferGeometry()
+      shape.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
+      shape.setIndex(order)
+      shape.computeVertexNormals()
+      this.add(shape, finish, picture)
+    }
+    return this
+  }
+
+  /** A picture on its own over the paint, by where it is across and up. */
+  lettering(at: (across: number, up: number) => P, seen: (across: number, up: number) => [number, number]) {
     const shape = new THREE.BufferGeometry()
-    shape.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
-    shape.setIndex(index)
-    // Outwards from the middle, as both sides share their corners.
-    const normal = new Float32Array(points.length)
-    for (let i = 0; i < points.length; i += 3) new THREE.Vector3(0, points[i + 1] - at[1], points[i + 2] - at[2]).normalize().toArray(normal, i)
-    shape.setAttribute('normal', new THREE.BufferAttribute(normal, 3))
-    return this.add(shape, finish)
+    const corners = [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]
+    shape.setAttribute('position', new THREE.Float32BufferAttribute(corners.flatMap(([a, b]) => at(a, b)), 3))
+    shape.setAttribute('uv', new THREE.Float32BufferAttribute(corners.flatMap(([a, b]) => seen(a, b)), 2))
+    shape.computeVertexNormals()
+    return this.add(shape, PAINT, true)
+  }
+
+  /** A flat plate seen from the side, by its outline as height and z, between two places across. */
+  plate(outline: [z: number, y: number][], [x0, x1]: [number, number], finish: Finish, round = 0.006, picture: boolean | Onto = false) {
+    const shape = new THREE.ExtrudeGeometry(new THREE.Shape(outline.map(([z, y]) => new THREE.Vector2(-z, y))),
+      { depth: x1 - x0 - round * 2, bevelEnabled: round > 0, bevelThickness: round, bevelSize: round, bevelOffset: -round, bevelSegments: this.detail < 1 ? 1 : 2, steps: 1 })
+    return this.add(shape.translate(0, 0, x0 + round).rotateY(Math.PI / 2), finish, picture)
   }
 
   /** A flat panel with part of the picture on it, by its corners: bottom left, bottom right, top right and top left as seen. */
