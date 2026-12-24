@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { DAY, LAMPS } from './daylight.ts'
+import { served } from './served.ts'
 import { shiny } from './traffic.ts'
 import { Trail } from './trail.ts'
 
@@ -10,21 +11,21 @@ const at = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
 /** Two places along each hinge, from left to right or from the bottom up, as printed by tools/build_jet.py.
  * Turning a part by more than nothing takes its back edge down, or to the right. */
 const HINGES: Record<string, [THREE.Vector3, THREE.Vector3]> = {
-  'flap-l': [at(-3.5, 0, 2.658), at(-1.36, 0, 2.262)],
-  'flap-r': [at(1.36, 0, 2.262), at(3.5, 0, 2.658)],
-  'tail-l': [at(-2.2, -0.174, 5.15), at(-1.2, 0, 5.15)],
-  'tail-r': [at(1.2, 0, 5.15), at(2.2, -0.174, 5.15)],
-  'brake-lu': [at(-1.2, 0.1, 4.92), at(-0.7, 0.1, 4.92)],
-  'brake-ld': [at(-1.2, -0.1, 4.92), at(-0.7, -0.1, 4.92)],
-  'brake-ru': [at(0.7, 0.1, 4.92), at(1.2, 0.1, 4.92)],
-  'brake-rd': [at(0.7, -0.1, 4.92), at(1.2, -0.1, 4.92)],
-  rudder: [at(0, 1.1, 4.766), at(0, 2.6, 5.307)],
+  'flap-l': [at(-3.56, 0, 2.104), at(-1.135, 0, 1.804)],
+  'flap-r': [at(1.135, 0, 1.804), at(3.56, 0, 2.104)],
+  'tail-l': [at(-2.1, -0.174, 5.2), at(-1.1, 0, 5.2)],
+  'tail-r': [at(1.1, 0, 5.2), at(2.1, -0.174, 5.2)],
+  'brake-lu': [at(-1.08, 0.06, 5.06), at(-0.7, 0.06, 5.06)],
+  'brake-ld': [at(-1.08, -0.06, 5.06), at(-0.7, -0.06, 5.06)],
+  'brake-ru': [at(0.7, 0.06, 5.06), at(1.08, 0.06, 5.06)],
+  'brake-rd': [at(0.7, -0.06, 5.06), at(1.08, -0.06, 5.06)],
+  rudder: [at(0, 1.2, 4.895), at(0, 3.05, 6.133)],
 }
 /** Where the pilot's eyes are. */
 export const EYE = at(0, 0.985, -3.96)
 const NOZZLE = 6.2 // metres behind the middle
-const TIPS = [at(-4.88, 0, 3.6), at(4.88, 0, 3.6)]
-const WINGTIPS = [at(-4.72, 0, 3), at(4.72, 0, 3)]
+const TIPS = [at(-4.76, 0, 3.6), at(4.76, 0, 3.6)]
+const WINGTIPS = [at(-4.57, 0, 3), at(4.57, 0, 3)]
 
 /** What the pilot is doing with it, each from -1 to 1 or from 0 to 1. */
 export interface Pose {
@@ -80,8 +81,7 @@ export class JetModel {
 
   constructor(shapes: Map<string, THREE.BufferGeometry>) {
     const { group } = this
-    const paint = shiny(false)
-    paint.side = THREE.DoubleSide
+    const paint = painted()
     const glass = shiny(true)
     const part = (name: string, to: THREE.Object3D = group) => {
       const shape = shapes.get(name)
@@ -174,7 +174,7 @@ export class JetModel {
     this.vapour.renderOrder = this.cone.renderOrder = 4
 
     const lamps = new THREE.BufferGeometry()
-    lamps.setAttribute('position', new THREE.Float32BufferAttribute([-4.77, 0.03, 1.1, 4.77, 0.03, 1.1, 0, 3.2, 5.8], 3))
+    lamps.setAttribute('position', new THREE.Float32BufferAttribute([-4.57, 0.11, 1.22, 4.57, 0.11, 1.22, 0, 2.83, 6.1], 3))
     lamps.setAttribute('color', new THREE.Float32BufferAttribute([1, 0.08, 0.05, 0.1, 1, 0.3, 1, 1, 1], 3))
     this.lamps = new THREE.Points(lamps, new THREE.PointsMaterial({ size: 0.7, map: spark(), vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }))
     group.add(this.fire, this.slices, this.glow, this.vapour, this.cone, this.lamps)
@@ -233,6 +233,29 @@ export class JetModel {
     this.tips.forEach((it, i) => it.extend(p.copy(WINGTIPS[i]).applyMatrix4(group.matrixWorld), now, vapour))
     this.contrail.extend(p.set(0, 0, NOZZLE + 6).applyMatrix4(group.matrixWorld), now, high)
   }
+}
+
+/** The paint of the jet, on its second texture coordinates. The instruments are lit in the dark. */
+function painted(): THREE.Material {
+  const map = new THREE.TextureLoader().load(served('models/jet.webp'))
+  map.flipY = false
+  map.channel = 1
+  map.anisotropy = 8
+  map.colorSpace = THREE.SRGBColorSpace
+  const paint = shiny(false) as THREE.MeshLambertMaterial
+  paint.side = THREE.DoubleSide
+  paint.map = map
+  const shine = paint.onBeforeCompile
+  paint.onBeforeCompile = (shader, renderer) => {
+    shine.call(paint, shader, renderer)
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float lit;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nlit = 1.0 - uv.y;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float lit;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * lit * ( 0.55 - 0.35 * day );')
+  }
+  return paint
 }
 
 /** A soft round light. */

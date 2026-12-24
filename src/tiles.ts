@@ -1,6 +1,6 @@
 /** The city, in square tiles whose detail depends on distance from the camera. */
 import * as THREE from 'three'
-import { REFLECT, TIME, WET, WIND } from './daylight.ts'
+import { POUR, REFLECT, TIME, WET, WIND } from './daylight.ts'
 import { sizes } from './bc7.ts'
 import type { Crew } from './crew.ts'
 import { GROUND_FRAGMENT, GROUND_PARS } from './detail.ts'
@@ -88,7 +88,7 @@ export function groundMaterial(trenches: Underpass[]): THREE.MeshLambertMaterial
   material.customProgramCacheKey = () => `ground ${trenches.map(({ info }) => info.name).join()}`
   material.onBeforeCompile = (shader) => {
     // Paint sits over the natural ground colour, and close-up detail over that.
-    Object.assign(shader.uniforms, groundUniforms, REFLECT, { wet: WET, seconds: TIME, breeze: { value: WIND } })
+    Object.assign(shader.uniforms, groundUniforms, REFLECT, { wet: WET, pour: POUR, seconds: TIME, breeze: { value: WIND } })
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 groundAt; varying float groundY;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>

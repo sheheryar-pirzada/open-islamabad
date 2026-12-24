@@ -1,7 +1,8 @@
 /** The time of day and the weather over the city: light, haze, clouds, rain and wind. */
 import * as THREE from 'three'
-import { DAY, GLINT, HAZE, LAMPS, SUN, TIME, WET, WIND, ZENITH } from './daylight.ts'
-import { Rain } from './rain.ts'
+import { Clouds } from './clouds.ts'
+import { DAY, GLINT, HAZE, LAMPS, POUR, SUN, TIME, WET, WIND, ZENITH } from './daylight.ts'
+import { Rain, type Landing } from './rain.ts'
 import { skyUniforms, type Light } from './scenery.ts'
 import type { TimeChoice } from './store.ts'
 import { dayTimes, localTime, moonAt, skyDirection, sunAt } from './time.ts'
@@ -59,6 +60,7 @@ function airOf(now: WeatherNow | null): Air {
 }
 
 export class Atmosphere {
+  readonly clouds = new Clouds()
   readonly rain = new Rain()
   choice: TimeChoice
   /** Whether the whole picture is toned at the end, fog and all, and not surface by surface. */
@@ -121,8 +123,8 @@ export class Atmosphere {
     return { time, weather: [now && `${Math.round(now.temperature)}°`, kind].filter(Boolean).join(' ') }
   }
 
-  /** `open` is whether there is sky, and not a roof, over the camera. */
-  update(dt: number, camera: THREE.Vector3, open: boolean) {
+  /** `open` is whether there is sky, and not a roof, over the camera, and `land` is what the rain falls on. */
+  update(dt: number, camera: THREE.Vector3, open: boolean, land: Landing) {
     this.due -= dt
     if (this.due <= 0) this.aimAt()
     const gap = this.target - this.clock
@@ -135,6 +137,7 @@ export class Atmosphere {
     }
     const first = !this.settled
     this.settled ||= this.report !== null
+    this.clouds.update(dt, camera, air.cloud, clamp(1.2 / air.visibility, 0.000038, 0.006), air.windX, air.windZ)
     this.shine()
     WIND.set(air.windX, air.windZ)
     TIME.value = (TIME.value + dt) % 3600
@@ -144,7 +147,8 @@ export class Atmosphere {
     const { drift } = skyUniforms
     drift.value.x += air.windX * dt * 0.0012
     drift.value.y += air.windZ * dt * 0.0012
-    this.rain.update(dt, camera, open ? air.rain : 0, air.snow, air.windX, air.windZ)
+    POUR.value = this.wet
+    this.rain.update(dt, camera, open ? air.rain : 0, air.snow, air.windX, air.windZ, land)
   }
 
   /** The time of day, from 0 to 24. */
@@ -222,7 +226,8 @@ export class Atmosphere {
     const t = clamp((height - a.height) / (b.height - a.height), 0, 1)
     const day = smoothstep(height, -9, 14)
     const dull = air.cloud ** 1.6
-    const thick = smoothstep(1 / air.visibility, 1 / 9000, 1 / 1200) // fog hides the sky itself
+    const { inside, from, lamp: shining } = this.clouds
+    const thick = Math.max(smoothstep(1 / air.visibility, 1 / 9000, 1 / 1200), inside) // fog hides the sky itself, as does the inside of a cloud
     const veil = Math.max(dull, thick)
     const direct = (1 - 0.93 * dull) * (1 - 0.85 * thick)
 
@@ -245,7 +250,7 @@ export class Atmosphere {
 
     fog.color.copy(HAZE)
     if (!this.finished) filmic(fog.color)
-    fog.density = clamp(1.2 / air.visibility, 0.000038, 0.006)
+    fog.density = Math.max(clamp(1.2 / air.visibility, 0.000038, 0.006), 0.008 * inside ** 3)
     DAY.value = lerp(0.05, 1, day) * (1 - 0.3 * dull)
     LAMPS.value = 1 - smoothstep(height, -5, 2)
 
@@ -262,6 +267,10 @@ export class Atmosphere {
       lamp.color.set('#a9bfe8')
       lamp.intensity = 0.55 * moon.illumination * smoothstep(moon.elevation, 0, 15) * smoothstep(-height, 3, 9) * direct
     }
+    from.value.copy(light.from)
+    // Between them the sun shines on clouds as brightly as ever, until they close.
+    const open = (1 - 0.88 * smoothstep(air.cloud, 0.55, 0.95)) * (1 - 0.85 * thick)
+    shining.value.copy(lamp.color).multiplyScalar(lamp.intensity / Math.PI / direct * open)
     // Keep it clear of the ground, or its shadows would run on for ever.
     light.from.y = Math.max(light.from.y, 0.07)
     light.from.normalize()

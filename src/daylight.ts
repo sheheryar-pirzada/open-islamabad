@@ -13,6 +13,8 @@ export const DAY = { value: 1 }
 export const LAMPS = { value: 0 }
 /** How wet the ground is, 0 to 1. It lags behind the rain. */
 export const WET = { value: 0 }
+/** How hard it is raining now, 0 to 1. */
+export const POUR = { value: 0 }
 /** Where the wind is blowing to, east and south, in metres a second. */
 export const WIND = new THREE.Vector2()
 /** Seconds, for ripples. */

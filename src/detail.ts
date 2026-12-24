@@ -19,7 +19,7 @@ const APRON = 7 // decimetres of paving round a building
 const WATER = 8 // the kind of area
 
 export const GROUND_PARS = `varying vec2 groundAt; varying float groundY;
-  uniform float wet, seconds; uniform vec2 breeze; ${REFLECT_PARS}
+  uniform float wet, pour, seconds; uniform vec2 breeze; ${REFLECT_PARS}
   ${SURFACE_PARS}
   float grainHash( vec2 p ) { p = fract( p * vec2( 0.1031, 0.1030 ) ); p += dot( p, p.yx + 33.33 ); return fract( ( p.x + p.y ) * p.x ); }
   float grain( vec2 p ) {
@@ -37,6 +37,14 @@ export const GROUND_PARS = `varying vec2 groundAt; varying float groundY;
       if ( d < best.x ) best = vec2( d, fract( one * 7.0 + two * 3.0 ) );
     }
     return vec2( clamp( 1.0 - 1.5 * best.x, 0.0, 1.0 ), best.y );
+  }
+  // How a ring spreading on water leans here. One drop lands in each square, again and again, each time in a new place.
+  vec2 ringed( vec2 p, float late ) {
+    vec2 id = floor( p ); float turn = seconds * 1.4 + late + grainHash( id ) * 7.0, age = fract( turn );
+    id += floor( turn ) * 13.0;
+    vec2 to = p - floor( p ) - 0.3 - 0.4 * vec2( grainHash( id ), grainHash( id + 31.7 ) );
+    float d = length( to ), x = ( d - 0.3 * age ) * 42.0;
+    return to / max( d, 0.01 ) * sin( x ) * exp( - x * x * 0.12 ) * ( 1.0 - age ) * 0.5;
   }`
 
 export const GROUND_FRAGMENT = `diffuseColor.rgb *= vColor.rgb;
