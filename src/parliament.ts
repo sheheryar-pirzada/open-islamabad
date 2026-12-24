@@ -1,12 +1,12 @@
 /**
- * Parliament House, which looks down Jinnah Avenue from beyond Constitution Avenue: white floors that step back as they
+ * Parliament House, beside the top of Jinnah Avenue and beyond Constitution Avenue: white floors that step back as they
  * rise, and a blank white block in the middle with the Kalima across it. Built from pictures of the front by day and
  * night and of both sides from a distance. The back is taken to match.
  */
 import * as THREE from 'three'
 import { PARLIAMENT } from './keepout.ts'
 import { floodlight, Landmark } from './landmark.ts'
-import { drawFlag, drawn, plain, Surface, type Range } from './masonry.ts'
+import { drawFlag, drawn, plain, storey, Surface, type Range } from './masonry.ts'
 import type { Planted } from './planted.ts'
 
 const FLOOR = 575.8 // metres above sea level: the ground along the front. It rises behind, over the lowest floor.
@@ -14,12 +14,8 @@ const DOWN = -5 // metres from there to below the lowest ground
 const BACK = -54
 const FENCE = 79 // metres out from the middle
 const GATE = 5 // half its width
-const BAY = 3.4 // metres from pillar to pillar
 /** Conifers along the front, as metres to the right and out, and size. */
 const PINES = [[-47, 63, 0.62], [-41, 65, 0.7], [-31, 62.5, 0.66], [-20, 64, 0.5], [15, 63, 0.72], [22, 65, 0.6], [36, 62.5, 0.66], [47, 64, 0.7]]
-
-/** One floor: a pale band, windows set back behind pillars, and a deeper band over them. */
-interface Storey { x: Range; z: Range; foot: number; sill: number; head: number; top: number }
 
 export class Parliament extends Landmark {
   /** The gate, which cars keep out of. */
@@ -48,35 +44,20 @@ export class Parliament extends Landmark {
 
 function build(): THREE.Group {
   const [plaster, glass, stone, iron, bars, kalima, flag, awning, solid] = Array.from({ length: 9 }, () => new Surface())
+  const surfaces = { wall: plaster, glass, solid }
   const mass = (xs: Range, ys: Range, zs: Range) => {
     plaster.box(xs, ys, zs)
     solid.box(xs, ys, zs)
   }
-  const storey = ({ x: [x0, x1], z: [z0, z1], foot, sill, head, top }: Storey) => {
-    solid.box([x0, x1], [foot, top], [z0, z1])
-    glass.box([x0 + 1.1, x1 - 1.1], [sill, head], [z0 + 1.1, z1 - 1.1])
-    plaster.box([x0, x1], [foot, sill], [z0, z1])
-    plaster.box([x0, x1], [head, top], [z0, z1])
-    for (const [from, to, along] of [[x0, x1, true], [z0, z1, false]] as const) {
-      const n = Math.round((to - from) / BAY)
-      for (let k = 0; k <= n; k++) {
-        const at = from + 0.45 + ((to - from - 0.9) * k) / n
-        for (const [near, far] of (along ? [[z1 - 1.2, z1 - 0.15], [z0 + 0.15, z0 + 1.2]] : [[x1 - 1.2, x1 - 0.15], [x0 + 0.15, x0 + 1.2]]) as Range[]) {
-          const [across, out]: Range[] = [[at - 0.42, at + 0.42], [near, far]]
-          plaster.box(along ? across : out, [sill, head], along ? out : across)
-        }
-      }
-    }
-  }
 
   // Two long floors, the upper one set back.
-  storey({ x: [-56, 56], z: [BACK, 56], foot: DOWN, sill: 1.1, head: 3.4, top: 5 })
-  storey({ x: [-45.5, 45.5], z: [BACK + 5, 50], foot: 5, sill: 5.9, head: 7.5, top: 9.6 })
+  storey(surfaces, { x: [-56, 56], z: [BACK, 56], foot: DOWN, sill: 1.1, head: 3.4, top: 5 })
+  storey(surfaces, { x: [-45.5, 45.5], z: [BACK + 5, 50], foot: 5, sill: 5.9, head: 7.5, top: 9.6 })
   // Two more on each side of the middle, set back again, whose bands stand out.
   for (const side of [-1, 1]) {
     const x: Range = side < 0 ? [-42, -17.5] : [17.5, 42]
-    storey({ x, z: [BACK + 10, 44], foot: 9.6, sill: 10.1, head: 11.6, top: 13.1 })
-    storey({ x, z: [BACK + 10, 44], foot: 13.1, sill: 13.1, head: 14.5, top: 16 })
+    storey(surfaces, { x, z: [BACK + 10, 44], foot: 9.6, sill: 10.1, head: 11.6, top: 13.1 })
+    storey(surfaces, { x, z: [BACK + 10, 44], foot: 13.1, sill: 13.1, head: 14.5, top: 16 })
   }
   // What joins them, and what stands on the roof.
   mass([-18, 18], [9.6, 15], [BACK + 12, 36])

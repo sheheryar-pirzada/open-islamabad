@@ -2,7 +2,7 @@
 import type { World } from './world.ts'
 
 export type Ring = [right: number, forward: number][]
-export type Shape = { kind: 'mosque' | 'monument' | 'centaurus' | 'school' | 'court' | 'parliament' | 'presidency' } | { kind: 'station'; middle: number; half: number; deep: number }
+export type Shape = { kind: 'mosque' | 'monument' | 'centaurus' | 'school' | 'court' | 'parliament' | 'presidency' | 'cabinet' | 'fountain' } | { kind: 'station'; middle: number; half: number; deep: number }
   | { kind: 'campus'; edge: Ring } | { kind: 'footbridge'; half: number }
 /** The grounds of a landmark: where they are, the way it faces as a direction one metre long, and their shape. */
 export interface Plot { x: number; z: number; facing: [x: number, z: number]; shape: Shape }
@@ -16,6 +16,10 @@ export const COURT: Plot = { x: 3494, z: -3039.5, facing: [-0.866, 0.5], shape: 
 export const PARLIAMENT: Plot = { x: 3428, z: -3344, facing: [-0.8577, 0.5141], shape: { kind: 'parliament' } }
 /** The Presidency, whose narrow end faces the avenue. */
 export const PRESIDENCY: Plot = { x: 3549, z: -3554, facing: [-0.8473, 0.5312], shape: { kind: 'presidency' } }
+/** The Cabinet Secretariat, beside the way up to the Presidency. */
+export const CABINET: Plot = { x: 3304.5, z: -3541, facing: [-0.8499, 0.527], shape: { kind: 'cabinet' } }
+/** The fountain at the top of Jinnah Avenue, whose basin the map takes for offices. */
+export const FOUNTAIN: Plot = { x: 3176.8, z: -3321.6, facing: [-0.8577, 0.5141], shape: { kind: 'fountain' } }
 
 /** The wall round the school, in metres right and forward. */
 const SCHOOL: Ring = [[-46, -39], [-51, 119], [-32, 134], [-3, 133], [35, 123], [83, 105], [98, 73], [115, 32], [119, -8], [149, -18], [160, -49]]
@@ -44,6 +48,10 @@ export function covers(shape: Shape, right: number, forward: number): boolean {
       return right > -99 && right < 98 && forward > -41.5 && forward < (right > 0 ? 47.5 : 51.5)
     case 'court':
       return across < 70 && forward > -180 && forward < 16
+    case 'cabinet':
+      return across < 59.5 && Math.abs(forward) < 55.5
+    case 'fountain': // and the paving on one side, where the map has a tower
+      return right > -42 && right < 24 && Math.abs(forward) < 26
     case 'presidency':
       return across < 48 && Math.abs(forward) < 92
     case 'parliament':

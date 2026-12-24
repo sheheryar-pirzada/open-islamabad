@@ -50,6 +50,29 @@ export class Surface {
   }
 }
 
+const PILLARS = 3.4 // metres from one to the next
+
+/** One floor: a pale band, windows set back behind pillars, and a deeper band over them. */
+export interface Storey { x: Range; z: Range; foot: number; sill: number; head: number; top: number }
+export interface Surfaces { wall: Surface; glass: Surface; solid: Surface }
+
+export function storey({ wall, glass, solid }: Surfaces, { x: [x0, x1], z: [z0, z1], foot, sill, head, top }: Storey) {
+  solid.box([x0, x1], [foot, top], [z0, z1])
+  glass.box([x0 + 1.1, x1 - 1.1], [sill, head], [z0 + 1.1, z1 - 1.1])
+  wall.box([x0, x1], [foot, sill], [z0, z1])
+  wall.box([x0, x1], [head, top], [z0, z1])
+  for (const [from, to, along] of [[x0, x1, true], [z0, z1, false]] as const) {
+    const n = Math.round((to - from) / PILLARS)
+    for (let k = 0; k <= n; k++) {
+      const at = from + 0.45 + ((to - from - 0.9) * k) / n
+      for (const [near, far] of (along ? [[z1 - 1.2, z1 - 0.15], [z0 + 0.15, z0 + 1.2]] : [[x1 - 1.2, x1 - 0.15], [x0 + 0.15, x0 + 1.2]]) as Range[]) {
+        const [across, out]: Range[] = [[at - 0.42, at + 0.42], [near, far]]
+        wall.box(along ? across : out, [sill, head], along ? out : across)
+      }
+    }
+  }
+}
+
 export const plain = (colour: string) => new THREE.MeshStandardMaterial({ color: colour })
 
 /** A surface with a picture on it, `wide` by `tall` pixels. */
@@ -88,4 +111,14 @@ export function drawFlag(g: CanvasRenderingContext2D) {
     g.lineTo(138 + r * Math.cos(a), 46 + r * Math.sin(a))
   }
   g.fill()
+}
+
+/** White paint, a little weathered. */
+export function drawPaint(g: CanvasRenderingContext2D) {
+  let seed = 11
+  const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  g.fillStyle = '#ecebe3'
+  g.fillRect(0, 0, 256, 256)
+  g.fillStyle = 'rgba(120,112,95,0.05)'
+  for (let k = 0; k < 40; k++) g.fillRect(next() * 256, next() * 256, 1 + next() * 4, 15 + next() * 60)
 }

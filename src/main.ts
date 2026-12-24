@@ -22,7 +22,9 @@ import { Hud, setStatus } from './hud.ts'
 import { store } from './store.ts'
 import { Input } from './input.ts'
 import { Jobs } from './jobs.ts'
+import { Cabinet } from './cabinet.ts'
 import { Court } from './court.ts'
+import { Fountain } from './fountain.ts'
 import { Footbridge } from './footbridge.ts'
 import { keptClear } from './keepout.ts'
 import { blow, loadKit } from './kit.ts'
@@ -85,7 +87,7 @@ async function start() {
     MetroStation.load(world, anisotropy, red), School.load(world, anisotropy), Campus.load(world, anisotropy), loadShapes('jet')])
   const parliament = new Parliament(anisotropy)
   const presidency = new Presidency(anisotropy)
-  const modelled = [mosque, monument, centaurus, ...stations, school, campus, new Court(anisotropy), parliament, presidency]
+  const modelled = [mosque, monument, centaurus, ...stations, school, campus, new Court(anisotropy), parliament, presidency, new Cabinet(anisotropy), new Fountain(anisotropy)]
   const planted = [...school.trees, ...campus.trees, ...parliament.trees, ...presidency.trees]
   const landmarks = new THREE.Group().add(...modelled.map(({ group }) => group))
   const grounds: Grounds = {

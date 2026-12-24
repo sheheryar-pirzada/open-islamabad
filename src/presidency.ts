@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { PRESIDENCY } from './keepout.ts'
 import { floodlight, Landmark } from './landmark.ts'
-import { drawFlag, drawn, plain, Surface, type Range, type Side } from './masonry.ts'
+import { drawFlag, drawn, drawPaint, plain, Surface, type Range, type Side } from './masonry.ts'
 import type { Planted } from './planted.ts'
 
 const FLOOR = 586.4 // metres above sea level: the ground along the front. It rises by eight metres to the back.
@@ -115,19 +115,9 @@ function build(): THREE.Group {
 
   const group = new THREE.Group()
   group.add(
-    plaster.mesh('plaster', drawn(256, 256, drawPlaster)), glass.mesh('glass', plain('#3a332d')), slits.mesh('slit', drawn(32, 256, drawSlit)),
+    plaster.mesh('plaster', drawn(256, 256, drawPaint)), glass.mesh('glass', plain('#3a332d')), slits.mesh('slit', drawn(32, 256, drawSlit)),
     iron.mesh('iron', plain('#d8d8d2')), flag.mesh('flag', drawn(192, 128, drawFlag)), solid.mesh('solid', plain('#fff')))
   return group
-}
-
-/** White paint, a little weathered. */
-function drawPlaster(g: CanvasRenderingContext2D) {
-  let seed = 11
-  const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  g.fillStyle = '#ecebe3'
-  g.fillRect(0, 0, 256, 256)
-  g.fillStyle = 'rgba(120,112,95,0.05)'
-  for (let k = 0; k < 40; k++) g.fillRect(next() * 256, next() * 256, 1 + next() * 4, 15 + next() * 60)
 }
 
 /** A narrow window, with bars across all but the top of it. */

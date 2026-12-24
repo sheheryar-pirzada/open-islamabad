@@ -4,7 +4,7 @@
  * The same place always comes out the same. This is slow, so a worker does nearly all of it.
  */
 import * as THREE from 'three'
-import { beside, CONSTITUTION, SEVENTH } from './avenues.ts'
+import { beside, CONSTITUTION, SEVENTH, VIEW } from './avenues.ts'
 import { baysOf, floorHeight, floorsOf, FLATS, HOUSE, OFFICE, SHOPS } from './facade.ts'
 import { kerbed, SURFACE, type Patch } from './ground.ts'
 import { pack, PARAPET, Places, type Block, type Packed, type Planted, type Plot, type Solid } from './planted.ts'
@@ -159,6 +159,7 @@ export class Planting {
     const grow = (kind: number, x: number, z: number, scale: number, known = false) => {
       const plot = plotAt(x, z)
       if (!plot || (!known && this.avoid(x, z)) || world.underpasses.some((it) => it.within(x, z, 2))) return
+      if (!known && kind !== SHRUB && VIEW.some((course) => beside(course, x, z))) return
       const s = scale * (0.75 + next() * 0.5)
       const warmth = next()
       shade.setRGB(0.95 + 0.4 * warmth, 1.02 + 0.25 * next(), 0.9 + 0.2 * (1 - warmth))

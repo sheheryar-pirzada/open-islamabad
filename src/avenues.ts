@@ -12,5 +12,11 @@ export const CONSTITUTION: Course = {
   within: 26,
 }
 
+/** The view up Jinnah Avenue to the Presidency, which tall trees keep out of: between the carriageways, then beyond the roundabout. */
+export const VIEW: Course[] = [
+  { points: [[2563, -2939], [2868, -3127], [3005, -3213]], within: 8 },
+  { points: [[3002, -3219], [3278, -3390]], within: 30 },
+]
+
 export const beside = ({ points, within }: Course, x: number, z: number) =>
   points.some(([bx, bz], i) => i > 0 && nearest(x, z, ...points[i - 1], bx, bz).distance < within)
