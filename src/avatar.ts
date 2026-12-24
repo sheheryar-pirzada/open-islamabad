@@ -5,6 +5,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import { POSES, Seating } from './astride.ts'
 import { served } from './served.ts'
 
 export const CHOICES = {
@@ -176,6 +177,9 @@ export class Person {
   private aloft = 0
   private clock = 0
   private seated: [THREE.Vector3, THREE.Vector3[]] | null = null
+  /** On a motorbike, and how they sat down on it. */
+  private riding: [THREE.Matrix4, number, number] | null = null
+  private astride: Seating | null = null
 
   constructor(look: Look = DEFAULT_LOOK) {
     this.look = mend(look)
@@ -191,6 +195,8 @@ export class Person {
     this.undress()
     this.dress(look, found)
     if (this.seated) this.sit(...this.seated)
+    this.astride = null // in other shoes
+    if (this.riding) this.ride(...this.riding)
   }
 
   /** Whether their shoes are off. */
@@ -449,6 +455,26 @@ export class Person {
       point(fore, at(hand).sub(at(fore)), shoulder.clone().add(goal).sub(at(fore)))
       fore.updateWorldMatrix(false, true)
     })
+  }
+
+  /** On a motorbike that `group` stands beside, holding its bars. The rest is as for `Seating.steer`. */
+  ride(bars: THREE.Matrix4, foot: number, lean: number) {
+    this.riding = [bars, foot, lean]
+    if (!this.mixer) return
+    const { group } = this
+    // Worked out as if it stood in the middle of the world, facing north.
+    const { parent } = group
+    group.parent = null
+    if (!this.astride) {
+      group.position.set(0, 0, 0)
+      group.rotation.set(0, 0, 0)
+      this.play({ sit: [1, 0] })
+      group.updateMatrixWorld(true)
+      this.astride = new Seating(this.bones)
+      this.astride.sit(POSES.ride)
+    } else group.updateMatrixWorld(true)
+    this.astride.steer(bars, foot, lean)
+    group.parent = parent
   }
 }
 

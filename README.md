@@ -26,7 +26,7 @@ The map is not kept in Git, so the game does not start until `npm run map` has b
 
 | Key | |
 |---|---|
-| 1 to 8 | Walk, drive, paraglide, drone, drive a taxi, take a taxi, Metro Bus, F-16 |
+| 1 to 9 | Walk, drive, paraglide, drone, drive a taxi, take a taxi, Metro Bus, F-16, motorbike |
 | Arrows | Move |
 | F | Get in, get out, or talk |
 | G | Go somewhere |
@@ -52,6 +52,10 @@ It pulls up by itself if it is about to fly into the ground, as the real one doe
 ## Models
 
 They are built by scripts, so Blender is only needed to change them. Each has its own command, such as `npm run mosque` or `npm run taxi`: see `package.json`. The commands expect Blender in the macOS Applications folder.
+
+A few are made in the game itself as it starts, and need no command: the motorbikes (`src/motorbike.ts`), the painted trucks (`src/truck.ts`, with their pictures in `src/truck-art.ts`), and the buildings at the top of Jinnah Avenue.
+
+The people on the motorbikes are the same ones who walk the streets. `npm run riders` works out how they sit, and does not need Blender.
 
 The private cars follow the Honda Civic, Toyota Corolla and Suzuki Alto common in the city, measured from openly licensed photos on Wikimedia Commons. They carry no maker's name or badge.
 

@@ -24,7 +24,8 @@
     "clouds": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_clouds.py",
     "rain": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_rain.py",
     "person": "uv run tools/fetch_person.py && /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P tools/build_person.py && node tools/pack_person.mjs && npm run crowd",
-    "crowd": "node tools/build_crowd.mjs",
+    "crowd": "node tools/build_crowd.mjs && npm run riders",
+    "riders": "node tools/build_riders.mjs",
     "route": "uv run tools/build_route.py",
     "sounds": "uv run tools/build_sounds.py"
   },

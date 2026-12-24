@@ -10,7 +10,7 @@ export const PAINT = [
   { pixels: 256, within: Infinity },
 ]
 
-export const LINE_COLOURS = ['#4b4f53', '#5a5e61', '#6d7072', '#a39e92', '#57504a', '#5d7f8e']
+export const LINE_COLOURS = ['#6c6860', '#726e65', '#78746b', '#a39e92', '#57504a', '#5d7f8e']
 export const AREA_COLOURS = ['#979a80', '#9b9a96', '#97938d', '#818d60', '#6f8450', '#617549', '#b9b09a', '#839a6b', '#5d7f8e']
 
 /** Draw roads, parks, water and building plots, over a square of `size` pixels for `tile` metres. */

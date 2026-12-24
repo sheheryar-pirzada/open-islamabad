@@ -70,13 +70,13 @@ export class Headlights {
     this.strength = Math.max(LAMPS.value, dim)
   }
 
-  /** Light a vehicle, standing at `front`. The back may be a part of its own, as on a bendy bus. */
-  add(front: THREE.Matrix4, head: Lamps, back: THREE.Matrix4, tail: Lamps, camera: THREE.Vector3) {
+  /** Light a vehicle, standing at `front`. The back may be a part of its own, as on a bendy bus. What it throws on the road stays flat if it leans. */
+  add(front: THREE.Matrix4, head: Lamps, back: THREE.Matrix4, tail: Lamps, camera: THREE.Vector3, lean = 0) {
     if (this.strength < 0.01 || this.lamps + 4 > MOST * 4) return
     this.pair(front, head, -1, WHITE)
     this.pair(back, tail, 1, RED)
     if (LAMPS.value < 0.01 || AT.setFromMatrixPosition(front).distanceTo(camera) > NEAR) return
-    this.beams.setMatrixAt(this.lit++, BEAM.makeTranslation(0, 0, head.z).premultiply(front))
+    this.beams.setMatrixAt(this.lit++, BEAM.makeRotationZ(-lean).setPosition(0, 0, head.z).premultiply(front))
   }
 
   /** Light the way for the player. */

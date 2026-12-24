@@ -15,16 +15,20 @@ export const DESTINATIONS: [string, number, number, number, number, number][] = 
   ['IMCB F-7/3', 33.72755, 73.05915, 210, 75, 185],
   ['Pakistan Monument', 33.69341, 73.06828, 230, 80, 200],
   ['Constitution Avenue', 33.7295, 73.0965, 1100, 330, 185],
+  ['Parliament House', 33.73015, 73.09698, 210, 60, 225],
+  ['Presidency', 33.73204, 73.09828, 260, 70, 225],
+  ['Supreme Court', 33.72778, 73.09802, 190, 60, 225],
   ['Saidpur Village', 33.7425, 73.0675, 600, 200, 170],
   ['COMSATS University', 33.64955, 73.15505, 300, 95, 325],
   ['Rawal Lake', 33.7015, 73.1255, 3200, 900, 200],
 ]
 
-const NAMES: Record<Way, string> = { walk: 'Walk', drive: 'Drive', glide: 'Paraglide', drone: 'Drone', taxi: 'Drive a taxi', ride: 'Take a taxi', metro: 'Metro Bus', fly: 'Fly an F-16' }
+const NAMES: Record<Way, string> = { walk: 'Walk', drive: 'Drive', glide: 'Paraglide', drone: 'Drone', taxi: 'Drive a taxi', ride: 'Take a taxi', metro: 'Metro Bus', fly: 'Fly an F-16', motorbike: 'Motorbike' }
 const HELP: Record<Way, string> = {
   walk: 'Arrows to walk · WASD orbit · Shift run · Space jump · F talk · Click to look with the mouse',
   drive: 'Arrows to go, brake and steer · WASD orbit · Space handbrake · F get out · R back to the road',
   taxi: 'Arrows to go, brake and steer · Stop beside your passenger · F get out · R back to the road',
+  motorbike: 'Arrows to go, brake and lean · WASD orbit · Space back brake · F get off · R back to the road',
   ride: 'Drag or WASD to look about · C change seat · F get out · G go somewhere else',
   metro: 'Drag or WASD to look about · C change seat · F get off · G choose a stop',
   glide: '← / → turn · ↑ faster · ↓ slower · WASD orbit · Space come down · Circle under the kites, or fly along the hills, to climb',
@@ -42,6 +46,9 @@ export const DEST_ICONS: Record<string, string> = {
   'The Centaurus': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M8 20V7c0-2 1.6-3.5 4-3.5S16 5 16 7v13"/><path d="M8 10h8M8 14h8"/><path d="M12 3.5V20"/></svg>',
   'IMCB F-7/3': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="M5 20v-9l7-4 7 4v9"/><path d="M10 20v-4h4v4"/><path d="M8 13.5h.01M16 13.5h.01M12 12h.01"/><path d="M12 7V3l3 1-3 1"/></svg>',
   'Pakistan Monument': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M12 19c-1.2-4.5-4.8-6.2-6.5-5.2C7 16.2 9.2 18.2 12 19Z"/><path d="M12 19c1.2-4.5 4.8-6.2 6.5-5.2C17 16.2 14.8 18.2 12 19Z"/><path d="M12 19c-2.2-5.8-1.4-10.2 0-12 1.4 1.8 2.2 6.2 0 12Z"/></svg>',
+  'Parliament House': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20h20"/><path d="M3 20v-5h18v5"/><path d="M5 15v-4h4M15 11h4v4"/><path d="M9 15V7h6v8"/><path d="M12 7V3l3 1-3 1"/><path d="M6 17.5h.01M10 17.5h.01M14 17.5h.01M18 17.5h.01"/></svg>',
+  'Presidency': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 21h20M3 21v-6h18v6"/><path d="M4 11h16M6 11v4M10 11v4M14 11v4M18 11v4"/><path d="M7 7h10M9 7v4M15 7v4"/><path d="M12 7V2l3 1-3 1"/></svg>',
+  'Supreme Court': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M8 20h8"/><path d="M5 7h14"/><path d="M5 7 2.5 13h5L5 7Z"/><path d="M19 7l-2.5 6h5L19 7Z"/></svg>',
   'Constitution Avenue': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="M5 20V9h14v11"/><path d="M8 20v-7h3v7M13 20v-7h3v7"/><path d="M5 9 12 5l7 4"/></svg>',
   'Saidpur Village': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="m4 20 4.5-7 3.2 4.2L15 12l5 8"/><path d="M7 20v-3.5h2.6V20"/><path d="M14.2 20v-3h2.4v3"/></svg>',
   'COMSATS University': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="M4 20v-8h4M20 20v-8h-4"/><path d="M8 20V6h8v14"/><circle cx="12" cy="9.5" r="1.6"/><path d="M10.5 20v-4.5h3V20"/></svg>',
@@ -52,6 +59,7 @@ export const MODE_ICONS: Record<Way, string> = {
   taxi: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16v-3.4L17.8 9.6H6.2L4 13.6V17Z"/><path d="M9.5 9.6V6.4h5v3.2"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/><path d="M7 13.2h10"/></svg>',
   ride: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="5" r="2"/><path d="M6.5 21v-6l-2-2V9.5h3l4 2.5"/><path d="M13.5 21v-5.5l2-3.5H20"/><path d="M13.5 17.5H21"/></svg>',
   metro: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17.5V6.5C4 5.4 4.9 4.5 6 4.5h12c1.1 0 2 .9 2 2v11H4Z"/><path d="M4 12.5h16M12 4.5v8"/><circle cx="8" cy="18" r="1.6"/><circle cx="16" cy="18" r="1.6"/></svg>',
+  motorbike: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="16.5" r="3.3"/><circle cx="18.5" cy="16.5" r="3.3"/><path d="M5.5 16.5 8.4 11.6H14l1.6-2L18.5 16.5"/><path d="M8.4 11.6 11 16.5h3.4L14 11.6"/><path d="M4.6 11h4.6M13.2 7h2.6l-.2 2.6"/></svg>',
   walk: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="5" r="2"/><path d="M8 21l2.2-6.2L8 12.5 10.5 9H14l2 3.5 3 1.5"/><path d="m10.2 14.8 3.3 1.4L16 21"/></svg>',
   drive: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16h16v-3.2L17.5 9H6.5L4 12.8V16Z"/><path d="M7 16v2M17 16v2"/><circle cx="7.5" cy="16" r="1.4"/><circle cx="16.5" cy="16" r="1.4"/><path d="M7 12.2h10"/></svg>',
   glide: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.5c4-5.2 15-5.2 19 0"/><path d="M4.5 10 12 14.2 19.5 10"/><circle cx="12" cy="16.6" r="1.5"/><path d="M12 18.1V21"/></svg>',

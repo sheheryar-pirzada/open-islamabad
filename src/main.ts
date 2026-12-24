@@ -22,6 +22,10 @@ import { Hud, setStatus } from './hud.ts'
 import { store } from './store.ts'
 import { Input } from './input.ts'
 import { Jobs } from './jobs.ts'
+import { Cabinet } from './cabinet.ts'
+import { Court } from './court.ts'
+import { Fountain } from './fountain.ts'
+import { Footbridge } from './footbridge.ts'
 import { keptClear } from './keepout.ts'
 import { blow, loadKit } from './kit.ts'
 import { Line } from './line.ts'
@@ -32,6 +36,8 @@ import { Mosque } from './mosque.ts'
 import { Pace } from './pace.ts'
 import { Picture } from './picture.ts'
 import { Pedestrians, type Vehicle } from './pedestrians.ts'
+import { Parliament } from './parliament.ts'
+import { Presidency } from './presidency.ts'
 import { Physics } from './physics.ts'
 import { Planting } from './planting.ts'
 import { Player } from './player.ts'
@@ -77,10 +83,12 @@ async function start() {
   const light = new Light()
   const red = loadRoute()
   const [physics, kit, mosque, monument, centaurus, stations, school, campus, jet] = await Promise.all([
-    Physics.create(world, city), loadKit(), Mosque.load(world, anisotropy), Monument.load(world, anisotropy), Centaurus.load(world, anisotropy),
+    Physics.create(world, city), loadKit(world.info), Mosque.load(world, anisotropy), Monument.load(world, anisotropy), Centaurus.load(world, anisotropy),
     MetroStation.load(world, anisotropy, red), School.load(world, anisotropy), Campus.load(world, anisotropy), loadShapes('jet')])
-  const modelled = [mosque, monument, centaurus, ...stations, school, campus]
-  const planted = [...school.trees, ...campus.trees]
+  const parliament = new Parliament(anisotropy)
+  const presidency = new Presidency(anisotropy)
+  const modelled = [mosque, monument, centaurus, ...stations, school, campus, new Court(anisotropy), parliament, presidency, new Cabinet(anisotropy), ...Fountain.all(anisotropy)]
+  const planted = [...school.trees, ...campus.trees, ...parliament.trees, ...presidency.trees]
   const landmarks = new THREE.Group().add(...modelled.map(({ group }) => group))
   const grounds: Grounds = {
     contains: (x, z) => modelled.some((it) => it.contains(x, z)),
@@ -88,15 +96,17 @@ async function start() {
     shoeless: (feet) => modelled.some((it) => it.shoeless(feet)),
   }
   const buses = await Buses.load(world, physics, stations, await red)
-  const plots = modelled.map((it) => it.plot)
+  const footbridges = Footbridge.all(world)
+  const plots = [...modelled, ...footbridges].map((it) => it.plot)
   crew?.tell({ type: 'grounds', plots, lanes: buses.lanes, planted })
   const planting = new Planting(world, city, keptClear(world, plots, buses.lanes), planted)
-  const dressing = new Dressing(world, city, kit.shapes, kit.material, kit.lamp, planting, crew)
+  const dressing = new Dressing(world, city, kit, planting, crew)
   physics.dressing = detail.dressing = dressing
   const grass = new Grass(world)
-  const tunnels = new THREE.Group().add(...world.underpasses.map((underpass) => makeTunnel(world, city, underpass)), ...world.flyovers.map((flyover) => makeDeck(world, flyover)))
+  const tunnels = new THREE.Group().add(...world.underpasses.map((underpass) => makeTunnel(world, city, underpass)), ...world.flyovers.map((flyover) => makeDeck(world, flyover)),
+    ...footbridges.map((it) => it.group))
   for (const model of [...landmarks.children, ...tunnels.children]) physics.addModel(model)
-  for (const { steps } of modelled) physics.addBarrier(steps.centre, steps.half, steps.angle)
+  for (const { centre, half, angle } of [...modelled.map((it) => it.steps), ...footbridges.flatMap((it) => it.stops)]) physics.addBarrier(centre, half, angle)
   const traffic = await Traffic.create(world, city, physics, (x, z) => !grounds.contains(x, z))
   const people = await Pedestrians.load(world, city, physics, dressing, grounds, { mosque, monument, centaurus, stations, campus })
   const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds, traffic.shapes, jet)
@@ -296,10 +306,10 @@ async function start() {
     air.update(dt, camera.position, !under, land)
     lights.begin(air.dim)
     if (player.mode === 'drive') {
-      const { group, make: { ride, kind } } = player.car.model
-      group.updateMatrix()
-      chassis.makeTranslation(0, -ride, 0).premultiply(group.matrix)
-      lights.add(chassis, kind.head, chassis, kind.tail, camera.position)
+      const { model } = player.car
+      const { kind } = model.make
+      model.stand(chassis)
+      lights.add(chassis, kind.head, chassis, kind.tail, camera.position, player.riding ? player.cars.bike.model.lean : 0)
       lights.drive(chassis, kind.head)
     } else if (player.taxi) lights.drive(traffic.standing(player.taxi, chassis), player.taxi.kind.head)
     if (ready) {

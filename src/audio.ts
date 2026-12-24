@@ -18,6 +18,8 @@ export interface Hear {
   footing?: () => Footing
   /** How many trees are about, from 0 to 1. */
   leaves: number
+  /** On a motorbike, in the open: how hard its engine works, from 0 to 1. */
+  bike?: { effort: number }
   /** The engine of the jet, from 0 to 1, whether they are in the seat, and how many metres off it is. */
   jet?: { power: number; burner: number; inside: boolean; away: number }
 }
@@ -41,6 +43,10 @@ const [LOOP, SPARE] = [24, 0.25]
 const QUICKEST = 0.18 // seconds between steps, at least
 /** Metres a second at which the gears change. */
 const GEARS = [0, 5, 10, 16, 24, 40]
+
+/** The same for the four of a motorbike, and how many times a second its one cylinder fires: standing, changing gear and flat out. */
+const SHIFTS = [0, 5.5, 10, 15.5, 23.5]
+const BEATS = [12.5, 27, 60]
 
 /** The pads, lowest note first: D, B minor, G and A, all sharing notes with the next. */
 const CHORDS: number[][] = [
@@ -122,6 +128,9 @@ interface Bed {
 /** A roar low down, a hiss above it, and the whine of the fan. */
 interface Turbine { roar: Bed; hiss: Bed; whine: GainNode; notes: [OscillatorNode, number][] }
 
+/** One cylinder: a beat with all its overtones, which the exhaust and the engine ring to. */
+interface Single extends Bed { beat: OscillatorNode }
+
 interface Engine extends Bed {
   /** Each with how many times the speed of the engine it turns. */
   parts: [OscillatorNode, number][]
@@ -136,6 +145,8 @@ export class Soundscape {
   private wind: Bed | null = null
   private road: Bed | null = null
   private engine: Engine | null = null
+  private single: Single | null = null
+  private shift = 1
   private turbine: Turbine | null = null
   private pink: AudioBuffer | null = null
   /** Recordings, which come a little after the rest. */
@@ -214,6 +225,7 @@ export class Soundscape {
     this.wind = this.bed(ctx, pink, master, 300)
     this.road = this.bed(ctx, pink, master, 180)
     this.engine = this.motor(ctx, master)
+    this.single = this.thumper(ctx, master)
     this.turbine = this.jet(ctx, pink, master)
     this.music = this.score(ctx, master)
     this.nextChord = ctx.currentTime + 0.4
@@ -244,7 +256,8 @@ export class Soundscape {
     if (!ctx || !wind || !road || !engine || !music) return
     const now = ctx.currentTime
     const flying = hear.mode === 'glide' || hear.mode === 'drone' || hear.mode === 'fly'
-    const driving = hear.mode === 'drive' || hear.mode === 'ride'
+    const { bike } = hear
+    const driving = (hear.mode === 'drive' || hear.mode === 'ride') && !bike // behind glass, that is
     const walking = hear.mode === 'walk'
     const pace = hear.speed
 
@@ -253,12 +266,12 @@ export class Soundscape {
       this.gust = between(0.65, 1.15)
       this.nextGust = now + between(2, 5)
     }
-    const air = flying ? clamp(0.1 + pace / 110 + hear.altitude / 5000, 0.1, 0.34) : driving ? clamp(pace / 300, 0, 0.06) : clamp((breeze - 2) / 80, 0, 0.1)
+    const air = flying ? clamp(0.1 + pace / 110 + hear.altitude / 5000, 0.1, 0.34) : driving ? clamp(pace / 300, 0, 0.06) : bike ? clamp(0.02 + pace / 120, 0.02, 0.2) : clamp((breeze - 2) / 80, 0, 0.1)
     fade(wind.gain.gain, air * this.gust, now, 2.4)
     fade(wind.filter.frequency, (flying ? clamp(240 + pace * 9, 240, 620) : 260) * (0.8 + 0.2 * this.gust), now, 2.4)
 
     // What is around them fades with height, and is shut out by the windows of a car.
-    const near = flying ? clamp(1 - hear.altitude / 220, 0, 1) * 0.6 : driving ? 0 : 1
+    const near = flying ? clamp(1 - hear.altitude / 220, 0, 1) * 0.6 : driving ? 0 : bike ? 1 - 0.6 * clamp(pace / 12, 0, 1) : 1
     const dark = hour > 12 ? clamp((hour - 18.3) / 1.4, 0, 1) : clamp((6 - hour) / 1.2, 0, 1)
     if (this.trees) fade(this.trees.gain.gain, near * (0.08 + 0.34 * hear.leaves) * clamp(0.75 + breeze / 14, 0.75, 1.3) * (1 - 0.4 * dark), now, 2)
     if (this.night) fade(this.night.gain.gain, near * dark * (1 - rain) * (0.05 + 0.13 * hear.leaves), now, 2.5)
@@ -268,7 +281,7 @@ export class Soundscape {
     }
 
     const wheels = driving ? Math.min(pace, 60) : 0
-    fade(road.gain.gain, driving ? clamp(0.05 + wheels / 130, 0.05, 0.22) : walking ? 0.035 : 0.012, now, 0.7)
+    fade(road.gain.gain, driving ? clamp(0.05 + wheels / 130, 0.05, 0.22) : walking ? 0.035 : bike ? clamp(0.02 + pace / 260, 0.02, 0.1) : 0.012, now, 0.7)
     fade(road.filter.frequency, driving ? 150 + wheels * 7 : 170, now, 0.8)
 
     let gear = 1
@@ -279,9 +292,10 @@ export class Soundscape {
     fade(engine.filter.frequency, 210 + wheels * 5, now, 0.5)
     for (const [part, times] of engine.parts) fade(part.frequency, turning * times, now, 0.55)
 
+    if (this.single) this.thump(this.single, bike, pace, now)
     if (this.turbine) this.spin(this.turbine, hear, now)
 
-    fade(music.gain, hear.jet ? 0.08 : flying ? 0.17 : driving ? 0.14 : 0.15, now, 1.5)
+    fade(music.gain, hear.jet ? 0.08 : flying ? 0.17 : driving || bike ? 0.14 : 0.15, now, 1.5)
     if (now >= this.nextChord) this.shiftChord(now)
     if (now >= this.nextNote) this.melody(now)
 
@@ -301,6 +315,20 @@ export class Soundscape {
       // Faster feet are only a little louder, and quicker to leave the ground.
       this.foot(hear.footing(), hear.tread, (0.36 + 0.022 * Math.min(pace, 7)) * soft, (0.97 + 0.012 * pace) * dull)
     }
+  }
+
+  /** Up through the gears as it gathers pace, and down again a little later, so as not to hunt between two. */
+  private thump({ gain: level, filter: tone, beat }: Single, bike: Hear['bike'], pace: number, now: number) {
+    fade(level.gain, bike ? 0.05 + 0.045 * bike.effort + Math.min(pace, 24) / 1100 : 0, now, bike ? 0.18 : 0.4)
+    if (!bike) return
+    if (this.shift < SHIFTS.length - 1 && pace > SHIFTS[this.shift]) this.shift++
+    else if (this.shift > 1 && pace < SHIFTS[this.shift - 1] * 0.8) this.shift--
+    const [idle, , most] = BEATS
+    const turning = most * (pace / SHIFTS[this.shift])
+    // Pulling away, the clutch slips.
+    const slip = this.shift === 1 ? idle + (BEATS[1] - idle) * bike.effort : 0
+    fade(beat.frequency, clamp(Math.max(turning, slip), idle, most * 1.05), now, 0.22)
+    fade(tone.frequency, 1300 + 1900 * bike.effort + 30 * pace, now, 0.2)
   }
 
   private spin({ roar, hiss, whine, notes }: Turbine, { jet, speed }: Hear, now: number) {
@@ -392,6 +420,26 @@ export class Soundscape {
       return [osc, times]
     })
     return { gain: level, filter: tone, parts }
+  }
+
+  private thumper(ctx: AudioContext, dest: AudioNode): Single {
+    const beat = ctx.createOscillator()
+    // Every overtone of a sharp knock, each starting at its own time so that it is a bark and not a click.
+    const count = 90
+    const [real, imag] = [new Float32Array(count), new Float32Array(count)]
+    for (let n = 1; n < count; n++) {
+      const [size, phase] = [1 / n ** 0.35, 0.035 * n * n]
+      real[n] = size * Math.cos(phase)
+      imag[n] = size * Math.sin(phase)
+    }
+    beat.setPeriodicWave(ctx.createPeriodicWave(real, imag))
+    beat.frequency.value = BEATS[0]
+    const tone = filter(ctx, 'lowpass', 900, 0.5)
+    const level = gain(ctx, 0)
+    for (const [freq, q, loud] of [[105, 1.1, 1.7], [310, 1.5, 1.9], [900, 1.3, 2.4], [2100, 1.2, 1.2]]) beat.connect(filter(ctx, 'bandpass', freq, q)).connect(gain(ctx, loud)).connect(tone)
+    tone.connect(level).connect(dest)
+    beat.start()
+    return { gain: level, filter: tone, beat }
   }
 
   private jet(ctx: AudioContext, pink: AudioBuffer, dest: AudioNode): Turbine {

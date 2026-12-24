@@ -11,10 +11,12 @@ import type { World } from './world.ts'
 /**
  * Surfaces as colours on the plan: red is how thick the grass is, green paving, blue asphalt,
  * white the lines painted on asphalt, magenta water, cyan gravel, and black bare soil.
+ * The amber lines along the edges of main roads are a white with less green in it, so that
+ * they blend into the asphalt beside them without looking like anything else on the way.
  * Gravel next to grass needs a little soil between, as red and cyan blend to look like a marking.
  */
 export const SURFACE = {
-  soil: '#000', paving: '#0f0', asphalt: '#00f', marking: '#fff', water: '#f0f', gravel: '#0ff',
+  soil: '#000', paving: '#0f0', asphalt: '#00f', marking: '#fff', edge: '#f9f', water: '#f0f', gravel: '#0ff',
   grass: (thickness: number) => `rgb(${Math.round(thickness * 255)},0,0)`,
 }
 /** Thickness of grass where the map says nothing. */
@@ -27,7 +29,10 @@ const LUSH = '#697f49'
 const DRY = '#8b8b60'
 const SOIL = '#9c9176'
 const PAVING = '#a29c91'
-const ASPHALT = '#54575a'
+/** Sun-bleached and a little brown, going by dashcam pictures of Srinagar Highway and 7th Avenue. */
+export const ASPHALT = '#726e65'
+/** The paint along the edges of main roads. */
+export const AMBER = '#dd9a35'
 const WATER = '#5d7f8e'
 const GRAVEL = '#9a8d74'
 /** The same surfaces for the picture used further away. */
@@ -152,7 +157,10 @@ export const SURFACE_PARS = /* glsl */`${SHARED}
     vec2 across = fwidth( at );
     float pixel = max( across.x, across.y ), zoom = pixel / detailTexel;
     float marking = min( plan.r, min( plan.g, plan.b ) );
-    float water = min( plan.r, plan.b ) - marking, gravel = min( plan.g, plan.b ) - marking;
+    // Red and blue without green are water, but the amber lines have some green.
+    float excess = min( plan.r, plan.b ) - marking, water = max( excess - 0.7 * marking, 0.0 );
+    float amber = excess - water, painted = marking + amber;
+    float gravel = min( plan.g, plan.b ) - marking;
     float road = plan.b - water - gravel, paved = plan.g - marking - gravel;
     float loose = max( 1.0 - road - paved - water - gravel, 0.02 );
     float thick = thickness( clamp( ( plan.r - marking - water ) / loose, 0.0, 1.0 ), natural );
@@ -194,7 +202,8 @@ export const SURFACE_PARS = /* glsl */`${SHARED}
     float slope = max( length( vec2( dFdx( clumps.r ), dFdy( clumps.r ) ) ) / pixel, 0.02 );
     float crack = 1.0 - smoothstep( 0.004, 0.014 + pixel, abs( clumps.r - 0.5 ) / slope );
     asphalt *= 1.0 - 0.3 * crack * smoothstep( 0.55, 0.7, patches ) * ( 1.0 - smoothstep( 0.02, 0.08, pixel ) );
-    asphalt = mix( asphalt, vec3( 0.55, 0.54, 0.5 ), cut( marking, 0.5, zoom ) * ( 0.55 + 0.5 * close.g ) );
+    vec3 paint = mix( vec3( 0.55, 0.54, 0.5 ), ${vec3(AMBER)}, smoothstep( 0.1, 0.3, amber / max( painted, 0.01 ) ) );
+    asphalt = mix( asphalt, paint, cut( painted, 0.5, zoom ) * ( 0.55 + 0.5 * close.g ) );
     float driven = cut( road, 0.5, zoom );
     c = mix( c, asphalt, driven );
     relief = mix( relief, 0.006 * close.g, driven ) * fine;

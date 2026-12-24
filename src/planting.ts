@@ -4,10 +4,13 @@
  * The same place always comes out the same. This is slow, so a worker does nearly all of it.
  */
 import * as THREE from 'three'
+import { beside, CONSTITUTION, SEVENTH, VIEW } from './avenues.ts'
 import { baysOf, floorHeight, floorsOf, FLATS, HOUSE, OFFICE, SHOPS } from './facade.ts'
 import { kerbed, SURFACE, type Patch } from './ground.ts'
 import { pack, PARAPET, Places, type Block, type Packed, type Planted, type Plot, type Solid } from './planted.ts'
-import { CELL, type Parcel, type Survey } from './survey.ts'
+import { sectorAt } from './sectors.ts'
+import { boardColour, BOARD, PLATE, PLATES, sectorNames } from './signs.ts'
+import { BUSWAY, CELL, type Parcel, type Survey } from './survey.ts'
 import { timed } from './timing.ts'
 import type { World } from './world.ts'
 
@@ -17,7 +20,7 @@ const MARGIN = 10 // pixels round the plan
 
 export const PLANTS = ['shade', 'eucalyptus', 'pine', 'palm', 'shrub', 'thicket']
 export const [SHADE, EUCALYPTUS, PINE, PALM, SHRUB, THICKET] = [0, 1, 2, 3, 4, 5]
-export const PARTS = ['tank', 'cooler', 'dish', 'solar', 'stairhead', 'balcony', 'porch', 'gate', 'wall', 'lamp', 'kerb', 'edging', 'parapet']
+export const PARTS = ['tank', 'cooler', 'dish', 'solar', 'stairhead', 'balcony', 'porch', 'gate', 'wall', 'lamp', 'kerb', 'edging', 'parapet', 'twin', 'board', 'post', 'curved', 'plate', 'stake', 'stone']
 
 const GRID = 7 // metres between places a plant might grow
 /** Chance of a plant at each of those, for each kind of area on the map. */
@@ -31,10 +34,22 @@ const TRUNKS = [0.3, 0.25, 0.3, 0.28, 0, 0]
 const TANKS = ['#2f64a8', '#3a72b8', '#e6e6e0', '#24282b', '#2f7d5b'].map((c) => new THREE.Color(c))
 const GATES = ['#6d757d', '#9a6f52', '#4f8272', '#a9adae', '#b8955a', '#f4f0e6'].map((c) => new THREE.Color(c))
 const WHITE = new THREE.Color('#ffffff')
-const YELLOW = new THREE.Color('#d9b04c')
+const YELLOW = new THREE.Color('#eeaa44')
 const KERB = 2 // metres in each piece
+const TWIN_EVERY = 34 // metres between lamps along a median
+const BEFORE_EXIT = 45 // metres from a board to the exit it is for
+const BOARDS_APART = 400 // metres, at least
+/** What stands beside main roads on low posts. `apart` is metres between two of the same, at least, and `size` is
+ * how many times larger than usual. */
+const SIGNS = { limit: { apart: 700, size: 1 }, merge: { apart: 60, size: 1.7 }, yield: { apart: 30, size: 1 }, parking: { apart: 600, size: 1 } }
+const SPACED = 25 // metres between any two signs
 const PARAPET_EVERY = 2.9 // metres, which leaves gaps for people but not for cars
 const DROP = 1.2 // metres of fall beyond a hill road that call for a parapet
+
+/** Where the post of a board stands, and which board it is. */
+interface Board { x: number; z: number; turn: number; index: number }
+/** The same for a plate, which is one of those in signs.ts. */
+interface Sign { x: number; z: number; turn: number; name: string; size: number }
 
 /** A cell while it is being worked out. */
 interface Growing extends Omit<Plot, 'solids'> { solids: Solid[] }
@@ -44,6 +59,9 @@ export class Planting {
   private survey: Survey
   private avoid: (x: number, z: number) => boolean
   private planted: Planted[]
+  private names: string[]
+  private boarded = new Map<number, Board[]>() // on each tile
+  private signed = new Map<number, Sign[]>()
   private plan: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 
   constructor(world: World, survey: Survey, avoid: (x: number, z: number) => boolean, planted: Planted[]) {
@@ -51,6 +69,7 @@ export class Planting {
     this.survey = survey
     this.avoid = avoid
     this.planted = planted
+    this.names = sectorNames(world.info)
     const pixels = (BLOCK * CELL) / METRES + MARGIN * 2
     const canvas = typeof OffscreenCanvas === 'undefined'
       ? Object.assign(document.createElement('canvas'), { width: pixels, height: pixels }) : new OffscreenCanvas(pixels, pixels)
@@ -140,6 +159,7 @@ export class Planting {
     const grow = (kind: number, x: number, z: number, scale: number, known = false) => {
       const plot = plotAt(x, z)
       if (!plot || (!known && this.avoid(x, z)) || world.underpasses.some((it) => it.within(x, z, 2))) return
+      if (!known && kind !== SHRUB && VIEW.some((course) => beside(course, x, z))) return
       const s = scale * (0.75 + next() * 0.5)
       const warmth = next()
       shade.setRGB(0.95 + 0.4 * warmth, 1.02 + 0.25 * next(), 0.9 + 0.2 * (1 - warmth))
@@ -182,6 +202,8 @@ export class Planting {
     const drives = plots.flatMap((plot) => plot.patches).filter((patch) => patch.surface === SURFACE.paving)
     this.kerbs(tile, plotAt, read, drives)
     this.parapets(tile, plotAt, read, drives)
+    this.medians(tile, plotAt, chances(left * 31 + top * 17 + 3))
+    this.boards(tile, plotAt)
     return plots
   }
 
@@ -219,10 +241,12 @@ export class Planting {
           for (const side of [1, -1]) {
             const off = side * (width / 2 + (line.raised ? 0.45 : 1)) // on a flyover, in its wall
             const [x, z] = [ax + ux * light + uz * off, az + uz * light - ux * off]
+            // What is on the right may be the median, which has lamps of its own.
+            if (side < 0 && !line.raised && this.survey.median(ax + ux * light, az + uz * light, ux, uz, width)) continue
             if (!line.raised && (read(x, z).built || this.avoid(x, z) || this.onRoad(x, z))) continue
             const plot = plotAt(x, z)
             if (!plot) break
-            plot.parts[9].add(x, this.world.ground(x, z), z, Math.atan2(-uz * side, ux * side), 1, 1, 1, WHITE)
+            plot.parts[PARTS.indexOf(beside(SEVENTH, x, z) ? 'curved' : 'lamp')].add(x, this.world.ground(x, z), z, Math.atan2(-uz * side, ux * side), 1, 1, 1, WHITE)
             plot.solids.push({ x, z, w: 0.12, d: 0, angle: 0, base: this.world.ground(x, z) - 0.3, height: 5 })
             break
           }
@@ -230,6 +254,192 @@ export class Planting {
         light -= length
       }
     }
+  }
+
+  /** Lamps and shrubs between the two carriageways of a main road. */
+  private medians(tile: Parcel, plotAt: (x: number, z: number) => Growing | null, next: () => number) {
+    const { world, survey } = this
+    const ground = (x: number, z: number) => world.ground(x, z)
+    for (const line of tile.data!.lines) {
+      const { kind, width, points: p } = line
+      if (kind > 1 || width < 6 || width === BUSWAY || line.under || line.raised || tile.hilly(line)) continue
+      let [lamp, shrub] = [TWIN_EVERY / 2, 2]
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        const [ax, az] = [tile.x + p[i] / 10, tile.z + p[i + 1] / 10]
+        const [dx, dz] = [(p[i + 2] - p[i]) / 10, (p[i + 3] - p[i + 1]) / 10]
+        const length = Math.hypot(dx, dz)
+        if (!length) continue
+        const [ux, uz] = [dx / length, dz / length]
+        // Each strip is seen from the roads on both sides of it, so only one of them plants it.
+        const mine = ux > 0 || (ux === 0 && uz > 0)
+        /** The middle of the strip beside a place on this road, if it can hold something. */
+        const middle = (along: number, least: number): [number, number] | null => {
+          const [x, z] = [ax + ux * along, az + uz * along]
+          if (!plotAt(x, z)) return null
+          const strip = survey.median(x, z, ux, uz, width)
+          if (!strip || strip.wide < least) return null
+          const [mx, mz] = [x - uz * strip.off, z + ux * strip.off]
+          return survey.carriageway(mx, mz) || this.avoid(mx, mz) || world.underpasses.some((it) => it.within(mx, mz, 2)) ? null : [mx, mz]
+        }
+        for (; lamp < length; lamp += TWIN_EVERY) {
+          const at = mine && middle(lamp, 0.5)
+          const plot = at && plotAt(...at)
+          if (!at || !plot) continue
+          const [x, z] = at
+          plot.parts[PARTS.indexOf('twin')].add(x, ground(x, z), z, Math.atan2(-uz, ux), 1.1, 1.3, 1.1, WHITE)
+          plot.solids.push({ x, z, w: 0.14, d: 0, angle: 0, base: ground(x, z) - 0.3, height: 6 })
+        }
+        lamp -= length
+        for (; shrub < length; shrub += 2.4) {
+          const [roll, size, turn, tone] = [next(), next(), next(), next()]
+          const at = mine && roll < 0.75 && middle(shrub, 1.4)
+          const plot = at && plotAt(...at)
+          if (!at || !plot) continue
+          const s = 0.3 + 0.22 * size
+          plot.plants[SHRUB].add(at[0], ground(...at) - 0.05, at[1], turn * 6.283, s, s, s, new THREE.Color(1 + 0.3 * tone, 1.1, 0.95))
+        }
+        shrub -= length
+      }
+    }
+  }
+
+  /** Boards that name the sectors off the main roads, and the smaller signs. */
+  private boards(tile: Parcel, plotAt: (x: number, z: number) => Growing | null) {
+    let all = this.boarded.get(tile.index)
+    if (!all) this.boarded.set(tile.index, all = this.exits(tile))
+    let signs = this.signed.get(tile.index)
+    if (!signs) this.signed.set(tile.index, signs = this.signs(tile, all))
+    for (const { x, z, turn, name, size } of signs) {
+      const plot = plotAt(x, z)
+      if (!plot) continue
+      const y = this.world.ground(x, z)
+      plot.parts[PARTS.indexOf('plate')].add(x, y + PLATE.low, z, turn, size, size, 1, boardColour(PLATES.indexOf(name)))
+      // Large ones have a post towards each side.
+      for (const across of size > 1.3 ? [-0.35, 0.35] : [0]) {
+        plot.parts[PARTS.indexOf('stake')].add(x + Math.cos(turn) * across, y, z - Math.sin(turn) * across, turn, 1, 1, 1, WHITE)
+      }
+      plot.solids.push({ x, z, w: 0.05, d: 0, angle: 0, base: y - 0.3, height: 3 })
+    }
+    for (const { x, z, turn, index } of all) {
+      const plot = plotAt(x, z)
+      if (!plot) continue
+      const y = this.world.ground(x, z)
+      plot.parts[PARTS.indexOf('board')].add(x, y, z, turn, 1, 1, 1, boardColour(index))
+      plot.parts[PARTS.indexOf('post')].add(x, y, z, turn, 1, 1, 1, WHITE)
+      plot.solids.push({ x, z, w: 0.17, d: 0, angle: 0, base: y - 0.3, height: 6 })
+    }
+  }
+
+  /** Where on a tile a board is wanted: a little before each exit on the left of a main road into a sector. */
+  private exits(tile: Parcel): Board[] {
+    const { survey, world } = this
+    const found: Board[] = []
+    const half = survey.tileSize / 2
+    for (const line of tile.data!.lines) {
+      const { kind, width, points: p } = line
+      if (kind > 1 || width < 6 || width === BUSWAY || line.under || line.raised || tile.hilly(line)) continue
+      let along = 0
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        const [ax, az] = [tile.x + p[i] / 10, tile.z + p[i + 1] / 10]
+        const [dx, dz] = [(p[i + 2] - p[i]) / 10, (p[i + 3] - p[i + 1]) / 10]
+        const length = Math.hypot(dx, dz)
+        if (!length) continue
+        const [ux, uz] = [dx / length, dz / length]
+        for (; along < length; along += 6) {
+          const [x, z] = [ax + ux * along, az + uz * along]
+          const off = width / 2 + BOARD.foot + 1.2
+          const [bx, bz] = [x + uz * off, z - ux * off]
+          if (Math.abs(bx - tile.x) > half || Math.abs(bz - tile.z) > half) continue
+          const turn = Math.atan2(-ux, -uz) // facing those coming, and hung over the edge of the road
+          if (found.some((it) => Math.hypot(it.x - bx, it.z - bz) < BOARDS_APART && Math.cos(it.turn - turn) > 0.5)) continue
+          const [ex, ez] = [x + ux * BEFORE_EXIT, z + uz * BEFORE_EXIT]
+          if (!this.leaves(ex, ez, ux, uz) || !survey.median(x, z, ux, uz, width)) continue
+          const name = sectorAt(world.info.sectors, ex + uz * 160, ez - ux * 160).split('/')[0].replace(' ', '-')
+          const index = this.names.indexOf(name)
+          if (index < 0 || this.avoid(bx, bz) || this.onRoad(bx, bz) || survey.built(bx, bz, 1)) continue
+          found.push({ x: bx, z: bz, turn, index })
+        }
+        along -= length
+      }
+    }
+    return found
+  }
+
+  /** Where on a tile the smaller signs go, clear of the boards: limits and no parking now and then, and both roads warned
+   * wherever a slip road joins. */
+  private signs(tile: Parcel, boards: Board[]): Sign[] {
+    const { survey } = this
+    const found: Sign[] = []
+    const half = survey.tileSize / 2
+    /** Put one on the left of a road, `ux` and `uz` being the way it runs, unless there is no room. */
+    const put = (kind: keyof typeof SIGNS, name: string, x: number, z: number, ux: number, uz: number, width: number) => {
+      const { apart, size } = SIGNS[kind]
+      const off = width / 2 + 0.7 + (PLATE.side * size) / 2
+      const [sx, sz] = [x + uz * off, z - ux * off]
+      if (Math.abs(sx - tile.x) > half || Math.abs(sz - tile.z) > half) return
+      const turn = Math.atan2(-ux, -uz)
+      if (found.some((it) => {
+        const d = Math.hypot(it.x - sx, it.z - sz)
+        return d < (it.name === name && Math.cos(it.turn - turn) > 0.5 ? apart : kind === 'yield' ? 5 : SPACED)
+      })) return
+      if (boards.some((it) => Math.hypot(it.x - sx, it.z - sz) < SPACED)) return
+      if (this.avoid(sx, sz) || this.onRoad(sx, sz) || survey.built(sx, sz, 0.6)) return
+      found.push({ x: sx, z: sz, turn, name, size })
+    }
+    // Slip roads first, as where those join is fixed.
+    for (const joining of [true, false]) {
+      for (const line of tile.data!.lines) {
+        const { kind, width, points: p } = line
+        if (kind > 1 || width < 6 || width === BUSWAY || line.under || line.raised || tile.hilly(line)) continue
+        let along = 0
+        for (let i = 0; i + 3 < p.length; i += 2) {
+          const [ax, az] = [tile.x + p[i] / 10, tile.z + p[i + 1] / 10]
+          const [dx, dz] = [(p[i + 2] - p[i]) / 10, (p[i + 3] - p[i + 1]) / 10]
+          const length = Math.hypot(dx, dz)
+          if (!length) continue
+          const [ux, uz] = [dx / length, dz / length]
+          for (; along < length; along += 6) {
+            const [x, z] = [ax + ux * along, az + uz * along]
+            // Only a road with another beside it, running back, is sure to be one-way.
+            if (!survey.median(x, z, ux, uz, width)) continue
+            if (!joining) {
+              put('limit', kind === 0 ? '80' : '60', x, z, ux, uz, width)
+              put('parking', 'parking', x, z, ux, uz, width)
+              continue
+            }
+            const slip = this.joins(x, z, ux, uz)
+            if (!slip) continue
+            // Where the two are far enough apart to leave ground between them.
+            for (const back of [30, 42, 54]) put('merge', 'merge', x - ux * back, z - uz * back, ux, uz, width)
+            for (const back of [16, 24]) put('yield', 'yield', slip.x - slip.ux * back, slip.z - slip.uz * back, slip.ux, slip.uz, slip.width)
+          }
+          along -= length
+        }
+      }
+    }
+    return found
+  }
+
+  /** The slip road that comes in from the left at a place on a road, if one does: where it ends, and the way it runs. */
+  private joins(x: number, z: number, ux: number, uz: number): { x: number; z: number; ux: number; uz: number; width: number } | null {
+    for (const s of this.survey.segmentsNear(x, z)) {
+      if (s.kind > 2 || s.width < 5 || s.width === BUSWAY || s.under || s.raised || Math.hypot(s.bx - x, s.bz - z) > 4) continue
+      const long = Math.hypot(s.bx - s.ax, s.bz - s.az)
+      if (!long) continue
+      const [vx, vz] = [(s.bx - s.ax) / long, (s.bz - s.az) / long]
+      // It runs much the same way, and what is behind it is on the left.
+      if (vx * ux + vz * uz > 0.5 && vz * ux - vx * uz > 0.12) return { x: s.bx, z: s.bz, ux: vx, uz: vz, width: s.width }
+    }
+    return null
+  }
+
+  /** Whether a street starts at a place on a road and heads off to the left of it. */
+  private leaves(x: number, z: number, ux: number, uz: number): boolean {
+    return this.survey.segmentsNear(x, z).some((s) => {
+      if (s.kind > 2 || s.width < 5 || s.width === BUSWAY || s.under || s.raised) return false
+      return [[s.ax, s.az, s.bx, s.bz], [s.bx, s.bz, s.ax, s.az]].some(([px, pz, qx, qz]) =>
+        Math.hypot(px - x, pz - z) < 4 && ((qx - px) * uz - (qz - pz) * ux) / (Math.hypot(qx - px, qz - pz) || 1) > 0.3)
+    })
   }
 
   /** Whether the foot of a lamp would be on a road or path, or right at its edge. */
@@ -243,7 +453,6 @@ export class Planting {
     for (const line of tile.data!.lines) {
       const { kind, width, points: p } = line
       if (kind > 2 || line.under || line.raised || !kerbed(kind, width, tile.hilly(line))) continue
-      const places = PARTS.indexOf(kind < 2 ? 'kerb' : 'edging')
       for (const side of [-1, 1]) {
         const off = side * (width / 2 + 0.09)
         let from: [number, number] | null = null // where the next piece starts
@@ -267,8 +476,9 @@ export class Planting {
             if (!plot || read(x, z).built || this.avoid(x, z) || survey.carriageway(x, z) || crossed(drives, x, z)) continue
             const [ya, yb] = [world.ground(ax, az), world.ground(bx, bz)]
             if (Math.abs(yb - ya) > 1) continue // from an underpass to the bridge over it
-            plot.parts[places].add(x, (ya + yb) / 2, z, Math.atan2(az - bz, bx - ax), length / pieces, 1, 1,
-              kind === 0 ? YELLOW : WHITE, yb - ya)
+            const name = kind === 2 ? 'edging' : beside(CONSTITUTION, x, z) ? 'stone' : 'kerb'
+            plot.parts[PARTS.indexOf(name)].add(x, (ya + yb) / 2, z, Math.atan2(az - bz, bx - ax), length / pieces, 1, 1,
+              name === 'kerb' ? YELLOW : WHITE, yb - ya)
           }
           last = to
         }

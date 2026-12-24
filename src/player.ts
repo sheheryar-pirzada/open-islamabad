@@ -1,12 +1,13 @@
 /** The person exploring, the ways they get around, and the camera that follows. */
 import * as THREE from 'three'
 import type { Look } from './avatar.ts'
+import { BikeModel } from './bike.ts'
 import { Car } from './car.ts'
 import type { Drone, View } from './drone.ts'
 import { Glider } from './glider.ts'
 import { Jet, type Stunt } from './jet.ts'
 import { EYE } from './jet-model.ts'
-import { MAKES } from './models.ts'
+import { CarModel, MAKES } from './models.ts'
 import type { Input } from './input.ts'
 import type { Physics } from './physics.ts'
 import type { Grounds } from './scenery.ts'
@@ -19,9 +20,9 @@ import type { Hear } from './audio.ts'
 import { leafy, underfoot, type Footing } from './footing.ts'
 
 export type Mode = 'walk' | 'drive' | 'glide' | 'drone' | 'ride' | 'fly'
-/** What there is to choose from. Driving is in either car, and a ride is in someone else's taxi, or on the metro. */
-export type Way = Mode | 'taxi' | 'metro'
-export const WAYS: Record<string, Way> = { Digit1: 'walk', Digit2: 'drive', Digit3: 'glide', Digit4: 'drone', Digit5: 'taxi', Digit6: 'ride', Digit7: 'metro', Digit8: 'fly' }
+/** What there is to choose from. Driving is in either car or on the motorbike, and a ride is in someone else's taxi, or on the metro. */
+export type Way = Mode | 'taxi' | 'metro' | 'motorbike'
+export const WAYS: Record<string, Way> = { Digit1: 'walk', Digit2: 'drive', Digit3: 'glide', Digit4: 'drone', Digit5: 'taxi', Digit6: 'ride', Digit7: 'metro', Digit8: 'fly', Digit9: 'motorbike' }
 const ORBIT = [1.5, 0.9] // radians a second round and over, from the keyboard
 const REACH = 4 // how close to the car to get in
 /** Somewhere to look out from, and the way to look to begin with. `back` is for the back part of a bus. */
@@ -44,9 +45,9 @@ export class Player {
   mode: Mode = 'drone'
   group = new THREE.Group()
   walker: Walker
-  /** The car they are driving, or drove last: their own, or the taxi. */
+  /** The car they are driving, or drove last: their own, the taxi, or the motorbike, which counts as one. */
   car: Car
-  cars: { own: Car; cab: Car }
+  cars: { own: Car<CarModel>; cab: Car<CarModel>; bike: Car<BikeModel> }
   glider: Glider
   jet: Jet
   jetView: (typeof JET_VIEWS)[number] = 'chase'
@@ -107,12 +108,16 @@ export class Player {
     this.drone = drone
     this.grounds = grounds
     this.walker = new Walker(physics, world, city)
-    this.cars = { own: new Car(physics, world, city, shapes, MAKES.own), cab: new Car(physics, world, city, shapes, MAKES.cab) }
+    this.cars = {
+      own: new Car(physics, world, city, new CarModel(shapes, MAKES.own)),
+      cab: new Car(physics, world, city, new CarModel(shapes, MAKES.cab)),
+      bike: new Car(physics, world, city, new BikeModel(shapes)),
+    }
     this.car = this.cars.own
     this.glider = new Glider(physics, world, city)
     this.jet = new Jet(jet, world, physics)
     this.walker.person.group.visible = false
-    this.group.add(this.walker.person.group, this.cars.own.model.group, this.cars.cab.model.group, this.glider.wing.group, this.jet.model.group, this.jet.model.trails)
+    this.group.add(this.walker.person.group, ...Object.values(this.cars).map((car) => car.model.group), this.glider.wing.group, this.jet.model.group, this.jet.model.trails)
     input.onKey = (code) => {
       if (WAYS[code]) this.take(WAYS[code])
       else if (code === 'KeyF') this.act()
@@ -135,15 +140,21 @@ export class Player {
   /** What F does here, if anything. */
   get action(): string {
     if (this.bus) return this.metro?.open(this.bus) ? 'Get off' : this.metro?.asked(this.bus) ? '' : 'Get off at the next stop'
-    if (this.mode === 'drive' || this.mode === 'ride') return this.gettingOut ? '' : 'Get out'
+    if (this.mode === 'drive' || this.mode === 'ride') return this.gettingOut ? '' : this.riding ? 'Get off' : 'Get out'
     if (this.mode === 'fly') return 'Eject'
     if (this.mode !== 'walk') return ''
     if (this.chat?.busy) return 'Ask more'
-    return this.nearCar() ? 'Get in' : this.metro?.near() ? 'Get on the bus' : this.rank?.near() ? 'Get in the taxi' : this.chat?.near() ? 'Talk' : ''
+    const car = this.nearCar()
+    return car ? car === this.cars.bike ? 'Get on' : 'Get in' : this.metro?.near() ? 'Get on the bus' : this.rank?.near() ? 'Get in the taxi' : this.chat?.near() ? 'Talk' : ''
   }
 
   get way(): Way {
-    return this.bus ? 'metro' : this.mode === 'drive' && this.car === this.cars.cab ? 'taxi' : this.mode
+    return this.bus ? 'metro' : this.riding ? 'motorbike' : this.mode === 'drive' && this.car === this.cars.cab ? 'taxi' : this.mode
+  }
+
+  /** Whether they are on the motorbike. */
+  get riding(): boolean {
+    return this.mode === 'drive' && this.car === this.cars.bike
   }
 
   /** The way they face as they go, and how fast, in metres a second. */
@@ -204,11 +215,11 @@ export class Player {
       if (!this.taxi) this.rank?.hail()
       return
     }
-    if (way !== 'drive' && way !== 'taxi') {
+    if (way !== 'drive' && way !== 'taxi' && way !== 'motorbike') {
       this.go(way)
       return
     }
-    const car = way === 'taxi' ? this.cars.cab : this.cars.own
+    const car = this.cars[({ taxi: 'cab', motorbike: 'bike', drive: 'own' } as const)[way]]
     const was = this.car
     this.car = car
     if (this.mode !== 'drive' || car === was) {
@@ -296,7 +307,7 @@ export class Player {
     }
     if (this.mode === 'drive') {
       const speed = Math.abs(this.car.speed)
-      return { mode: 'drive', speed, altitude: this.altitude, grounded: true, moving: speed > 0.4, running: false, tread: 0, leaves: 0 }
+      return { mode: 'drive', speed, altitude: this.altitude, grounded: true, moving: speed > 0.4, running: false, tread: 0, leaves: this.riding ? this.leaves(dt) : 0, bike: this.riding ? { effort: this.car.effort } : undefined }
     }
     if (this.mode === 'ride') {
       const { speed } = this.carriage
@@ -383,7 +394,7 @@ export class Player {
     let yaw = heading
     let out: number | null = null
     if (mode === 'walk') {
-      if (from === 'drive') this.stepOut(this.car, 1.45)
+      if (from === 'drive') this.stepOut(this.car, this.car === this.cars.bike ? -0.8 : 1.45) // off a motorbike to the left, where its stand is
       else if (this.bus && this.metro) {
         const { at, yaw } = this.metro.platform(this.bus)
         this.walker.start(at, yaw)
@@ -480,8 +491,7 @@ export class Player {
   /** The closest of their cars, if near enough to get into. */
   private nearCar(): Car | null {
     const away = (car: Car) => (car.placed ? car.position.distanceTo(this.walker.position) : Infinity)
-    const { own, cab } = this.cars
-    const car = away(own) < away(cab) ? own : cab
+    const car = Object.values<Car>(this.cars).reduce((best, it) => (away(it) < away(best) ? it : best))
     return away(car) < REACH ? car : null
   }
 
@@ -566,7 +576,7 @@ export class Player {
   /** What other drivers need to stop for: the car, and the person if on foot. */
   inTheWay(): Obstacle[] {
     const out: Obstacle[] = []
-    for (const { placed, position: { x, y, z } } of Object.values(this.cars)) if (placed) out.push({ x, y, z, radius: 1.3 })
+    for (const [name, { placed, position: { x, y, z } }] of Object.entries(this.cars)) if (placed) out.push({ x, y, z, radius: name === 'bike' ? 0.7 : 1.3 })
     if (this.mode === 'walk') out.push({ x: this.walker.position.x, y: this.walker.position.y, z: this.walker.position.z, radius: 0.5 })
     return out
   }
@@ -605,7 +615,7 @@ export class Player {
       }
     })
     if (lost) this.recover()
-    for (const car of cars) car.draw()
+    for (const car of cars) car.draw(dt)
     if (mode === 'fly') {
       // The stick is pushed with the arrows, so back, or down, is up. The other hand has the throttle, and the feet the rudder.
       this.jet.update(dt, {
@@ -757,7 +767,7 @@ export class Player {
     let [distance, height, rest, fov] = [4.2, 1.5, this.pitch, 60]
     if (mode === 'drive' || mode === 'ride') {
       const { pace } = this.course
-      ;[distance, height, rest, fov] = this.bus ? [16, 3.9, -0.2, 60] : [6.8 + pace * 0.05, 1.1, -0.17, 60 + pace * 0.35]
+      ;[distance, height, rest, fov] = this.bus ? [16, 3.9, -0.2, 60] : this.riding ? [4.6 + pace * 0.05, 1.05, -0.15, 60 + pace * 0.45] : [6.8 + pace * 0.05, 1.1, -0.17, 60 + pace * 0.35]
     } else if (mode === 'glide') {
       ;[distance, height, rest, fov] = [11, 1.6, -0.2, 62 + (this.glider.speed - 9) * 0.5]
     }
@@ -770,7 +780,7 @@ export class Player {
 
     const target = this.position.clone()
     target.y += height
-    const roll = mode === 'glide' ? -this.glider.bank * 0.22 : 0
+    const roll = mode === 'glide' ? -this.glider.bank * 0.22 : this.riding ? this.cars.bike.model.lean * 0.16 * smootherstep(this.course.pace, 1, 6) : 0
     const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.pitch, this.yaw, roll, 'YXZ'))
     const back = new THREE.Vector3(0, 0, 1).applyQuaternion(turn)
     let room = distance * this.zoom

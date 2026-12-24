@@ -7,7 +7,7 @@ import { PAINT, paintGround } from './paint.ts'
 import { Planting } from './planting.ts'
 import type { Block, Packed } from './planted.ts'
 import { RoadNet } from './roads.ts'
-import { Parcel, parse, Survey } from './survey.ts'
+import { Parcel, Survey } from './survey.ts'
 import { World } from './world.ts'
 
 const ORDER: Job['type'][] = ['plant', 'scrub', 'roads', 'picture']
@@ -42,7 +42,7 @@ onmessage = ({ data }: MessageEvent<Post>) => {
     world = new World(news.info, news.heights, new Uint16Array(0))
     survey = new Survey(world, (ix, iz) => new Parcel(world, ix, iz))
     new Levels(world, survey) // which the world takes on
-  } else if (news.type === 'tile') survey.all[news.tile].data = parse(news.map)
+  } else if (news.type === 'tile') survey.all[news.tile].read(news.map)
   else {
     plots = news.plots
     planting = new Planting(world, survey, keptClear(world, plots, news.lanes), news.planted)
