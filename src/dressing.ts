@@ -3,15 +3,22 @@ import * as THREE from 'three'
 import type { Crew } from './crew.ts'
 import { LAMPS } from './daylight.ts'
 import type { Patch } from './ground.ts'
-import { makeLamplight, Pool, type loadKit } from './kit.ts'
+import { CROSSED, makeHalo, makeLamplight, makeSpill, Pool, type loadKit } from './kit.ts'
 import { Places, SOLID, unpack, type Block, type Packed, type Plot, type Solid } from './planted.ts'
-import { BLOCK, PARTS, PLANTS, SCRUB, SHRUB, THICKET, type Planting } from './planting.ts'
+import type { Parked } from './parked.ts'
+import { BLOCK, PARTS, PLANTS, SCRUB, SHRUB, THICKET, VEHICLES, type Planting, type Vehicle } from './planting.ts'
 import { CELL, type City } from './tiles.ts'
 import type { World } from './world.ts'
 
 const AHEAD = 3 // blocks to have the worker busy with. Few, so that it is soon on to the nearest after a turn.
 
-const LIT = ['lamp', 'twin', 'curved'] // parts that are street lights
+/** Parts that are street lights, where their heads are, and whether those are over both carriageways. */
+const LIT: Record<string, { heads: [x: number, y: number, z: number][]; both: boolean }> = {
+  lamp: { heads: [[0, 8.9, 2.1]], both: false },
+  curved: { heads: [[0, 8.9, 2.1]], both: false },
+  twin: { heads: [[0, 8.9, 2.1], [0, 8.9, -2.1]], both: true },
+  crossed: { heads: [[0, CROSSED.high - 0.1, CROSSED.out], [0, CROSSED.high - 0.1, -CROSSED.out]], both: true },
+}
 
 /** A block. `x` and `z` are its middle, and `scrub` is whether that is there or on its way. */
 interface Planned { bi: number; bj: number; x: number; z: number; plots: Plot[]; scrub: boolean }
@@ -25,25 +32,44 @@ export class Dressing {
   private blocks = new Map<number, Planned>()
   private asked = new Set<number>()
   private plants: Pool[][]
-  private parts: Pool[]
+  private parts: (Pool | null)[] // none for what is parked, which is drawn elsewhere
+  private spill = makeSpill()
+  private parked: Parked | null = null
   private lamplight = [makeLamplight(), makeLamplight(true)]
   private pools: Pool[]
+  private halos: Record<string, Pool>
   private at = new THREE.Vector3(Infinity, 0, 0)
   private facing = new THREE.Vector3()
   private stale = true
   private wait = 0
   private reach: number
 
-  constructor(world: World, city: City, { shapes, material, lamp, board, plate }: Awaited<ReturnType<typeof loadKit>>, planting: Planting, crew: Crew | null) {
+  constructor(world: World, city: City, { shapes, material, lamp, board, plate, guide, roofsign }: Awaited<ReturnType<typeof loadKit>>, planting: Planting, crew: Crew | null) {
     this.world = world
     this.city = city
     this.planting = planting
     this.crew = crew
     this.reach = matchMedia('(pointer: coarse)').matches ? 0.5 : 1
     this.plants = PLANTS.map((name) => [0, 1, 2].map((level) => new Pool(shapes.get(`${name}-${level}`)!, material, level < 2)))
-    this.parts = PARTS.map((name) => new Pool(shapes.get(name)!, LIT.includes(name) ? lamp : name === 'board' ? board : name === 'plate' ? plate : material, true))
+    const special: Record<string, THREE.Material> = { board, plate, guide, roofsign }
+    this.parts = PARTS.map((name) => VEHICLES.includes(name as Vehicle) ? null
+      : name === 'spill' ? new Pool(this.spill.geometry, this.spill.material, false) : new Pool(shapes.get(name)!, name in LIT ? lamp : special[name] ?? material, true))
     this.pools = this.lamplight.map(({ geometry, material }) => new Pool(geometry, material, false))
-    for (const pool of [...this.plants.flat(), ...this.parts, ...this.pools]) this.group.add(pool.group)
+    this.halos = Object.fromEntries(Object.entries(LIT).map(([name, { heads }]) => {
+      const { geometry, material } = makeHalo(heads)
+      return [name, new Pool(geometry, material, false)]
+    }))
+    for (const pool of this.all()) this.group.add(pool.group)
+  }
+
+  /** Have the cars and motorbikes outside shops drawn. */
+  park(parked: Parked) {
+    this.parked = parked
+    this.stale = true
+  }
+
+  private all(): Pool[] {
+    return [...this.plants.flat(), ...this.parts.filter((pool) => pool !== null), ...this.pools, ...Object.values(this.halos)]
   }
 
   /** Whether what stands at a position is worked out, or never will be. If not, it is asked for. */
@@ -88,8 +114,10 @@ export class Dressing {
     const camera = view.position
     const facing = view.getWorldDirection(new THREE.Vector3())
     this.wait -= dt
-    for (const pool of this.pools) pool.group.visible = LAMPS.value > 0.01
-    for (const { material } of this.lamplight) material.opacity = LAMPS.value * 0.42
+    for (const pool of [...this.pools, ...Object.values(this.halos)]) pool.group.visible = LAMPS.value > 0.01
+    for (const { material } of this.lamplight) material.opacity = LAMPS.value * 0.5
+    this.spill.material.opacity = LAMPS.value * 0.62
+    this.parts[PARTS.indexOf('spill')]!.group.visible = LAMPS.value > 0.01
     const far = 3000 * this.reach
     const height = camera.y - this.world.ground(camera.x, camera.z)
     if (height < far && this.asked.size < AHEAD) {
@@ -127,7 +155,8 @@ export class Dressing {
 
   /** Choose what to draw, and in how much detail. */
   private show(camera: THREE.Vector3, far: number) {
-    const pools = [...this.plants.flat(), ...this.parts, ...this.pools]
+    const pools = this.all()
+    this.parked?.begin()
     for (const pool of pools) pool.begin()
     const size = BLOCK * CELL
     for (const [key, { x, z, plots }] of this.blocks) {
@@ -154,10 +183,16 @@ export class Dressing {
         })
         plot.parts.forEach((places, k) => {
           const name = PARTS[k]
-          const within = name === 'kerb' || name === 'edging' || name === 'stone' ? 150 : name === 'parapet' ? 500 : LIT.includes(name) ? 700 : name === 'board' || name === 'post' ? 450 : name === 'plate' || name === 'stake' ? 260 : name === 'stairhead' || name === 'wall' || name === 'porch' ? 600 : name === 'tank' || name === 'solar' ? 380 : 170
+          const within = name === 'kerb' || name === 'edging' ? 150 : name === 'parapet' ? 500 : name in LIT || name === 'roofsign' ? 700 : name === 'spill' ? 420 : VEHICLES.includes(name as Vehicle) ? (name === 'bike' ? 130 : 330) : name === 'board' || name === 'post' || name === 'guide' ? 450 : name === 'plate' || name === 'stake' ? 260 : name === 'stairhead' || name === 'wall' || name === 'porch' ? 600 : name === 'tank' || name === 'solar' ? 380 : 170
           if (d >= within * this.reach) return
+          if (!this.parts[k]) {
+            this.parked?.add(name as Vehicle, places)
+            return
+          }
           this.parts[k].add(places)
-          if (LIT.includes(name)) this.pools[name === 'twin' ? 1 : 0].add(places)
+          if (!(name in LIT)) return
+          this.pools[LIT[name].both ? 1 : 0].add(places)
+          this.halos[name].add(places)
         })
       }
     }

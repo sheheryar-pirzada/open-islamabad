@@ -60,6 +60,12 @@ export function paintGround(g: CanvasRenderingContext2D | OffscreenCanvasRenderi
   areas.filter(({ kind }) => kind > 0 && kind < WATER).forEach(fill)
   border(false)
   areas.filter(({ kind }) => kind === WATER).forEach(fill)
+  g.fillStyle = AREA_COLOURS[4]
+  for (const [x, z, r] of parcel.islands()) {
+    g.beginPath()
+    g.arc((x - parcel.x) * 10, (z - parcel.z) * 10, r * 10, 0, Math.PI * 2)
+    g.fill()
+  }
   const thinnest = 0.7 / scale // keep narrow streets visible from far away
   for (const line of data.lines) {
     if (line.under || line.raised) continue

@@ -11,6 +11,7 @@ import { livery } from './motorbike-art.ts'
 import * as motorbike from './motorbike.ts'
 import { GROUPS, type Physics } from './physics.ts'
 import type { Leg, RoadNet, Stop } from './roads.ts'
+import type { Signals } from './signals.ts'
 import { makeRiders } from './riders.ts'
 import { loadModel } from './load.ts'
 import type { City, Segment } from './tiles.ts'
@@ -49,7 +50,7 @@ const BIKE = { wheel: 'bike-wheel', front: motorbike.FRONT, rear: motorbike.REAR
   head: { x: 0.01, y: 0.82, z: -0.53 }, tail: { x: 0.01, y: 0.65, z: 0.92 }, paints: ['#c20f15', '#c20f15', '#101113', '#c20f15', '#1a2fae', '#c20f15', '#101113'] }
 const TRUCK = { wheel: 'truck-wheel', front: truck.FRONT, rear: truck.REAR, track: truck.TRACK, radius: truck.RADIUS, long: 3.98, wide: 1.28, high: 4.4,
   head: { x: 0.845, y: 1.4, z: -3.84 }, tail: { x: 1.0, y: 0.99, z: 3.92 }, heavy: true }
-const KINDS: Kind[] = [
+export const KINDS: Kind[] = [
   { name: 'yellow', ...TAXI },
   { name: 'black', ...TAXI },
   // The rest as in tools/build_cars.py
@@ -107,6 +108,8 @@ export interface Taxi {
   lane: number // -1 for the outer lane of a one-way road, 1 for the inner
   hurry: number
   waiting: number
+  /** At a red light, or behind someone who is, which is no reason to be cleared out of the way. */
+  held: boolean
   active: boolean
   hire: Hire | null
   /** How far it has pulled in to the kerb, 0 to 1. */
@@ -199,6 +202,7 @@ export class Traffic {
   private open = new WeakMap<Segment, boolean>()
   private oneWay = new WeakMap<Segment, boolean>()
   private settled = false
+  signals: Signals | null = null
 
   static async create(world: World, city: City, physics: Physics, allowed: (x: number, z: number) => boolean): Promise<Traffic> {
     const [taxi, cars, riders] = await Promise.all([loadShapes('taxi'), loadShapes('cars'), makeRiders()])
@@ -237,7 +241,7 @@ export class Traffic {
       seen.set(kind, nth + 1)
       this.taxis.push({
         kind, paint: new THREE.Color(kind.paints[nth % kind.paints.length] ?? '#ffffff'), clothes: new THREE.Color(kind.clothes?.[nth % kind.clothes.length]), position: new THREE.Vector3(), yaw: 0, pitch: 0, roll: 0, lean: 0, speed: 0, spin: 0, steer: 0,
-        legs: [], along: 0, lane: 1, hurry: 1, waiting: 0, active: false,
+        legs: [], along: 0, lane: 1, hurry: 1, waiting: 0, held: false, active: false,
         hire: null, kerb: 0, ridden: false, inside: false,
       })
     }
@@ -548,7 +552,7 @@ export class Traffic {
     taxi.speed += clamp(want - taxi.speed, (hire?.halt ? -3.2 : -9) * dt, (taxi.kind.heavy ? 1.1 : 2.4) * dt)
     taxi.speed = Math.min(taxi.speed, LIMIT[kind] ?? LIMIT[2])
     if (taxi.speed < 0.05 && want === 0) taxi.speed = 0
-    taxi.waiting = taxi.waiting >= 100 ? 100 : taxi.speed < 0.3 ? taxi.waiting + dt : 0
+    taxi.waiting = taxi.waiting >= 100 ? 100 : taxi.speed < 0.3 && !taxi.held ? taxi.waiting + dt : 0
 
     const base = taxi.kind.rear - taxi.kind.front
     const off = wrap(Math.atan2(position.x - at.x, position.z - at.z) - taxi.yaw)
@@ -569,12 +573,13 @@ export class Traffic {
     const { position, yaw } = taxi
     const [fx, fz] = [-Math.sin(yaw), -Math.cos(yaw)]
     let room = 60
-    const check = (x: number, y: number, z: number, wide: number, deep: number) => {
+    let held = false
+    const check = (x: number, y: number, z: number, wide: number, deep: number, still = false) => {
       if (Math.abs(y - position.y) > 3.5) return // on a bridge, or under one
       const [dx, dz] = [x - position.x, z - position.z]
       const front = dx * fx + dz * fz
       if (front < 0.5 || front > 60) return
-      if (Math.abs(dx * fz - dz * fx) < wide + taxi.kind.wide + 0.15) room = Math.min(room, front - taxi.kind.long - deep)
+      if (Math.abs(dx * fz - dz * fx) < wide + taxi.kind.wide + 0.15 && front - taxi.kind.long - deep < room) [room, held] = [front - taxi.kind.long - deep, still]
     }
     for (const other of this.taxis) {
       if (other === taxi || !other.active) continue
@@ -582,9 +587,13 @@ export class Traffic {
       const along = Math.cos(other.yaw - yaw)
       // Leave oncoming ones to pass. Of two that cross, one always gives way, so neither waits for the other.
       if (along < -0.6 || (along < 0.6 && this.taxis.indexOf(other) > this.taxis.indexOf(taxi))) continue
-      check(other.position.x, other.position.y, other.position.z, other.kind.wide + 0.05, other.kind.long)
+      check(other.position.x, other.position.y, other.position.z, other.kind.wide + 0.05, other.kind.long, other.held)
     }
     for (const { x, y, z, radius } of obstacles) check(x, y, z, radius, radius)
+    // Up on a flyover, those below are for others.
+    const stop = taxi.legs[0].segment.raised ? Infinity : this.signals?.ahead(position.x, position.z, fx, fz, taxi.speed, taxi.kind.long) ?? Infinity
+    if (stop < room) [room, held] = [stop, true]
+    taxi.held = held
     return room
   }
 

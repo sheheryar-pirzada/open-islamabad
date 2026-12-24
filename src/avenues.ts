@@ -5,11 +5,16 @@ import { nearest } from './survey.ts'
 export interface Course { points: [x: number, z: number][]; within: number }
 /** Which has lamps of its own. */
 export const SEVENTH: Course = { points: [[2141, -288], [122, -3471]], within: 45 }
-/** Constitution Avenue, whose kerbs are bare stone, with no lines beside them. */
+/** Constitution Avenue, which like Jinnah Avenue has pairs of lamps on its median that cross over each other. */
 export const CONSTITUTION: Course = {
   points: [[4229, -1785], [3735, -2571], [3409, -3085], [3384, -3116], [3343, -3149], [3282, -3176], [3209, -3195], [3143, -3216], [3083, -3250], [3071, -3309],
     [3076, -3392], [3100, -3527], [3089, -3603], [3009, -3742], [2956, -3843], [2925, -3933], [2913, -4020], [2911, -4300], [2911, -4620], [2905, -5005]],
   within: 26,
+}
+
+/** Jinnah Avenue, from F-10 to Constitution Avenue. */
+export const JINNAH: Course = {
+  points: [[-3877, 1115], [-2324, 128], [-922, -765], [-231, -1192], [1035, -1977], [2027, -2599], [2864, -3128], [3063, -3245]], within: 40,
 }
 
 /** The view up Jinnah Avenue to the Presidency, which tall trees keep out of: between the carriageways, then beyond the roundabout. */

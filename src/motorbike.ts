@@ -37,9 +37,9 @@ export function makeMotorbikes(): Map<string, BufferGeometry> {
   ])
 }
 
-/** All of it, for far away, painted in a colour of its own. */
-export function farMotorbike(s: Shaping, colour: string): Shaping {
-  const paint = { ...PAINT, colour, paint: false }
+/** All of it, for far away, painted in a colour of its own, or with `tinted` in that of each instance. */
+export function farMotorbike(s: Shaping, colour: string, tinted = false): Shaping {
+  const paint = { ...PAINT, colour, paint: tinted }
   s.loft(TANK, 2.8, paint, 14).loft(SADDLE, 3, SEAT, 12)
   s.both((side) => {
     s.plate(COVER, side < 0 ? [-0.115, -0.085] : [0.085, 0.115], paint, 0)

@@ -35,6 +35,7 @@ import { Monument } from './monument.ts'
 import { Mosque } from './mosque.ts'
 import { Pace } from './pace.ts'
 import { Picture } from './picture.ts'
+import { Parked } from './parked.ts'
 import { Pedestrians, type Vehicle } from './pedestrians.ts'
 import { Parliament } from './parliament.ts'
 import { Presidency } from './presidency.ts'
@@ -47,6 +48,7 @@ import { School } from './school.ts'
 import { Light, makeHorizon, makeSky, type Grounds } from './scenery.ts'
 import { City } from './tiles.ts'
 import { timed, timings } from './timing.ts'
+import { Signals } from './signals.ts'
 import { Traffic } from './traffic.ts'
 import { Trip, type Card } from './trip.ts'
 import { makeDeck } from './deck.ts'
@@ -108,6 +110,9 @@ async function start() {
   for (const model of [...landmarks.children, ...tunnels.children]) physics.addModel(model)
   for (const { centre, half, angle } of [...modelled.map((it) => it.steps), ...footbridges.flatMap((it) => it.stops)]) physics.addBarrier(centre, half, angle)
   const traffic = await Traffic.create(world, city, physics, (x, z) => !grounds.contains(x, z))
+  const parked = new Parked(traffic.shapes)
+  dressing.park(parked)
+  const signals = detail.signals = traffic.signals = new Signals(world, city)
   const people = await Pedestrians.load(world, city, physics, dressing, grounds, { mosque, monument, centaurus, stations, campus })
   const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds, traffic.shapes)
   // Whoever left in the jet comes back in it.
@@ -159,7 +164,7 @@ async function start() {
     choices: [{ label: 'Cancel', key: 'X', pick: () => guide.clear() }],
   })
   const kites = new Kites(world)
-  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, tunnels, player.group, kites.mesh, dressing.group, grass.mesh, traffic.group, buses.group, people.group, guide.group, jobs.group)
+  scene.add(sky, light.group, city.group, makeHorizon(world), landmarks, tunnels, signals.group, player.group, kites.mesh, dressing.group, grass.mesh, parked.group, traffic.group, buses.group, people.group, guide.group, jobs.group)
   const saved = store.load()
   // ?time=night and ?weather=65 (a WMO weather code) show a particular sky.
   const asked = new URLSearchParams(location.search)
@@ -250,7 +255,7 @@ async function start() {
   const was = new THREE.Vector3()
   const ahead = new THREE.Vector3()
   const chassis = new THREE.Matrix4()
-  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, planting, crew, grass, benches, traffic, buses, people, sound, air, lights, minimap, pace, timings, net, guide, atlas, rides, jobs, trip, line, chat, stations }
+  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, planting, signals, crew, grass, benches, traffic, buses, people, sound, air, lights, minimap, pace, timings, net, guide, atlas, rides, jobs, trip, line, chat, stations }
   if (import.meta.env.DEV) Object.assign(window, { game: state })
   renderer.setAnimationLoop((now) => {
     pace.frame((now - last) / 1000, ready && state.settled)
@@ -263,6 +268,7 @@ async function start() {
     state.settled = city.update(camera.position, ready ? 5 : 30)
     blow(dt, air.wind)
     if (ready) dressing.update(camera, dt)
+    parked.update(camera.position)
     // Lead the player by a couple of seconds, unless they have just jumped somewhere.
     ahead.subVectors(player.position, was).multiplyScalar(2 / Math.max(dt, 0.001))
     if (ahead.length() > 70) ahead.setLength(ahead.length() > 2000 ? 0 : 70)
@@ -276,6 +282,7 @@ async function start() {
       people.update(camera, player.position, player.mode === 'walk', cars, own, air.hour, air.wet, dt)
       const inTheWay = [...player.inTheWay(), ...people.inTheWay()]
       buses.update(camera.position, player.position, inTheWay, traffic.taxis, dt)
+      signals.update(camera.position, dt)
       traffic.update(camera.position, player.position, [...inTheWay, ...buses.inTheWay(player.position)], dt)
       player.ride(dt)
       rides.update(dt)
@@ -318,6 +325,7 @@ async function start() {
     if (ready) {
       traffic.light(lights, camera.position)
       buses.light(lights, camera.position)
+      signals.light(lights, camera.position)
     }
     lights.end(fog.density, renderer.domElement.height)
     light.follow(camera, world.ground(camera.position.x, camera.position.z, camera.position.y))

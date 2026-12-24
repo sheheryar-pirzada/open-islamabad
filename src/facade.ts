@@ -1,11 +1,15 @@
 /** What the walls and roofs of ordinary buildings look like. Drawn in the shader, so all of them can have it. */
 import * as THREE from 'three'
 import { LAMPS, REFLECT, REFLECT_PARS } from './daylight.ts'
+import { plazaAt, PLAZAS } from './markaz.ts'
+import { SHOPFRONTS, shopSigns } from './signs.ts'
 
 export const HOUSE = 0
 export const FLATS = 1
 export const SHOPS = 2
 export const OFFICE = 3
+/** Shops on the lower floors and offices above. Tenths say which style those are, as listed in markaz.ts. */
+export const PLAZA = 4
 
 const PARAPET = 0.8
 
@@ -18,20 +22,23 @@ const PLASTER = ['#dcd6c8', '#e4e0d6', '#d3c7b0', '#cfc9bd', '#d9c9ae', '#c9c4ba
   .map((c) => new THREE.Color(c))
 const STONE = ['#c9c6be', '#b9b5ab', '#d5d1c6', '#a9a9a6', '#c4b8a2'].map((c) => new THREE.Color(c))
 
-export interface Look { kind: number; seed: number; colour: THREE.Color }
+/** `sort` is the kind as the shader takes it, with the style of a plaza. */
+export interface Look { kind: number; sort: number; seed: number; colour: THREE.Color }
 
 export function random(x: number, z: number): number {
   const r = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453
   return r - Math.floor(r)
 }
 
-export function lookOf(x: number, z: number, area: number, height: number, commercial: boolean): Look {
+/** `x` and `z` only have to be always the same for one building. `at` is where in the world it is. */
+export function lookOf(x: number, z: number, area: number, height: number, commercial: boolean, at: [x: number, z: number]): Look {
   const seed = random(x, z)
-  const kind = height > 17 || (area > 1200 && height > 9) ? OFFICE : commercial ? SHOPS : area > 420 && height > 9 ? FLATS : HOUSE
-  const list = kind === OFFICE ? STONE : PLASTER
+  const kind = height > 17 || (area > 1200 && height > 9) ? commercial ? PLAZA : OFFICE : commercial ? SHOPS : area > 420 && height > 9 ? FLATS : HOUSE
+  const list = kind >= OFFICE ? STONE : PLASTER
   // The last colours, brick and terracotta, are less common.
   const colour = list[Math.floor(seed ** 1.35 * list.length)].clone().multiplyScalar(0.8 + 0.2 * random(z, x))
-  return { kind, seed, colour }
+  const style = kind === PLAZA ? PLAZAS[plazaAt(...at)]?.style ?? Math.floor(random(z, x + 7) * 3.4) : 0 // few have a lattice
+  return { kind, sort: kind + style / 10, seed, colour }
 }
 
 /** Walls of outlined buildings: the corners at each end, then the bottom, top, seed and length, then the kind and height. */
@@ -61,7 +68,7 @@ export function wallMaterial(of: 'boxes' | 'walls' | 'roofs'): THREE.MeshLambert
   // Only boxes come with normals. Without this, shadows would fall on the others as if they had none.
   if (of !== 'boxes') material.defines = { HAS_NORMAL: '' }
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, REFLECT, { lamps: LAMPS })
+    Object.assign(shader.uniforms, REFLECT, { lamps: LAMPS, signs: { value: shopSigns() } })
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
         ${{ boxes: 'attribute vec4 look;', walls: WALL, roofs: 'attribute vec3 look;' }[of]}
@@ -79,7 +86,8 @@ export function wallMaterial(of: 'boxes' | 'walls' | 'roofs'): THREE.MeshLambert
         onRoof = position.xz * size.xz;
         onLook = vec3( look.x, look.y + ( endWall ? 0.31 : 0.0 ) + ( normal.x + normal.z ) * 0.07, normal.y );
         `, walls: `
-        onWall = vec4( position.x > 0.5 ? rise.w : 0.0, position.y > 0.5 ? sort.y : rise.x - ( rise.y - sort.y ), rise.w, sort.y );
+        // Outlines go round so that their walls run from right to left, as seen from outside.
+        onWall = vec4( position.x > 0.5 ? 0.0 : rise.w, position.y > 0.5 ? sort.y : rise.x - ( rise.y - sort.y ), rise.w, sort.y );
         onRoof = transformed.xz;
         onLook = vec3( sort.x, rise.z + fract( rise.w * 7.31 ) * 0.4, 0.0 );
         `, roofs: `
@@ -111,7 +119,7 @@ const GLASS = /* glsl */`
 
 const PARS = /* glsl */`
   varying vec4 onWall; varying vec3 onLook; varying vec2 onRoof;
-  uniform float lamps; ${REFLECT_PARS}
+  uniform float lamps; uniform sampler2D signs; ${REFLECT_PARS}
   vec2 glazed = vec2( 0.0 ); // how much of this is glass, and a number of its own for each pane
   vec3 roomLight = vec3( 0.0 ); // from windows and shops, after dark
   float chance( vec2 p ) { p = fract( p * vec2( 0.1031, 0.1130 ) + 0.317 ); p += dot( p, p.yx + 33.33 ); return fract( ( p.x + p.y ) * p.x ); }
@@ -136,7 +144,10 @@ const PARS = /* glsl */`
     vec2 soft = max( fwidth( onWall.xy ), vec2( 0.004 ) );
     float blur = smoothstep( 0.35, 1.6, max( soft.x, soft.y ) ); // too far off to tell windows apart
     float r = chance( id + floor( seed * 977.0 ) ), s = chance( vec2( floor( seed * 1531.0 ), kind ) );
-    bool office = kind > 2.5, shop = kind > 1.5 && ! office;
+    bool office = kind > 2.5, plaza = kind > 3.5, shop = kind > 1.5 && ( plaza || ! office );
+    float style = plaza ? floor( ( onLook.x - kind ) * 10.0 + 0.5 ) : -1.0;
+    if ( plaza ) s = style == 1.0 ? 0.8 : 0.2;
+    float selling = shop ? tall * ( plaza && floors > 2.5 ? 2.0 : 1.0 ) : 0.0; // height of the floors that are shops
     vec3 wall = plaster;
     wall *= 0.94 + 0.12 * speckle( onWall.xy * vec2( 0.5, 0.12 ) + seed * 90.0 );          // weathering
     wall *= 1.0 - 0.22 * ( 1.0 - smoothstep( 0.0, 1.3, v ) );                               // splashed at the bottom
@@ -147,10 +158,12 @@ const PARS = /* glsl */`
     }
     vec2 size = office ? ( s < 0.45 ? vec2( wide * 0.5 - 0.06, tall * 0.34 ) : vec2( wide * 0.33, tall * 0.33 ) )
       : vec2( mix( 0.55, 0.95, s ), mix( 0.62, 0.8, fract( s * 7.0 ) ) );
-    size.x = min( size.x, wide * 0.5 - 0.05 );
+    if ( style == 1.0 ) size = vec2( wide * 0.26, tall * 0.36 );
+    if ( style > 1.5 ) size = vec2( wide * 0.5 - 0.03, tall * 0.5 - 0.03 );
+    size.x = min( size.x, wide * 0.5 - ( style > 1.5 ? 0.03 : 0.05 ) );
     float there = office || onWall.z > 6.0 ? step( r, office ? 1.0 : 0.82 ) : step( r, 0.45 );
     vec3 glass = mix( vec3( 0.025, 0.034, 0.042 ), vec3( 0.15, 0.19, 0.22 ), 0.25 + 0.5 * fract( r * 13.0 ) + 0.35 * m.y / tall );
-    if ( office ) glass = mix( glass, vec3( 0.05, 0.085, 0.105 ), 0.7 );
+    if ( office ) glass = mix( glass, style == 2.0 ? vec3( 0.045, 0.15, 0.22 ) : vec3( 0.05, 0.085, 0.105 ), 0.7 );
     else if ( fract( r * 31.0 ) > 0.6 ) glass = mix( glass, vec3( 0.42, 0.37, 0.30 ), 0.45 ); // curtains
     float pane = inside( m, size, soft ) * there, frame = inside( m, size + 0.07, soft ) * there;
     // Glazing bars, and the shade a projecting slab throws over the top of the window.
@@ -175,26 +188,70 @@ const PARS = /* glsl */`
     // A line at each floor.
     float line = inside( vec2( 0.0, ( at.y - floor( at.y + 0.5 ) ) * tall ), vec2( 1.0, 0.07 ), soft );
     c = mix( c, wall * ( s > 0.4 ? 1.1 : 0.8 ), line * ( 1.0 - blur ) * step( tall * 0.5, v ) );
-    if ( shop && v < tall ) {
+    if ( style == 1.0 ) {
+      // Pilasters between the windows.
+      float pier = inside( vec2( wide * 0.5 - abs( m.x ), 0.0 ), vec2( 0.24, 1.0 ), soft ) * ( 1.0 - blur );
+      c = mix( c, wall * 1.1, pier );
+      c *= 1.0 - 0.25 * inside( vec2( wide * 0.5 - abs( m.x ) - 0.28, 0.0 ), vec2( 0.04, 1.0 ), soft ) * ( 1.0 - blur );
+    } else if ( style == 2.0 ) {
+      // Bands of panels that climb a floor now and then. As they are a floor apart, they meet again where this starts over.
+      float climb = tall * clamp( ( mod( u + seed * 26.0, 26.0 ) - 9.0 ) / 7.0, 0.0, 1.0 );
+      float band = abs( fract( ( v + climb ) / tall ) - 0.5 ) * tall; // from the middle of the glass
+      float panel = clamp( ( band - tall * 0.27 ) / soft.y + 0.5, 0.0, 1.0 );
+      float seam = 1.0 - inside( vec2( mod( u, 1.7 ) - 0.85, 0.0 ), vec2( 0.835, 1.0 ), soft );
+      c = mix( c, vec3( 0.36, 0.385, 0.40 ) * ( 0.94 + 0.12 * chance( floor( vec2( u / 1.7, ( v + climb ) / tall ) ) ) ) * ( 1.0 - 0.3 * seam * ( 1.0 - blur ) ), panel );
+      glazed.x *= 1.0 - panel;
+      roomLight *= 1.0 - panel;
+    } else if ( style == 3.0 ) {
+      vec2 grid = vec2( onWall.z / max( 1.0, floor( onWall.z / 1.7 + 0.5 ) ), tall * 0.5 );
+      vec2 g = ( fract( onWall.xy / grid ) - 0.5 ) * grid;
+      float lattice = 1.0 - inside( g, grid * 0.5 - 0.045, soft );
+      c = mix( c, vec3( 0.27, 0.17, 0.085 ), lattice );
+      glazed.x *= 1.0 - lattice;
+      roomLight = mix( roomLight * 0.6, vec3( 1.25, 0.56, 0.12 ), lattice );
+    }
+    if ( shop && v < 0.0 ) {
+      // Below the lowest floor, where the ground falls away.
+      c = wall * 0.8;
+      glazed = vec2( 0.0 );
+      roomLight = vec3( 0.0 );
+    } else if ( v < selling ) {
+      float up = mod( v, tall ); // within its own floor
       // Shutters and lit shopfronts under a row of painted signs.
       vec3 paint = 0.5 + 0.5 * cos( 6.2832 * ( chance( id + seed * 311.0 ) + vec3( 0.0, 0.36, 0.64 ) ) );
       paint = mix( vec3( dot( paint, vec3( 0.333 ) ) ), paint, 0.75 ) * 0.42 + 0.03;
-      vec2 q = vec2( m.x, v );
+      vec2 q = vec2( m.x, up );
+      float shut = plaza ? 0.12 : 0.45;
       float front = inside( q - vec2( 0.0, 1.25 ), vec2( wide * 0.5 - 0.14, 1.25 ), soft );
-      float ribs = 0.8 + 0.2 * mix( cos( v * 48.0 ), 0.0, smoothstep( 0.02, 0.07, soft.y ) );
-      vec3 behind = r < 0.45 ? mix( vec3( 0.30, 0.31, 0.31 ), paint, 0.35 ) * ribs
-        : // goods on shelves, behind glass
-          mix( vec3( 0.07, 0.065, 0.055 ), mix( vec3( 0.34, 0.27, 0.17 ), paint, 0.3 ),
-            ( 0.35 + 0.65 * chance( floor( q * vec2( 5.0, 2.2 ) ) + floor( r * 60.0 ) ) * ( 1.0 - smoothstep( 0.1, 0.4, soft.x ) ) )
-            * smoothstep( 0.08, 0.2, fract( q.y * 2.2 ) ) * step( 0.45, q.y ) );
+      float ribs = 0.8 + 0.2 * mix( cos( up * 48.0 ), 0.0, smoothstep( 0.02, 0.07, soft.y ) );
+      // Behind the glass, goods on shelves under a row of lights, with a door in the middle.
+      float fine = 1.0 - smoothstep( 0.06, 0.25, soft.x ), t = chance( id * 1.7 + floor( seed * 431.0 ) );
+      vec2 shelf = q * vec2( 3.4 + 3.0 * t, 2.6 );
+      float item = mix( 0.5, chance( floor( shelf ) + floor( r * 60.0 ) ), fine );
+      vec3 goods = mix( vec3( 0.55, 0.5, 0.42 ), 0.5 + 0.5 * cos( 6.2832 * ( item * 1.7 + r + vec3( 0.0, 0.33, 0.67 ) ) ), 0.16 * fine );
+      if ( t > 0.6 ) goods = mix( goods, vec3( 0.5, 0.42, 0.32 ) + 0.12 * speckle( q * 1.6 + r * 40.0 ), 0.75 ); // somewhere to eat, with no shelves
+      goods *= mix( 0.6, ( 0.35 + 0.65 * mix( item, 0.75, step( 0.6, t ) ) ) * mix( 1.0, smoothstep( 0.05, 0.16, fract( shelf.y ) ), step( t, 0.6 ) ), fine ) * ( 0.55 + 0.45 * smoothstep( 0.3, 1.6, up ) );
+      float way = inside( q - vec2( 0.0, 1.05 ), vec2( 0.52, 1.05 ), soft ) * step( v, tall );
+      goods = mix( goods, vec3( 0.34, 0.31, 0.27 ) * ( 0.6 + 0.25 * up ), way );
+      float tube = inside( q - vec2( 0.0, 2.3 ), vec2( wide * 0.36, 0.05 ), soft );
+      float mullion = max( inside( vec2( abs( m.x ) - 0.55, 0.0 ), vec2( 0.03, 1.0 ), soft ), inside( vec2( 0.0, up - 2.12 ), vec2( 1.0, 0.03 ), soft ) );
+      float plinth = ( 1.0 - way ) * inside( vec2( 0.0, up ), vec2( 1.0, 0.32 ), soft );
+      vec3 metal = t < 0.4 ? vec3( 0.42, 0.43, 0.44 ) : vec3( 0.06 );
+      vec3 behind = r < shut ? mix( vec3( 0.30, 0.31, 0.31 ), paint, 0.35 ) * ribs : mix( vec3( 0.03, 0.036, 0.04 ) + goods * 0.2, metal, mullion );
+      behind = mix( behind, plaza ? vec3( 0.2, 0.19, 0.18 ) : wall * 0.7, plinth * step( shut, r ) );
       c = mix( wall * 0.85, behind, front );
-      glazed = vec2( r < 0.45 ? 0.0 : front * 0.7, r );
-      roomLight = r < 0.45 ? vec3( 0.0 ) : ( behind * 2.2 + vec3( 0.12, 0.09, 0.05 ) ) * front;
-      float sign = inside( q - vec2( 0.0, 2.62 + ( tall - 2.62 ) * 0.42 - 0.05 ), vec2( wide * 0.5 - 0.06, 0.36 ), soft );
-      vec2 letter = vec2( m.x * 4.2, v * 3.0 );
-      float writing = step( 0.56, speckle( letter + r * 90.0 ) ) * inside( q - vec2( 0.0, 2.62 + ( tall - 2.62 ) * 0.42 - 0.05 ), vec2( wide * 0.34, 0.15 ), soft );
-      c = mix( c, mix( paint, vec3( 0.75, 0.72, 0.62 ), writing * ( 1.0 - smoothstep( 0.05, 0.2, soft.x ) ) ), sign );
-      if ( r >= 0.45 ) roomLight += c * sign * 0.9;
+      glazed = vec2( r < shut ? 0.0 : front * ( 1.0 - mullion ) * ( 1.0 - plinth ) * 0.8, r );
+      vec3 lit = mix( vec3( 1.0, 0.74, 0.42 ), vec3( 0.9, 0.96, 1.0 ), smoothstep( 0.25, 0.6, fract( t * 7.3 ) ) );
+      roomLight = r < shut ? vec3( 0.0 ) : lit * ( goods * ( plaza ? 1.25 : 0.9 ) + 0.05 + tube * 2.0 ) * front * ( 1.0 - 0.85 * mullion ) * ( 1.0 - 0.9 * plinth );
+      // One of the painted signs in signs.ts.
+      vec2 board = vec2( wide * 0.5 - 0.06, 0.36 ), p = q - vec2( 0.0, 2.62 + ( tall - 2.62 ) * 0.42 - 0.05 );
+      float sign = inside( p, board, soft );
+      vec2 cells = vec2( ${SHOPFRONTS.across}.0, ${SHOPFRONTS.down}.0 ), each = 1.0 / ( 2.0 * board * cells );
+      float pick = floor( chance( id.yx + floor( seed * 613.0 ) ) * cells.x * cells.y );
+      vec2 on2 = clamp( p / board * 0.5 + 0.5, 0.01, 0.99 );
+      vec3 painted = textureGrad( signs, ( vec2( mod( pick, cells.x ), floor( pick / cells.x ) ) + on2 ) / cells, dFdx( onWall.xy ) * each, dFdy( onWall.xy ) * each ).rgb;
+      c = mix( c, painted * 0.8, sign );
+      if ( r >= shut ) roomLight = mix( roomLight, painted * ( plaza ? 1.5 : 1.0 ), sign );
     } else if ( ! office && v < 2.3 && abs( id.x - floor( fract( seed * 5.7 ) * bays ) ) < 0.5 ) {
       vec2 q = vec2( m.x, v - 1.1 );
       float door = inside( q, vec2( 0.55, 1.1 ), soft );

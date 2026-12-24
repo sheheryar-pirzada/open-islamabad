@@ -4,12 +4,12 @@ import { POUR, REFLECT, TIME, WET, WIND } from './daylight.ts'
 import { sizes } from './bc7.ts'
 import type { Crew } from './crew.ts'
 import { GROUND_FRAGMENT, GROUND_PARS } from './detail.ts'
-import { lookOf, wallMaterial, wallShadows } from './facade.ts'
+import { wallMaterial, wallShadows } from './facade.ts'
 import { groundUniforms, RELIEF_FRAGMENT, SHINE_FRAGMENT } from './ground.ts'
 import { PAINT, paintGround } from './paint.ts'
 import { timed } from './timing.ts'
 import { trenchShader, type Underpass } from './underpass.ts'
-import { CELL, middle, Parcel, Survey } from './survey.ts'
+import { CELL, Parcel, Survey } from './survey.ts'
 import { fetchBuffer, World } from './world.ts'
 
 export { CELL, type Cell, type Line, type Outline, type RoadPoint, type Segment, type TileData } from './survey.ts'
@@ -285,10 +285,10 @@ export class Tile extends Parcel {
       const sin = Math.sin(angle)
       matrix.set(cos * w, 0, sin * d, x, 0, top - base, 0, base, -sin * w, 0, cos * d, z, 0, 0, 0, 1)
       mesh.setMatrixAt(i, matrix)
-      const { kind, seed, colour } = this.look(i)
+      const { sort, seed, colour } = this.look(i)
       const height = boxes[i * 6 + 5] / 10
       mesh.setColorAt(i, colour)
-      looks.set([kind, seed, top - height - base, height], i * 4)
+      looks.set([sort, seed, top - height - base, height], i * 4)
       this.boxSizes[i] = Math.sqrt(w * d) + boxes[i * 6 + 5] / 10
       low = Math.min(low, base)
       high = Math.max(high, top)
@@ -325,10 +325,9 @@ export class Tile extends Parcel {
     const [low, high] = [new THREE.Vector3(), new THREE.Vector3()]
     let v = 0
     let used = 0
-    outlines.forEach(({ points, height }, o) => {
+    outlines.forEach(({ height }, o) => {
       const { ring, area, base, top } = this.outline(o)
-      const [mx, mz] = middle(ring)
-      const { kind, seed, colour: c } = lookOf(points[0], points[1], area, height, this.commercial(this.x + mx, this.z + mz))
+      const { sort: kind, seed, colour: c } = this.outlineLook(o, ring, area)
       const first = v
       ring.forEach((a, i) => {
         const b = ring[(i + 1) % ring.length]

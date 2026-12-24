@@ -20,6 +20,10 @@ export interface MapInfo {
   places: [name: string, kind: string, x: number, z: number][]
   /** Outlines of the sectors (F-7) and their quarters (F-7/2), with a point inside for the label. */
   sectors: [name: string, label: [x: number, z: number], rings: [x: number, z: number][][]][]
+  /** Roads into junctions with traffic lights, and zebra crossings. Maps made before these were added have neither. */
+  signals?: [x: number, z: number, heading: number, oneWay: number, junction: number, phase: number, phases: number][]
+  crossings?: [x: number, z: number, heading: number][]
+  roundabouts?: [x: number, z: number, radius: number][]
 }
 
 export function fetchBuffer(name: string): Promise<ArrayBuffer> {

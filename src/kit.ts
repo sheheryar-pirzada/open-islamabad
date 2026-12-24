@@ -4,14 +4,14 @@ import { GLINT, LAMPS, SUN } from './daylight.ts'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { PARAPET, PLACE, type Places } from './planted.ts'
 import { loadModel } from './load.ts'
-import { BOARD, boardMaterial, makeBoard, makePlate, PLATE, plateMaterial, sectorNames } from './signs.ts'
+import { BOARD, boardMaterial, guideMaterial, guideNames, makeBoard, makeGuide, makePlate, makeRoofSign, PLATE, plateMaterial, roofSignMaterial, sectorNames } from './signs.ts'
 import type { MapInfo } from './world.ts'
 
 export type Shapes = Map<string, THREE.BufferGeometry>
 
 export const wind = { value: 0 }
 
-export async function loadKit(info: MapInfo): Promise<{ shapes: Shapes; material: THREE.Material; lamp: THREE.Material; board: THREE.Material; plate: THREE.Material }> {
+export async function loadKit(info: MapInfo): Promise<{ shapes: Shapes; material: THREE.Material; lamp: THREE.Material; board: THREE.Material; plate: THREE.Material; guide: THREE.Material; roofsign: THREE.Material }> {
   const { scene } = await loadModel('city-kit')
   const shapes: Shapes = new Map()
   let map: THREE.Texture | null = null
@@ -22,12 +22,13 @@ export async function loadKit(info: MapInfo): Promise<{ shapes: Shapes; material
   })
   const plain = shapes.get('wall')!.attributes.uv
   for (const painted of [true, false]) shapes.set(painted ? 'kerb' : 'edging', makeKerb(painted, plain.getX(0), plain.getY(0)))
-  shapes.set('stone', makeBlock(['#a29c90', '#969085', '#a8a297', '#9c968a', '#a19a8d'], { length: 1, height: 0.3, sunk: 0.28, depth: 0.2 }, plain.getX(0), plain.getY(0), 0.012))
   shapes.set('parapet', makeBlock(['#d5d1c5', '#33332f', '#d5d1c5'], PARAPET, plain.getX(0), plain.getY(0)))
   // Along medians, an arm over each carriageway.
-  const lamp = shapes.get('lamp')!
+  const lamp = withLens(shapes.get('lamp')!, (y, z) => Math.abs(z) > 1.75 && y < 8.96)
+  shapes.set('lamp', lamp)
   shapes.set('twin', mergeGeometries([lamp, lamp.clone().rotateY(Math.PI)]))
-  shapes.set('curved', makeCurvedLamp(plain.getX(0), plain.getY(0)))
+  shapes.set('curved', withLens(makeCurvedLamp(plain.getX(0), plain.getY(0)), (y, z) => Math.abs(z) > 1.75 && y < 8.96))
+  shapes.set('crossed', withLens(makeCrossedLamp(plain.getX(0), plain.getY(0)), (y, z) => Math.abs(z) > 4.5 && y < CROSSED.high - 0.05))
   const { wide, tall, foot, low } = BOARD
   const steel = { height: 0.12, sunk: 0, depth: 0.1 }
   const [u, v] = [plain.getX(0), plain.getY(0)]
@@ -38,8 +39,10 @@ export async function loadKit(info: MapInfo): Promise<{ shapes: Shapes; material
   ]))
   shapes.set('board', makeBoard())
   shapes.set('plate', makePlate())
+  shapes.set('guide', makeGuide())
+  shapes.set('roofsign', makeRoofSign())
   shapes.set('stake', makeBlock(['#a7acae'], { length: 0.07, height: PLATE.low + PLATE.side * 0.8, sunk: 0.4, depth: 0.07 }, u, v))
-  return { shapes, material: kitMaterial(map), lamp: lampMaterial(map), board: boardMaterial(sectorNames(info)), plate: plateMaterial() }
+  return { shapes, material: kitMaterial(map), lamp: lampMaterial(map), board: boardMaterial(sectorNames(info)), plate: plateMaterial(), guide: guideMaterial(guideNames(info)), roofsign: roofSignMaterial() }
 }
 
 function kitMaterial(map: THREE.Texture | null): THREE.Material {
@@ -75,17 +78,37 @@ function kitMaterial(map: THREE.Texture | null): THREE.Material {
   return material
 }
 
+/**
+ * What sort of light a lamp gives, as the red of its colour: the amber of sodium, the cool white of the newer ones, or
+ * none, as some are always out. Seen by night, the pools of amber along Jinnah Avenue have near darkness between them.
+ */
+export const [SODIUM, COOL, OUT] = [1, 0.97, 0.94].map((red) => new THREE.Color(red, 1, 1))
+/** Picks between those in a shader, given a colour for each. */
+const byLamp = (red: string, sodium: string, cool: string) => `( ${red} > 0.985 ? ${sodium} : ${red} > 0.955 ? ${cool} : vec3( 0.0 ) )`
+
+/** Mark which corners of a lamp are its glass. */
+function withLens(geometry: THREE.BufferGeometry, glass: (y: number, z: number) => boolean): THREE.BufferGeometry {
+  const p = geometry.attributes.position
+  geometry.setAttribute('lens', new THREE.Float32BufferAttribute(Array.from({ length: p.count }, (_, i) => Number(glass(p.getY(i), p.getZ(i)))), 1))
+  return geometry
+}
+
 /** Street lights, whose heads are lit after dark. */
 function lampMaterial(map: THREE.Texture | null): THREE.Material {
   const material = new THREE.MeshLambertMaterial({ map, vertexColors: true, side: THREE.DoubleSide })
   material.onBeforeCompile = (shader) => {
     shader.uniforms.lamps = LAMPS
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying float head;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nhead = step( 1.75, abs( position.z ) ) * step( position.y, 8.96 );')
+      .replace('#include <common>', '#include <common>\nattribute float lens; varying float head; varying vec3 shine;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        head = lens;
+        shine = vec3( 0.0 );
+        #ifdef USE_INSTANCING_COLOR
+          shine = ${byLamp('instanceColor.r', 'vec3( 3.4, 1.75, 0.55 )', 'vec3( 2.5, 2.85, 3.3 )')};
+        #endif`)
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float head; uniform float lamps;')
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vec3( 3.0, 2.1, 1.1 ) * smoothstep( 0.5, 1.0, head ) * lamps;')
+      .replace('#include <common>', '#include <common>\nvarying float head; varying vec3 shine; uniform float lamps;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += shine * smoothstep( 0.5, 1.0, head ) * lamps;')
   }
   return material
 }
@@ -101,10 +124,69 @@ export function makeLamplight(twin = false): THREE.Mesh<THREE.BufferGeometry, TH
   g.fillRect(0, 0, 128, 128)
   const map = new THREE.CanvasTexture(canvas)
   map.colorSpace = THREE.SRGBColorSpace
+  // Fog would show the square it is drawn on.
+  const material = new THREE.MeshBasicMaterial({ map, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 })
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>
+      #ifdef USE_INSTANCING_COLOR
+        vColor.rgb = ${byLamp('instanceColor.r', 'vec3( 1.0, 0.36, 0.055 )', 'vec3( 0.23, 0.31, 0.42 )')};
+      #endif`)
+  }
   return new THREE.Mesh(
     new THREE.PlaneGeometry(twin ? 30 : 26, twin ? 38 : 26).rotateX(-Math.PI / 2).translate(0, 0.22, twin ? 0 : 2.1),
+    material)
+}
+
+/** What shops throw on the pavement in front of them: a metre along x, to be stretched, and out along +z. */
+export function makeSpill(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 64
+  const g = canvas.getContext('2d')!
+  const image = g.createImageData(64, 64)
+  for (let j = 0; j < 64; j++) {
+    for (let i = 0; i < 64; i++) {
+      const [end, out] = [Math.min(1, (0.5 - Math.abs((i + 0.5) / 64 - 0.5)) * 14), (j + 0.5) / 64]
+      image.data.fill(255 * end * (1 - out) ** 2 * Math.min(1, out * 12), (j * 64 + i) * 4, (j * 64 + i) * 4 + 3)
+      image.data[(j * 64 + i) * 4 + 3] = 255
+    }
+  }
+  g.putImageData(image, 0, 0)
+  const map = new THREE.CanvasTexture(canvas)
+  map.colorSpace = THREE.SRGBColorSpace
+  return new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 13).rotateX(-Math.PI / 2).translate(0, 0.2, 6.5),
     // Fog would show the square it is drawn on.
-    new THREE.MeshBasicMaterial({ map, color: '#ffb669', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }))
+    new THREE.MeshBasicMaterial({ map, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }))
+}
+
+/** The haze of light round the head of a lamp, always facing the camera. `heads` is where those are on the lamp. */
+export function makeHalo(heads: [x: number, y: number, z: number][]): THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> {
+  const geometry = mergeGeometries(heads.map(([x, y, z]) => {
+    const quad = new THREE.PlaneGeometry(1, 1)
+    quad.setAttribute('position', new THREE.Float32BufferAttribute([0, 1, 2, 3].flatMap(() => [x, y, z]), 3))
+    return quad
+  }))
+  return new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true,
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), lamps: LAMPS },
+    vertexShader: `uniform float lamps, fogDensity; varying vec2 across; varying vec3 glow;
+      void main() {
+        across = uv * 2.0 - 1.0;
+        vec4 at = viewMatrix * modelMatrix * instanceMatrix * vec4( position, 1.0 );
+        float far = length( at.xyz );
+        glow = ${byLamp('instanceColor.r', 'vec3( 1.0, 0.4, 0.07 )', 'vec3( 0.42, 0.6, 0.95 )')} * lamps * exp( - pow( far * fogDensity, 2.0 ) );
+        // As in a camera, it shrinks more slowly than the lamp does.
+        at.xy += across * ( 1.5 + 0.012 * far );
+        at.xyz *= 1.0 - min( 0.6 / far, 0.5 );
+        gl_Position = projectionMatrix * at;
+      }`,
+    fragmentShader: `varying vec2 across; varying vec3 glow;
+      void main() {
+        float r = length( across );
+        gl_FragColor = vec4( glow * ( 0.5 * pow( max( 1.0 - r, 0.0 ), 2.6 ) + 1.2 * ( 1.0 - smoothstep( 0.03, 0.13, r ) ) ), 1.0 );
+        #include <colorspace_fragment>
+      }`,
+  }))
 }
 
 /** A run of kerb, one metre long before it is stretched to about two. Painted ones stand higher, in half-metre blocks of
@@ -113,11 +195,11 @@ const makeKerb = (painted: boolean, u: number, v: number) => painted
   ? makeBlock(['#f0ece2', '#33332f', '#f0ece2', '#33332f'], { length: 1, height: 0.26, sunk: 0.28, depth: 0.2 }, u, v)
   : makeBlock(['#a5a198'], { length: 1, height: 0.14, sunk: 0.28, depth: 0.18 }, u, v)
 
-/** A long block painted in bands from end to end, or laid as separate stones `gap` apart. `u` and `v` are a plain part of the picture. */
-function makeBlock(bands: string[], { length, height, sunk, depth }: typeof PARAPET, u: number, v: number, gap = 0): THREE.BufferGeometry {
+/** A long block painted in bands from end to end. `u` and `v` are a plain part of the picture. */
+function makeBlock(bands: string[], { length, height, sunk, depth }: typeof PARAPET, u: number, v: number): THREE.BufferGeometry {
   const wide = length / bands.length
   return mergeGeometries(bands.map((band, i) => {
-    const part = new THREE.BoxGeometry(wide - gap, height + sunk, depth)
+    const part = new THREE.BoxGeometry(wide, height + sunk, depth)
       .translate((i + 0.5) * wide - length / 2, (height - sunk) / 2, 0)
     const { count } = part.attributes.position
     const tone = new THREE.Color(band).toArray()
@@ -149,7 +231,35 @@ function makeCurvedLamp(u: number, v: number): THREE.BufferGeometry {
     arm(1.65, 9.03, 2.5, 9.09, 0.1, 0.26),
   ]
   const lens = new THREE.BoxGeometry(0.2, 0.05, 0.6).translate(0, 8.93, 2.1)
-  return mergeGeometries([...steel.map((part) => [part, '#9097a0'] as const), [lens, '#e8e4d8'] as const].map(([part, colour]) => {
+  return painted([...steel.map((part): [THREE.BufferGeometry, string] => [part, '#9097a0']), [lens, '#e8e4d8']], u, v)
+}
+
+/** In metres: how far each pole stands from the middle of the median, how high the lamps are and how far out. */
+export const CROSSED = { foot: 1.05, high: 10.7, out: 5 }
+
+/** Two thin poles side by side across a median, each bent over to light the road beyond the other, as along Jinnah and
+ * Constitution Avenues. */
+function makeCrossedLamp(u: number, v: number): THREE.BufferGeometry {
+  const { foot, high, out } = CROSSED
+  const parts = [-1, 1].flatMap((side): [THREE.BufferGeometry, string][] => {
+    const z = side * -foot // from which it leans to `side`
+    const path = new THREE.CurvePath<THREE.Vector3>()
+    path.add(new THREE.LineCurve3(new THREE.Vector3(0, -0.4, z), new THREE.Vector3(0, 5, z)))
+    path.add(new THREE.CubicBezierCurve3(new THREE.Vector3(0, 5, z), new THREE.Vector3(0, 8.6, z), new THREE.Vector3(0, high - 0.3, side * 1.3), new THREE.Vector3(0, high, side * (out - 0.35))))
+    return [
+      [new THREE.TubeGeometry(path, 22, 0.065, 6), '#a3a9ad'],
+      [new THREE.CylinderGeometry(0.1, 0.11, 1.1, 8).translate(0, 0.5, z), '#8f959a'],
+      [new THREE.BoxGeometry(0.5, 0.3, 0.5).translate(0, 0, z), '#a19c91'],
+      [new THREE.BoxGeometry(0.27, 0.09, 0.8).translate(0, high + 0.03, side * out), '#3c4145'],
+      [new THREE.BoxGeometry(0.2, 0.04, 0.6).translate(0, high - 0.08, side * out), '#e8e4d8'],
+    ]
+  })
+  return painted(parts, u, v)
+}
+
+/** Parts each in one colour, joined. `u` and `v` are a plain part of the picture. */
+function painted(parts: [THREE.BufferGeometry, string][], u: number, v: number): THREE.BufferGeometry {
+  return mergeGeometries(parts.map(([part, colour]) => {
     const out = part.index ? part.toNonIndexed() : part
     const { count } = out.attributes.position
     const tone = new THREE.Color(colour).toArray()

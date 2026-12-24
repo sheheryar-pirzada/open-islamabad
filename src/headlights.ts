@@ -79,6 +79,15 @@ export class Headlights {
     this.beams.setMatrixAt(this.lit++, BEAM.makeRotationZ(-lean).setPosition(0, 0, head.z).premultiply(front))
   }
 
+  /** A lamp that only glows, such as a traffic light, facing along `fx` and `fz`. */
+  glow({ x, y, z }: THREE.Vector3, colour: number[], fx: number, fz: number) {
+    if (this.strength < 0.01 || this.lamps >= MOST * 4) return
+    const { position, color, facing } = this.points.geometry.attributes
+    position.setXYZ(this.lamps, x, y, z)
+    color.setXYZ(this.lamps, colour[0], colour[1], colour[2])
+    facing.setXYZ(this.lamps++, fx, 0, fz)
+  }
+
   /** Light the way for the player. */
   drive(car: THREE.Matrix4, head: Lamps) {
     this.own = true

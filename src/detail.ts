@@ -8,8 +8,9 @@ import * as THREE from 'three'
 import type { Dressing } from './dressing.ts'
 import { REFLECT_PARS } from './daylight.ts'
 import { areaSurface, groundUniforms, kerbed, prepareGround, roadside, SURFACE, SURFACE_PARS, WILD, type Patch } from './ground.ts'
-import { beside, CONSTITUTION } from './avenues.ts'
-import { BUSWAY, type Line } from './survey.ts'
+import { CROSSED_FROM } from './planting.ts'
+import type { Signals, Standing, Zebra } from './signals.ts'
+import { BUSWAY } from './survey.ts'
 import { CELL, type Cell, type City, type Tile } from './tiles.ts'
 
 const SIZE = 420 // metres
@@ -19,6 +20,9 @@ const LANE = 3.5
 const DASH = [30, 40] // decimetres of paint, and then of road, between lanes
 const EDGE = 4.5 // decimetres from the edge of a main road to the middle of the line along it
 const LINE = 3 // decimetres across. Any thinner and it breaks up, as the plan has only one pixel in two decimetres.
+/** Zebra crossings, in decimetres: how long and wide each bar is, the gap between them, and how far they lie beyond the line where cars stop. */
+const ZEBRA = { long: 30, bar: 5, gap: 6, beyond: 14 }
+const LAWN = 0.95
 const VERGE = 0.68 // thickness of the grass
 const APRON = 7 // decimetres of paving round a building
 const WATER = 8 // the kind of area
@@ -128,6 +132,7 @@ interface Sheet { canvas: HTMLCanvasElement; texture: THREE.CanvasTexture }
 
 export class Detail {
   dressing: Dressing | null = null
+  signals: Signals | null = null
   private city: City
   private sheets: Sheet[]
   private shown = -1
@@ -189,7 +194,8 @@ export class Detail {
     if (!planned) return
     const sheet = this.shown === 0 ? 1 : 0
     const centre = new THREE.Vector2(at.x, at.z)
-    this.job = { steps: draw(this.sheets[sheet].canvas, centre, tiles, this.city.tileSize, this.cells(at)), sheet, centre }
+    this.job = { steps: draw(this.sheets[sheet].canvas, centre, tiles, this.city.tileSize, this.cells(at),
+      this.signals?.around(at.x, at.z, SIZE / 2 + 20) ?? [], this.signals?.zebras(at.x, at.z, SIZE / 2 + 20) ?? []), sheet, centre }
   }
 
   /** Every cell that shows on a sheet, with the drives and lawns in it. */
@@ -210,7 +216,8 @@ function around({ x, z }: { x: number; z: number }): [x: number, z: number][] {
 
 interface Plan { cell: Cell; patches: Patch[] }
 
-function* draw(canvas: HTMLCanvasElement, centre: THREE.Vector2, tiles: Set<Tile>, tileSize: number, cells: Generator<Plan>): Generator<void> {
+function* draw(canvas: HTMLCanvasElement, centre: THREE.Vector2, tiles: Set<Tile>, tileSize: number, cells: Generator<Plan>,
+  stops: Standing[], zebras: Zebra[]): Generator<void> {
   const g = canvas.getContext('2d')!
   const size = canvas.width
   const scale = size / (SIZE * 10) // map coordinates are decimetres
@@ -328,6 +335,26 @@ function* draw(canvas: HTMLCanvasElement, centre: THREE.Vector2, tiles: Set<Tile
       }
       yield
     }
+    // Gardens in the middle of roundabouts, with a paved edge and paths across the larger ones.
+    for (const [x, z, r] of tile.islands()) {
+      const disc = (radius: number, surface: string) => {
+        g.beginPath()
+        g.arc((x - tile.x) * 10, (z - tile.z) * 10, radius * 10, 0, Math.PI * 2)
+        g.fillStyle = surface
+        g.fill()
+      }
+      disc(r, SURFACE.paving)
+      disc(r - 1.2, SURFACE.grass(LAWN))
+      if (r < CROSSED_FROM) continue
+      g.fillStyle = SURFACE.paving
+      for (const turn of [Math.PI / 4, -Math.PI / 4]) {
+        g.save()
+        g.transform(Math.cos(turn), Math.sin(turn), -Math.sin(turn), Math.cos(turn), (x - tile.x) * 10, (z - tile.z) * 10)
+        g.fillRect(-r * 10 + 5, -10, r * 20 - 10, 20)
+        g.restore()
+      }
+      disc(r * 0.2, SURFACE.paving)
+    }
     // Streams, railways and paths, then all the kerbs, so they never cut across a junction.
     for (const [i, line] of visible.entries()) {
       const { kind, width, points } = line
@@ -353,7 +380,7 @@ function* draw(canvas: HTMLCanvasElement, centre: THREE.Vector2, tiles: Set<Tile
     // which opens the lines wherever another road comes in.
     for (const line of visible) {
       const { kind, width, points } = line
-      if (kind > 1 || width === BUSWAY || tile.hilly(line) || bare(line, tile)) continue
+      if (kind > 1 || width === BUSWAY || tile.hilly(line)) continue
       for (const side of [-1, 1]) stroke(points, SURFACE.edge, LINE, side * (width * 5 - EDGE))
       yield
     }
@@ -369,15 +396,32 @@ function* draw(canvas: HTMLCanvasElement, centre: THREE.Vector2, tiles: Set<Tile
       yield
     }
     g.setLineDash([])
+    // Where cars stop, and where people cross, over the lines between lanes. Along the road is +x, and its left is -y.
+    const across = ({ x, z, ux, uz, width }: Zebra, paint: (half: number) => void) => {
+      g.save()
+      g.transform(ux, uz, -uz, ux, (x - tile.x) * 10, (z - tile.z) * 10)
+      paint(width * 5 - EDGE - LINE)
+      g.restore()
+    }
+    const bars = (from: number, half: number) => {
+      const { long, bar, gap } = ZEBRA
+      g.fillStyle = SURFACE.asphalt
+      g.fillRect(from - 5, -half, long + 10, half * 2)
+      g.fillStyle = SURFACE.marking
+      const count = Math.floor((half * 2 + gap) / (bar + gap))
+      const first = -(count * (bar + gap) - gap) / 2
+      for (let k = 0; k < count; k++) g.fillRect(from, first + k * (bar + gap), long, bar)
+    }
+    for (const stop of stops) {
+      across(stop, (half) => {
+        bars(ZEBRA.beyond, half)
+        g.fillRect(-2, -half, 5, stop.oneWay ? half * 2 : half - 1)
+      })
+    }
+    for (const zebra of zebras) across(zebra, (half) => bars(-ZEBRA.long / 2, half))
     g.lineCap = 'round'
     g.restore()
   }
-}
-
-/** Whether a road is part of the avenue that has no lines along its edges. */
-function bare({ points }: Line, tile: Tile): boolean {
-  for (let i = 0; i < points.length; i += 2) if (!beside(CONSTITUTION, tile.x + points[i] / 10, tile.z + points[i + 1] / 10)) return false
-  return true
 }
 
 /** Follow a line, or a parallel one `offset` to its side. */

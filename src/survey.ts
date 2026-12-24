@@ -5,6 +5,7 @@ import { CABINET, COURT, FOUNTAIN, GARDEN, PARLIAMENT, PRESIDENCY, within } from
 import type { World } from './world.ts'
 
 export const COMMERCIAL = 1
+const ISLAND = 45 // metres of radius beyond which a roundabout is more than a garden
 export const WATER = 8 // the last of these area kinds
 export const BUSWAY = 7 // metres wide, which no other road of its kind is
 
@@ -208,12 +209,27 @@ export class Parcel {
   look(i: number): Look {
     const { boxes } = this.data!
     const [x, z, w, d, , h] = boxes.subarray(i * 6, i * 6 + 6)
-    return lookOf(x, z, (w * d) / 100, h / 10, this.within(COMMERCIAL, this.x + x / 10, this.z + z / 10))
+    const at: [number, number] = [this.x + x / 10, this.z + z / 10]
+    return lookOf(x, z, (w * d) / 100, h / 10, this.within(COMMERCIAL, ...at), at)
   }
 
   /** The kind of mapped area at a world position, or -1. Small ones such as pitches count before what they lie in. */
   areaAt(x: number, z: number): number {
     return [7, 1, 4, 5, 3, 6, 2, 0].find((kind) => this.within(kind, x, z)) ?? -1
+  }
+
+  /** What sort of building an outline is. */
+  outlineLook(o: number, ring: THREE.Vector2[], area: number): Look {
+    const { points, height } = this.data!.outlines[o]
+    const [mx, mz] = middle(ring)
+    const at: [number, number] = [this.x + mx, this.z + mz]
+    return lookOf(points[0], points[1], area, height, this.commercial(...at), at)
+  }
+
+  /** The gardens in the middle of roundabouts, those on this tile. */
+  islands(): [x: number, z: number, radius: number][] {
+    const half = this.world.info.tile / 2
+    return (this.world.info.roundabouts ?? []).filter(([x, z, r]) => r < ISLAND && Math.abs(x - this.x) < half && Math.abs(z - this.z) < half)
   }
 
   /** Whether a world position is among shops and offices. */

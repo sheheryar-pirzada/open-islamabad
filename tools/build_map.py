@@ -9,7 +9,7 @@
 World axes: x = east, y = up, z = south, in metres from ORIGIN.
 
 public/map/
-  map.json     grid sizes, place names, sector outlines, landmark positions
+  map.json     grid sizes, place names, sector outlines, landmark positions, traffic lights, roundabouts
   height.bin   uint16 ground height, decimetres above sea level, CELL metres apart
   horizon.bin  the same, coarser and wider, for the distant hills
   t_X_Z.bin    one TILE x TILE square. Coordinates are int16 decimetres from the
@@ -33,6 +33,8 @@ import osmium
 import rasterio
 import shapely
 from scipy import ndimage
+from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA, OUT = ROOT / "data", ROOT / "public" / "map"
@@ -76,7 +78,9 @@ AREAS = {
 COMMERCIAL_AREA = 1
 MONUMENT = (33.69341, 73.06828)  # centre of the petals as mapped in OSM
 MOSQUE_FOUNTAIN = (33.72903, 73.03871)  # the round one, at the foot of the entrance steps
-CHECKED_HEIGHTS = {"Saudi Pak Tower": 80}  # important towers with no height in OSM
+CHECKED_HEIGHTS = {  # important towers with no height in OSM, and plazas whose floors can be counted in videos of I-8 Markaz
+    "Saudi Pak Tower": 80, "Pakland City Center": 20.5, "EOBI Building (Mall & Shopping Complex)": 17,
+}
 
 MODELLED = {  # and how far round each to clear, in metres
     "The Centaurus Mall": 13, "PIMS Metro Bus Station": 3, "Metro Bus Terminal 7th Avenue": 3,
@@ -239,6 +243,122 @@ def pack_sectors(outlines, places):
             at = max(parts, key=lambda p: p.area).representative_point()
             rings = [np.rint(shapely.get_coordinates(p.exterior)[:-1]).astype(int).tolist() for p in parts]
             out.append([name, [round(at.x), round(at.y)], rings])
+    return out
+
+
+# --- traffic lights and crossings --------------------------------------------
+
+STOP_BACK = 11  # metres from the middle of a junction to where cars stop, if only the middle is mapped
+SAME_JUNCTION = 45  # metres between traffic lights that work together
+
+
+def back_along(pts, i, step, far):
+    """The place `far` metres back along a way from its point `i`, and the way it runs from there."""
+    at, left = pts[i], far
+    j = i
+    while 0 <= j + step < len(pts):
+        leg = pts[j + step] - pts[j]
+        long = math.hypot(*leg)
+        if long >= left:
+            at = pts[j] + leg * (left / long)
+            break
+        at, left, j = pts[j + step], left - long, j + step
+    run = pts[i] - at
+    return at, run / (math.hypot(*run) or 1)
+
+
+def read_signals(path):
+    """Traffic lights as [x, z, heading, one-way, junction, phase, phases], one for each road that comes up to
+    one, and crossings as [x, z, heading]. The heading is that of the traffic, as an angle from +x towards +z.
+    Roads at one junction take turns, as they do in Islamabad: each has a phase of its own."""
+    lights, crossings, ways = set(), set(), []
+    met = defaultdict(int)  # how many ways lead off from each point
+    for o in osmium.FileProcessor(str(path)).with_locations():
+        t = o.tags
+        if o.is_node():
+            if t.get("highway") == "traffic_signals":
+                lights.add(o.id)
+            elif t.get("highway") == "crossing" and t.get("crossing") not in ("no", "unmarked"):
+                crossings.add(o.id)
+        elif o.is_way():
+            style = ROADS.get(t.get("highway"))
+            if not style or style[0] > 2 or t["highway"] in ("service", "busway") or t.get("tunnel") == "yes":
+                continue
+            nodes = [n for n in o.nodes if n.location.valid()]
+            if len(nodes) > 1:
+                ids = [n.ref for n in nodes]
+                for k, ref in enumerate(ids):
+                    met[ref] += (k > 0) + (k < len(ids) - 1)
+                ways.append((ids, project([(n.lon, n.lat) for n in nodes]), one_way(t), t.get("oneway") == "-1"))
+
+    junctions = np.array([pts[i] for ids, pts, _, _ in ways for i, ref in enumerate(ids) if met[ref] > 2])
+    near = cKDTree(junctions)
+    found, marked = [], {}
+    for ids, pts, single, against in ways:
+        for i, ref in enumerate(ids):
+            if ref in crossings and ref not in marked:
+                run = pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]
+                marked[ref] = [*np.round(pts[i], 1).tolist(), round(math.atan2(run[1], run[0]), 3)]
+            if ref not in lights:
+                continue
+            middle = met[ref] > 2
+            for step in ([1] if against else [-1]) if single else [-1, 1]:
+                if not 0 <= i + step < len(ids):
+                    continue
+                # Not on the short pieces inside a junction, between one carriageway and the other.
+                behind = ids[i + step:(i + 5 * step if i + 5 * step >= 0 else None):step]
+                if any(b in lights and math.dist(pts[i], pts[ids.index(b)]) < 32 for b in behind):
+                    continue
+                at, run = back_along(pts, i, step, STOP_BACK if middle else 6)
+                if not middle:
+                    at = pts[i]
+                    # On a two-way road, one that is off to the side of a junction is for those coming up to it.
+                    away, k = near.query(pts[i])
+                    if not single and away < 40 and np.dot(junctions[k] - pts[i], run) < 0:
+                        continue
+                if any(math.dist(at, it[0]) < 9 and np.dot(run, it[1]) > 0.8 for it in found):
+                    continue
+                if abs(at[0]) < -X0 and abs(at[1]) < -Z0:
+                    found.append((at, run, single))
+
+    out = []
+    if found:
+        places = cKDTree(np.array([at for at, _, _ in found]))
+        links = places.sparse_distance_matrix(places, SAME_JUNCTION)
+        groups = connected_components(links, directed=False)[1]
+        for group in range(groups.max() + 1):
+            members = [found[k] for k in np.flatnonzero(groups == group)]
+            first = math.atan2(members[0][1][1], members[0][1][0])
+            turns = [round((math.atan2(run[1], run[0]) - first) / (math.pi / 2)) % 4 for _, run, _ in members]
+            order = sorted(set(turns))
+            for (at, run, single), turn in zip(members, turns):
+                out.append([*np.round(at, 1).tolist(), round(math.atan2(run[1], run[0]), 3), int(single),
+                            group, order.index(turn), len(order)])
+    return out, [it for it in marked.values() if abs(it[0]) < -X0 and abs(it[1]) < -Z0]
+
+
+def read_roundabouts(path):
+    """The islands of roundabouts as [x, z, radius]. Some are mapped in several pieces, which share their ends."""
+    pieces = []
+    for o in osmium.FileProcessor(str(path)).with_locations():
+        if not o.is_way() or o.tags.get("junction") != "roundabout" or o.tags.get("highway") not in ROADS:
+            continue
+        nodes = [n for n in o.nodes if n.location.valid()]
+        ids, pts = {n.ref for n in nodes}, project([(n.lon, n.lat) for n in nodes])
+        width = ROADS[o.tags["highway"]][1]
+        for other in [it for it in pieces if it[0] & ids]:
+            pieces.remove(other)
+            ids, pts, width = ids | other[0], np.vstack([pts, other[1]]), max(width, other[2])
+        pieces.append((ids, pts, width))
+    out = []
+    for _, pts, width in pieces:
+        hull = shapely.convex_hull(shapely.multipoints(pts))
+        x, z = hull.centroid.coords[0]
+        away = np.hypot(*(pts - [x, z]).T)
+        radius = away.min() - width / 2
+        # Only whole ones that are round.
+        if radius > 3 and away.max() < away.min() * 1.35 and abs(x) < -X0 and abs(z) < -Z0:
+            out.append(np.round([x, z, radius], 1).tolist())
     return out
 
 
@@ -662,12 +782,15 @@ def main():
         x, z = project([(lon, lat)])[0]
         if abs(x) < -X0 and abs(z) < -Z0:
             out_places.append([name, kind, round(x), round(z)])
+    signals, crossings = read_signals(DATA / "islamabad.osm.pbf")
+    roundabouts = read_roundabouts(DATA / "islamabad.osm.pbf")
     (OUT / "map.json").write_text(json.dumps({
         "tile": TILE, "nx": NX, "nz": NZ, "x0": X0, "z0": Z0, "cell": CELL,
         "horizon": {"cell": HCELL, "halfX": HX, "halfZ": HZ},
         "origin": [LAT0, LON0], "metresPerDegree": [M_LAT, M_LON],
         "landmarks": marks, "underpasses": [underpass], "flyovers": [flyover], "places": out_places,
         "sectors": pack_sectors(outlines, places),
+        "signals": signals, "crossings": crossings, "roundabouts": roundabouts,
     }, ensure_ascii=False))
     log(f"wrote {NX * NZ} tiles, {size / 1e6:.1f} MB, plus {(ground.size + horizon.size) * 2 / 1e6:.1f} MB of terrain")
 
