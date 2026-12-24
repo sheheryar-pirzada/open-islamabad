@@ -27,7 +27,8 @@
     "crowd": "node tools/build_crowd.mjs && npm run riders",
     "riders": "node tools/build_riders.mjs",
     "route": "uv run tools/build_route.py",
-    "sounds": "uv run tools/build_sounds.py"
+    "sounds": "uv run tools/build_sounds.py",
+    "packer": "uv run tools/build_packer.py"
   },
   "devDependencies": {
     "@gltf-transform/cli": "^4.5.1",

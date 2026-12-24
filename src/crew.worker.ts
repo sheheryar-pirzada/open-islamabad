@@ -1,5 +1,5 @@
 /** The other end of crew.ts. It has its own copy of the map, and does one job at a time, the most urgent first. */
-import { compress } from './bc7.ts'
+import { Packer } from './bc7.ts'
 import type { Job, Post, Reply } from './crew.ts'
 import { keptClear, within, type Plot } from './keepout.ts'
 import { Levels } from './levels.ts'
@@ -19,7 +19,8 @@ let survey: Survey
 let planting: Planting
 let plots: Plot[] = []
 let joining: { net: RoadNet; steps: Generator<void> } | null = null
-let packing: ReturnType<typeof compress> | null = null
+let packer: Packer
+let packing: ReturnType<Packer['pack']> | null = null
 let brush: OffscreenCanvasRenderingContext2D | null = null
 const jobs: { id: number; job: Job }[] = []
 const recent: Parcel[] = []
@@ -43,6 +44,7 @@ onmessage = ({ data }: MessageEvent<Post>) => {
     survey = new Survey(world, (ix, iz) => new Parcel(world, ix, iz))
     new Levels(world, survey) // which the world takes on
   } else if (news.type === 'tile') survey.all[news.tile].read(news.map)
+  else if (news.type === 'packer') packer = new Packer(news.module)
   else {
     plots = news.plots
     planting = new Planting(world, survey, keptClear(world, plots, news.lanes), news.planted)
@@ -85,7 +87,7 @@ function perform(job: Job): { answer: unknown; transfer: Transferable[] } | null
       return { answer: cover satisfies Packed | null, transfer: cover ? [cover.data.buffer as ArrayBuffer] : [] }
     }
     case 'picture': {
-      packing ??= compress(draw(job.tile, job.level), PAINT[job.level].pixels)
+      packing ??= packer.pack(draw(job.tile, job.level), PAINT[job.level].pixels)
       const end = performance.now() + SLICE
       while (performance.now() < end) {
         const { done, value } = packing.next()
@@ -124,7 +126,9 @@ function draw(tile: number, level: number): Uint8ClampedArray {
   brush.canvas.width = brush.canvas.height = side
   paintGround(brush, survey.all[tile], world.info.tile, level, side)
   brush.setTransform(1, 0, 0, 1, 0, 0)
-  return brush.getImageData(0, 0, side, side).data
+  const { data } = brush.getImageData(0, 0, side, side)
+  brush.canvas.width = brush.canvas.height = 1 // which gives its memory back
+  return data
 }
 
 /** Let go of the tiles that were sorted into cells longest ago. */

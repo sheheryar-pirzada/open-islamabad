@@ -4,7 +4,7 @@ import { POUR, REFLECT, TIME, WET, WIND } from './daylight.ts'
 import { sizes } from './bc7.ts'
 import type { Crew } from './crew.ts'
 import { GROUND_FRAGMENT, GROUND_PARS } from './detail.ts'
-import { wallMaterial, wallShadows } from './facade.ts'
+import { SORTS, wallMaterial, wallShadows, type Wall } from './facade.ts'
 import { groundUniforms, RELIEF_FRAGMENT, SHINE_FRAGMENT } from './ground.ts'
 import { PAINT, paintGround } from './paint.ts'
 import { timed } from './timing.ts'
@@ -25,8 +25,7 @@ const TERRAIN = [
 const MIN_SIZE = 0.0022
 const OUTLINES_WITHIN = 11000
 const SHADOWS_WITHIN = 2500
-/** Ground pictures from this level on are swapped for ones packed by the worker, a few at a time. */
-const PACKED = 2
+/** Ground pictures are swapped for ones packed by the worker, a few at a time. */
 const PACKING = 3
 /** Tiles to keep sorted into cells. The farthest are let go of first. */
 const SORTED = 40
@@ -39,10 +38,8 @@ function makeBox(): THREE.BufferGeometry {
 }
 
 const BOX = makeBox()
-const BOX_WALLS = wallMaterial('boxes')
-const WALLS = wallMaterial('walls')
-const ROOFS = wallMaterial('roofs')
-const WALL_SHADOWS = wallShadows()
+const LOOKS = { boxes: wallMaterial('boxes'), walls: wallMaterial('walls'), roofs: wallMaterial('roofs') }
+const SHADOWS = { boxes: wallShadows('boxes'), walls: wallShadows('walls'), roofs: wallShadows('roofs') }
 /** A wall one metre along x and one up, to be stretched between two corners. */
 const WALL = new THREE.BufferGeometry()
 WALL.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], 3))
@@ -107,11 +104,21 @@ export function groundMaterial(trenches: Underpass[]): THREE.MeshLambertMaterial
 }
 
 /** Let go of the copy in main memory once the graphics card has it. */
-function release(this: THREE.BufferAttribute) {
+function release(this: THREE.BufferAttribute | THREE.InterleavedBuffer) {
   ;(this as { array: unknown }).array = null
 }
-function handOver(...attributes: (THREE.BufferAttribute | null)[]) {
-  for (const it of attributes) it?.onUpload(release)
+
+/** A colour as three bytes, and what sort of building it is as another. */
+function tint(out: Uint8Array, at: number, { r, g, b }: THREE.Color, sort: number) {
+  out.set([Math.round(r * 255), Math.round(g * 255), Math.round(b * 255), Math.round(sort * SORTS)], at)
+}
+
+/** Ordinary buildings, or part of them. */
+function wallMesh<T extends THREE.BufferGeometry>(geometry: T, of: Wall): THREE.Mesh<T> {
+  const mesh = new THREE.Mesh(geometry, LOOKS[of])
+  mesh.customDepthMaterial = SHADOWS[of]
+  mesh.receiveShadow = true
+  return mesh
 }
 
 export class Tile extends Parcel {
@@ -126,7 +133,7 @@ export class Tile extends Parcel {
   distance = Infinity
   private culledAt = -1
   terrain: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>
-  boxes: THREE.InstancedMesh | null = null
+  boxes: THREE.Mesh<THREE.InstancedBufferGeometry> | null = null
   boxSizes = new Float32Array(0)
   outlines: { walls: THREE.Mesh<THREE.InstancedBufferGeometry>; roofs: THREE.Mesh } | null = null
   outlineSizes = new Float32Array(0)
@@ -145,6 +152,18 @@ export class Tile extends Parcel {
     this.terrain = new THREE.Mesh(new THREE.BufferGeometry(), groundMaterial(trenches))
     this.terrain.receiveShadow = true
     this.group.add(this.terrain)
+  }
+
+  /** Have the graphics card take these in the next frame, so that they need not be kept here. A shape is
+   * sent when it is first drawn, so this one is drawn once wherever it is. */
+  private handOver(mesh: THREE.Mesh, ...attributes: (THREE.BufferAttribute | THREE.InterleavedBuffer)[]) {
+    for (const it of attributes) it.onUpload(release)
+    mesh.frustumCulled = false
+    mesh.onAfterRender = () => {
+      mesh.frustumCulled = true
+      mesh.onAfterRender = () => {}
+      this.culledAt = -1
+    }
   }
 
   measure(camera: THREE.Vector3) {
@@ -198,7 +217,7 @@ export class Tile extends Parcel {
     geometry.setAttribute('color', new THREE.BufferAttribute(colour, 3))
     geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
     geometry.computeBoundingSphere()
-    handOver(...Object.values(geometry.attributes) as THREE.BufferAttribute[])
+    this.handOver(this.terrain, ...Object.values(geometry.attributes) as THREE.BufferAttribute[])
     this.terrain.geometry.dispose()
     this.terrain.geometry = geometry
     this.terrainLevel = level
@@ -273,35 +292,37 @@ export class Tile extends Parcel {
   buildBoxes() {
     const { boxes, boxCount } = this.data!
     if (!boxCount) return
-    const mesh = new THREE.InstancedMesh(BOX.clone(), BOX_WALLS, boxCount)
-    const looks = new Float32Array(boxCount * 4)
+    const rise = new Float32Array(boxCount * 3)
+    const colours = new Uint8Array(boxCount * 4)
     this.boxSizes = new Float32Array(boxCount)
-    const matrix = new THREE.Matrix4()
     let low = Infinity
     let high = -Infinity
     for (let i = 0; i < boxCount; i++) {
-      const { x, z, w, d, angle, base, top } = this.box(i)
-      const cos = Math.cos(angle)
-      const sin = Math.sin(angle)
-      matrix.set(cos * w, 0, sin * d, x, 0, top - base, 0, base, -sin * w, 0, cos * d, z, 0, 0, 0, 1)
-      mesh.setMatrixAt(i, matrix)
+      const { w, d, base, top } = this.box(i)
       const { sort, seed, colour } = this.look(i)
-      const height = boxes[i * 6 + 5] / 10
-      mesh.setColorAt(i, colour)
-      looks.set([sort, seed, top - height - base, height], i * 4)
+      rise.set([base, top, seed], i * 3)
+      tint(colours, i * 4, colour, sort)
       this.boxSizes[i] = Math.sqrt(w * d) + boxes[i * 6 + 5] / 10
       low = Math.min(low, base)
       high = Math.max(high, top)
     }
-    mesh.geometry.setAttribute('look', new THREE.InstancedBufferAttribute(looks, 4))
-    mesh.boundingSphere = new THREE.Sphere(
+    const shape = new THREE.InstancedBufferGeometry()
+    shape.setIndex(BOX.index)
+    for (const name of ['position', 'normal']) shape.setAttribute(name, BOX.attributes[name])
+    // The rest is as it comes in the map.
+    const map = new THREE.InstancedInterleavedBuffer(boxes, 6)
+    const [heights, looks] = [new THREE.InstancedBufferAttribute(rise, 3), new THREE.InstancedBufferAttribute(colours, 4, true)]
+    shape.setAttribute('place', new THREE.InterleavedBufferAttribute(map, 4, 0))
+    shape.setAttribute('turn', new THREE.InterleavedBufferAttribute(map, 2, 4))
+    shape.setAttribute('rise', heights)
+    shape.setAttribute('color', looks)
+    shape.boundingSphere = new THREE.Sphere(
       new THREE.Vector3(0, (low + high) / 2, 0),
       Math.hypot(this.world.info.tile * 0.75, (high - low) / 2),
     )
-    mesh.receiveShadow = true
-    handOver(mesh.instanceMatrix, mesh.instanceColor, mesh.geometry.attributes.look as THREE.BufferAttribute)
-    this.boxes = mesh
-    this.group.add(mesh)
+    this.boxes = wallMesh(shape, 'boxes')
+    this.handOver(this.boxes, map, heights, looks)
+    this.group.add(this.boxes)
   }
 
   buildOutlines() {
@@ -312,32 +333,29 @@ export class Tile extends Parcel {
     this.roofEnds = new Uint32Array(n)
     const points = outlines.reduce((sum, { points }) => sum + points.length / 2, 0)
     // One of each for a wall, which the graphics card makes into its four corners.
-    const ends = new Float32Array(points * 4)
+    const ends = new Int16Array(points * 4)
     const rise = new Float32Array(points * 4)
-    const sort = new Float32Array(points * 2)
-    const tint = new Float32Array(points * 3)
     // And one for each corner of a roof.
-    const position = new Float32Array(points * 3)
-    const look = new Float32Array(points * 3)
-    const colour = new Float32Array(points * 3)
+    const corners = new Int16Array(points * 2)
+    const tops = new Float32Array(points * 2)
+    const colours = new Uint8Array(points * 4) // for both
     const index = new (points > 65535 ? Uint32Array : Uint16Array)(points * 3)
     const box = new THREE.Box3()
     const [low, high] = [new THREE.Vector3(), new THREE.Vector3()]
+    const tenths = (metres: number) => Math.round(metres * 10)
     let v = 0
     let used = 0
     outlines.forEach(({ height }, o) => {
       const { ring, area, base, top } = this.outline(o)
-      const { sort: kind, seed, colour: c } = this.outlineLook(o, ring, area)
+      const { sort, seed, colour } = this.outlineLook(o, ring, area)
       const first = v
       ring.forEach((a, i) => {
         const b = ring[(i + 1) % ring.length]
-        ends.set([a.x, a.y, b.x, b.y], v * 4)
-        rise.set([base, top, seed, a.distanceTo(b) || 1], v * 4)
-        sort.set([kind, height], v * 2)
-        c.toArray(tint, v * 3)
-        position.set([a.x, top, a.y], v * 3)
-        look.set([kind, seed, height], v * 3)
-        c.toArray(colour, v * 3)
+        ends.set([tenths(a.x), tenths(a.y), tenths(b.x), tenths(b.y)], v * 4)
+        rise.set([base, top, seed, height], v * 4)
+        corners.set([tenths(a.x), tenths(a.y)], v * 2)
+        tops.set([top, seed], v * 2)
+        tint(colours, v * 4, colour, sort)
         box.expandByPoint(low.set(a.x, base, a.y)).expandByPoint(high.set(a.x, top, a.y))
         v++
       })
@@ -350,30 +368,23 @@ export class Tile extends Parcel {
       this.wallEnds[o] = v
       this.roofEnds[o] = used
     })
-    const walls = new THREE.InstancedBufferGeometry()
-    walls.setIndex(WALL.index)
-    walls.setAttribute('position', WALL.attributes.position)
-    const roofs = new THREE.BufferGeometry()
-    roofs.setIndex(new THREE.BufferAttribute(index.slice(0, used), 1))
-    const each: [THREE.BufferGeometry, string, THREE.BufferAttribute][] = [
-      [walls, 'ends', new THREE.InstancedBufferAttribute(ends, 4)], [walls, 'rise', new THREE.InstancedBufferAttribute(rise, 4)],
-      [walls, 'sort', new THREE.InstancedBufferAttribute(sort, 2)], [walls, 'color', new THREE.InstancedBufferAttribute(tint, 3)],
-      [roofs, 'position', new THREE.BufferAttribute(position, 3)], [roofs, 'look', new THREE.BufferAttribute(look, 3)],
-      [roofs, 'color', new THREE.BufferAttribute(colour, 3)],
-    ]
-    for (const [geometry, name, attribute] of each) {
-      geometry.setAttribute(name, attribute)
-      handOver(attribute)
-    }
-    handOver(roofs.index)
-    walls.boundingSphere = box.getBoundingSphere(new THREE.Sphere())
-    roofs.boundingSphere = walls.boundingSphere.clone()
-    this.outlines = { walls: new THREE.Mesh(walls, WALLS), roofs: new THREE.Mesh(roofs, ROOFS) }
-    this.outlines.walls.customDepthMaterial = WALL_SHADOWS
-    for (const mesh of Object.values(this.outlines)) {
-      mesh.receiveShadow = true
-      this.group.add(mesh)
-    }
+    const wallShape = new THREE.InstancedBufferGeometry()
+    wallShape.setIndex(WALL.index)
+    wallShape.setAttribute('position', WALL.attributes.position)
+    const ofWalls = { ends: new THREE.InstancedBufferAttribute(ends, 4), rise: new THREE.InstancedBufferAttribute(rise, 4), color: new THREE.InstancedBufferAttribute(colours, 4, true) }
+    const roofShape = new THREE.BufferGeometry()
+    const triangles = new THREE.BufferAttribute(index.slice(0, used), 1)
+    roofShape.setIndex(triangles)
+    const ofRoofs = { position: new THREE.BufferAttribute(corners, 2), rise: new THREE.BufferAttribute(tops, 2), color: new THREE.BufferAttribute(colours, 4, true) }
+    for (const [name, attribute] of Object.entries(ofWalls)) wallShape.setAttribute(name, attribute)
+    for (const [name, attribute] of Object.entries(ofRoofs)) roofShape.setAttribute(name, attribute)
+    wallShape.boundingSphere = box.getBoundingSphere(new THREE.Sphere())
+    roofShape.boundingSphere = wallShape.boundingSphere.clone()
+    const [walls, roofs] = [wallMesh(wallShape, 'walls'), wallMesh(roofShape, 'roofs')]
+    this.handOver(walls, ...Object.values(ofWalls))
+    this.handOver(roofs, triangles, ...Object.values(ofRoofs))
+    this.outlines = { walls, roofs }
+    this.group.add(walls, roofs)
   }
 
   dropOutlines() {
@@ -393,8 +404,9 @@ export class Tile extends Parcel {
     const smallest = this.distance * MIN_SIZE
     const shadows = this.distance < SHADOWS_WITHIN
     if (this.boxes) {
-      this.boxes.count = countAbove(this.boxSizes, smallest)
-      this.boxes.visible = this.boxes.count > 0
+      const n = countAbove(this.boxSizes, smallest)
+      this.boxes.geometry.instanceCount = n
+      this.boxes.visible = n > 0 || !this.boxes.frustumCulled
       this.boxes.castShadow = shadows
     }
     if (this.outlines) {
@@ -402,7 +414,8 @@ export class Tile extends Parcel {
       const { walls, roofs } = this.outlines
       walls.geometry.instanceCount = n ? this.wallEnds[n - 1] : 0
       roofs.geometry.setDrawRange(0, n ? this.roofEnds[n - 1] : 0)
-      walls.visible = roofs.visible = n > 0
+      // Those still to be handed over are drawn even when there are none to see.
+      for (const it of [walls, roofs]) it.visible = n > 0 || !it.frustumCulled
       walls.castShadow = roofs.castShadow = shadows
     }
   }
@@ -477,7 +490,7 @@ export class City extends Survey<Tile> {
       if (tile.data) {
         const paint = levelFor(PAINT, tile.distance, tile.paintLevel)
         // The first picture, or a finer one, is drawn here and now. To replace one that is as fine or finer, a packed one can take its time.
-        if (packs && paint >= PACKED && tile.paintLevel >= 0 && paint >= tile.paintLevel) {
+        if (packs && tile.paintLevel >= 0 && paint >= tile.paintLevel) {
           if (paint !== tile.paintLevel || !tile.packed) this.pack(tile, paint)
         } else if (paint !== tile.paintLevel) {
           work.push(() => timed(`paint ${PAINT[paint].pixels}`, () => {

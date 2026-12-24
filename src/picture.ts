@@ -81,7 +81,8 @@ export class Picture {
 
   constructor() {
     this.seen = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.HalfFloatType, samples: 4, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter,
+      // Half the size of the usual format, with fewer steps of each colour: see the end of the sky in scenery.ts.
+      format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type, samples: 4, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter,
       depthTexture: new THREE.DepthTexture(1, 1, THREE.FloatType),
     })
     this.shade = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false })

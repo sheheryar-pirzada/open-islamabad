@@ -3,6 +3,7 @@ import './style.css'
 import { Atlas } from './atlas.ts'
 import { Atmosphere, TIME_CHOICES } from './atmosphere.ts'
 import { Soundscape } from './audio.ts'
+import { loadPacker } from './bc7.ts'
 import { Benches } from './benches.ts'
 import { Buses, loadRoute } from './buses.ts'
 import { Campus } from './campus.ts'
@@ -78,7 +79,12 @@ async function start() {
   const crew = Crew.start(world)
   city.upload = (texture) => renderer.initTexture(texture)
   city.onTile = (tile, map) => crew?.tell({ type: 'tile', tile: tile.index, map })
-  if (renderer.extensions.has('EXT_texture_compression_bptc')) city.packer = crew
+  if (crew && renderer.extensions.has('EXT_texture_compression_bptc')) {
+    loadPacker().then((module) => {
+      crew.tell({ type: 'packer', module })
+      city.packer = crew
+    }).catch(console.warn) // and the pictures stay as they are, which only takes more memory
+  }
   const benches = new Benches(world, city)
   const detail = new Detail(city, anisotropy)
   const sky = makeSky()

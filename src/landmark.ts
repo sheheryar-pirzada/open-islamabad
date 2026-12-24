@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { DAY, LAMPS, REFLECT, REFLECT_PARS } from './daylight.ts'
 import { covers, local, type Plot, type Shape } from './keepout.ts'
+import { spend } from './load.ts'
 import type { Grounds } from './scenery.ts'
 
 const THIN = 700 // metres beyond which railings are too fine to draw
@@ -33,7 +34,10 @@ export abstract class Landmark implements Grounds {
         continue
       }
       const { color, map, name } = part.material as THREE.MeshStandardMaterial
-      if (map) map.anisotropy = anisotropy
+      if (map) {
+        map.anisotropy = anisotropy
+        spend(map)
+      }
       const material = new THREE.MeshLambertMaterial({ color, map, side: THREE.DoubleSide })
       if (name === 'lamp') material.emissive.set('#8a7f63')
       finish(material, name)

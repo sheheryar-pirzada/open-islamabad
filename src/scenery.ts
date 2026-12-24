@@ -89,6 +89,10 @@ export function makeSky(): THREE.Mesh {
             c = mix( c, tone, cover * 0.96 );
           }
           c += beyond * ( 1.0 - cover ) * ( 1.0 - thick );
+          #ifndef TONE_MAPPING
+            // What picture.ts has this drawn to rounds down to one of few steps, blue having the fewest. A little noise keeps them from showing.
+            c += exp2( floor( log2( max( c, 1e-4 ) ) ) - vec3( 6.0, 6.0, 5.0 ) ) * fract( 52.9829 * fract( dot( gl_FragCoord.xy, vec2( 0.06711, 0.00584 ) ) ) );
+          #endif
           gl_FragColor = vec4( c, 1.0 );
           #include <tonemapping_fragment>
           #include <colorspace_fragment>

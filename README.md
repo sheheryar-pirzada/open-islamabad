@@ -65,6 +65,10 @@ The clouds and the rain are made in Blender too, with `npm run clouds` and `npm 
 
 To see some weather, add `?weather=` and a [WMO code](https://open-meteo.com/en/docs#weather_variable_documentation) to the address: 2 for scattered clouds, 3 for overcast or 65 for heavy rain. `&time=evening` picks the time of day.
 
+## Ground pictures
+
+The roads and parks seen from a distance are pictures, drawn as you play and then packed small for the graphics card. The packing is done by `src/bc7.c`, compiled to WebAssembly. `npm run packer` compiles it again after a change, and needs only uv.
+
 ## Sounds
 
 Footsteps, rain, trees and crickets are recordings, softened and cut up by `npm run sounds`. The wind, the road, the engine and the music are made as you play.

@@ -41,29 +41,47 @@ export function lookOf(x: number, z: number, area: number, height: number, comme
   return { kind, sort: kind + style / 10, seed, colour }
 }
 
-/** Walls of outlined buildings: the corners at each end, then the bottom, top, seed and length, then the kind and height. */
-const WALL = 'attribute vec4 ends, rise; attribute vec2 sort;'
-// Picked rather than mixed, which can be a hair out and let light through the corners.
-const STRETCHED = 'vec3 transformed = vec3( position.x > 0.5 ? ends.zw : ends.xy, position.y > 0.5 ? rise.y : rise.x ).xzy;'
+/** Which part of them: whole ones that are boxes, or the walls and roofs of those with an outline. */
+export type Wall = 'boxes' | 'walls' | 'roofs'
+/** The sort is kept in a byte with the colour, as this many times what it is. */
+export const SORTS = 50
 
-/** What casts the shadows of those. */
-export function wallShadows(): THREE.MeshDepthMaterial {
+/**
+ * What each comes with, which is little, as there are so many. Lengths along the ground are in tenths of a metre.
+ * - Boxes: the middle and size, then the angle and height, then the bottom, top and seed.
+ * - Walls: the corners at each end, then the bottom, top, seed and height.
+ * - Roofs: each corner, then the top and seed.
+ */
+const GIVEN: Record<Wall, string> = {
+  boxes: 'attribute vec4 place; attribute vec2 turn; attribute vec3 rise;',
+  walls: 'attribute vec4 ends, rise;',
+  roofs: 'attribute vec2 rise;',
+}
+const SWING = 'float swing = turn.x / 10000.0; mat2 swung = mat2( cos( swing ), - sin( swing ), sin( swing ), cos( swing ) );'
+/** Where that puts a corner. */
+const PUT: Record<Wall, string> = {
+  boxes: `vec3 size = vec3( place.z / 10.0, rise.y - rise.x, place.w / 10.0 ), transformed = position * size;
+    transformed.xz = swung * transformed.xz + place.xy / 10.0; transformed.y += rise.x;`,
+  // Picked rather than mixed, which can be a hair out and let light through the corners.
+  walls: 'vec3 transformed = vec3( ( position.x > 0.5 ? ends.zw : ends.xy ) / 10.0, position.y > 0.5 ? rise.y : rise.x ).xzy;',
+  roofs: 'vec3 transformed = vec3( position.x / 10.0, rise.x, position.y / 10.0 );',
+}
+
+/** What casts their shadows. */
+export function wallShadows(of: Wall): THREE.MeshDepthMaterial {
   const material = new THREE.MeshDepthMaterial()
-  material.customProgramCacheKey = () => 'wall-shadows'
+  material.customProgramCacheKey = () => `shadows-${of}`
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${WALL}`)
-      .replace('#include <begin_vertex>', STRETCHED)
+      .replace('#include <common>', `#include <common>\n${GIVEN[of]}`)
+      .replace('#include <begin_vertex>', `${of === 'boxes' ? SWING : ''}\n${PUT[of]}`)
   }
   return material
 }
 
-/**
- * Walls work out where the windows go from their size. `look` is kind, seed, how far the ground
- * is above the bottom of the walls (for boxes, as roofs do without) and height.
- */
-export function wallMaterial(of: 'boxes' | 'walls' | 'roofs'): THREE.MeshLambertMaterial {
-  const material = new THREE.MeshLambertMaterial({ vertexColors: of !== 'boxes' })
+/** Walls work out where the windows go from their size. */
+export function wallMaterial(of: Wall): THREE.MeshLambertMaterial {
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true })
   material.customProgramCacheKey = () => `walls-${of}`
   // Only boxes come with normals. Without this, shadows would fall on the others as if they had none.
   if (of !== 'boxes') material.defines = { HAS_NORMAL: '' }
@@ -71,29 +89,38 @@ export function wallMaterial(of: 'boxes' | 'walls' | 'roofs'): THREE.MeshLambert
     Object.assign(shader.uniforms, REFLECT, { lamps: LAMPS, signs: { value: shopSigns() } })
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
-        ${{ boxes: 'attribute vec4 look;', walls: WALL, roofs: 'attribute vec3 look;' }[of]}
+        ${GIVEN[of]}
         varying vec4 onWall; varying vec3 onLook; varying vec2 onRoof;`)
       .replace('#include <beginnormal_vertex>', {
-        boxes: '#include <beginnormal_vertex>', walls: 'vec3 objectNormal = vec3( ends.w - ends.y, 0.0, ends.x - ends.z ) / rise.w;', roofs: 'vec3 objectNormal = vec3( 0.0, 1.0, 0.0 );',
+        boxes: `${SWING}
+        vec3 objectNormal = normal;
+        objectNormal.xz = swung * normal.xz;`,
+        walls: `
+        float run = distance( ends.xy, ends.zw ) / 10.0;
+        if ( run == 0.0 ) run = 1.0;
+        vec3 objectNormal = vec3( ends.w - ends.y, 0.0, ends.x - ends.z ) / ( run * 10.0 );`,
+        roofs: 'vec3 objectNormal = vec3( 0.0, 1.0, 0.0 );',
       }[of])
-      .replace('#include <begin_vertex>', `${of === 'walls' ? STRETCHED : '#include <begin_vertex>'}
+      .replace('#include <begin_vertex>', `${PUT[of]}
+        float sort = floor( color.a * 255.0 + 0.5 ) / ${SORTS}.0;
         ${{
+          // How far up a wall is from the ground, which is above the bottom of it on a slope.
           boxes: `
-        vec3 size = vec3( length( instanceMatrix[ 0 ].xyz ), length( instanceMatrix[ 1 ].xyz ), length( instanceMatrix[ 2 ].xyz ) );
+        float height = turn.y / 10.0;
         bool endWall = abs( normal.x ) > 0.5;
         float along = endWall ? size.z : size.x;
-        onWall = vec4( ( ( endWall ? -sign( normal.x ) * position.z : sign( normal.z ) * position.x ) + 0.5 ) * along, position.y * size.y - look.z, along, look.w );
+        onWall = vec4( ( ( endWall ? -sign( normal.x ) * position.z : sign( normal.z ) * position.x ) + 0.5 ) * along, position.y * size.y - ( size.y - height ), along, height );
         onRoof = position.xz * size.xz;
-        onLook = vec3( look.x, look.y + ( endWall ? 0.31 : 0.0 ) + ( normal.x + normal.z ) * 0.07, normal.y );
+        onLook = vec3( sort, rise.z + ( endWall ? 0.31 : 0.0 ) + ( normal.x + normal.z ) * 0.07, normal.y );
         `, walls: `
         // Outlines go round so that their walls run from right to left, as seen from outside.
-        onWall = vec4( position.x > 0.5 ? 0.0 : rise.w, position.y > 0.5 ? sort.y : rise.x - ( rise.y - sort.y ), rise.w, sort.y );
+        onWall = vec4( position.x > 0.5 ? 0.0 : run, position.y > 0.5 ? rise.w : rise.x - ( rise.y - rise.w ), run, rise.w );
         onRoof = transformed.xz;
-        onLook = vec3( sort.x, rise.z + fract( rise.w * 7.31 ) * 0.4, 0.0 );
+        onLook = vec3( sort, rise.z + fract( run * 7.31 ) * 0.4, 0.0 );
         `, roofs: `
-        onWall = vec4( 0.0, 0.0, 0.0, look.z );
-        onRoof = position.xz;
-        onLook = vec3( look.xy, 1.0 );
+        onWall = vec4( 0.0 );
+        onRoof = transformed.xz;
+        onLook = vec3( sort, rise.y, 1.0 );
         ` }[of]}`)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${PARS}`)

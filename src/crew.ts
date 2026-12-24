@@ -16,6 +16,7 @@ export interface Answers { plant: Block | null; scrub: Packed | null; picture: U
 export type News =
   | { type: 'world'; info: MapInfo; heights: Uint16Array }
   | { type: 'tile'; tile: number; map: ArrayBuffer }
+  | { type: 'packer'; module: WebAssembly.Module }
   | { type: 'grounds'; plots: Plot[]; lanes: Lanes; planted: Planted[] }
 
 export type Post = { news: News } | { id: number; job: Job }
