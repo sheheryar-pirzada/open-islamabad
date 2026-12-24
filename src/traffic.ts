@@ -22,7 +22,7 @@ import type { World } from './world.ts'
 const NEAREST = 45 // metres from the player that one may appear, once the first have been placed
 const FURTHEST = 700
 const GONE = 950
-const CLOSE_UP = 75 // metres within which the full model is drawn
+const CLOSE_UP = [75, 45] // metres within which the full model is drawn, and on a phone
 const FACES = 14 // and within which people on motorbikes are drawn in full
 const SOLID = 60
 const CEILING = 900 // too high up to see them
@@ -54,14 +54,14 @@ const KINDS: Kind[] = [
   { name: 'yellow', ...TAXI },
   { name: 'black', ...TAXI },
   // The rest as in tools/build_cars.py
-  { name: 'saloon', wheel: 'saloon-wheel', front: -1.385, rear: 1.315, track: 0.775, radius: 0.32, long: 2.32, wide: 0.9, high: 1.43,
-    head: { x: 0.66, y: 0.68, z: -2.22 }, tail: { x: 0.68, y: 0.88, z: 2.24 },
+  { name: 'saloon', wheel: 'saloon-wheel', front: -1.385, rear: 1.315, track: 0.775, radius: 0.322, long: 2.315, wide: 0.9, high: 1.42,
+    head: { x: 0.7, y: 0.68, z: -2.07 }, tail: { x: 0.7, y: 0.9, z: 2.07 },
     paints: [WHITE, BLACK, WHITE, GREY, SILVER, RED, WHITE, BLUE, BLACK] },
-  { name: 'family', wheel: 'family-wheel', front: -1.35, rear: 1.25, track: 0.735, radius: 0.3, long: 2.22, wide: 0.85, high: 1.5,
-    head: { x: 0.63, y: 0.69, z: -2.12 }, tail: { x: 0.64, y: 0.9, z: 2.14 },
+  { name: 'family', wheel: 'family-wheel', front: -1.38, rear: 1.32, track: 0.76, radius: 0.317, long: 2.31, wide: 0.888, high: 1.465,
+    head: { x: 0.66, y: 0.74, z: -2.1 }, tail: { x: 0.64, y: 0.92, z: 2.13 },
     paints: [WHITE, SILVER, GREY, WHITE, RED, BLACK, SILVER, BLUE] },
-  { name: 'hatch', wheel: 'hatch-wheel', front: -1.15, rear: 1.31, track: 0.645, radius: 0.27, long: 1.7, wide: 0.74, high: 1.49,
-    head: { x: 0.54, y: 0.695, z: -1.6 }, tail: { x: 0.5, y: 0.48, z: 1.64 },
+  { name: 'hatch', wheel: 'hatch-wheel', front: -1.15, rear: 1.31, track: 0.648, radius: 0.281, long: 1.698, wide: 0.738, high: 1.475,
+    head: { x: 0.57, y: 0.71, z: -1.63 }, tail: { x: 0.49, y: 0.5, z: 1.72 },
     paints: [WHITE, SILVER, WHITE, '#3f7fae', GREY, WHITE, BLACK, SILVER] },
   { name: 'solo', ...BIKE, clothes: ['#e8e8e6', '#7f9fc4', '#7a2b2f', '#c9b48c', '#3b5a45', '#2c3e63', '#8b9096'] },
   { name: 'lone', ...BIKE, clothes: ['#e2dccb', '#8fa3b5', '#77705f', '#eeeee9', '#566657', '#a48d6c', '#4b5563'] },
@@ -126,8 +126,7 @@ export interface Obstacle { x: number; y: number; z: number; radius: number }
 const { clamp } = THREE.MathUtils
 const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
 
-/** Paint and glass that catch the sun, and reflect the sky at a glancing angle. `map` is a picture on some of it. */
-/** `map` goes over the paint, which shows wherever it is clear. */
+/** Paint and glass that catch the sun, and reflect the sky at a glancing angle. `map` goes over the paint, which shows wherever it is clear. */
 export function shiny(glass: boolean, map: THREE.Texture | null = null): THREE.Material {
   const material = new THREE.MeshLambertMaterial(
     { map, vertexColors: true, transparent: glass, opacity: glass ? 0.42 : 1, depthWrite: !glass, side: glass ? THREE.DoubleSide : THREE.FrontSide })
@@ -142,12 +141,6 @@ export function shiny(glass: boolean, map: THREE.Texture | null = null): THREE.M
         #endif`)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying float gloss; ${REFLECT_PARS}`)
-      .replace('#include <map_fragment>', '')
-      .replace('#include <color_fragment>', /* glsl */`#include <color_fragment>
-        #ifdef USE_MAP
-          vec4 over = texture2D( map, vMapUv ); // with its colours already multiplied by how solid it is
-          diffuseColor.rgb = diffuseColor.rgb * ( 1.0 - over.a ) + over.rgb;
-        #endif`)
       .replace('#include <opaque_fragment>', /* glsl */`
         vec3 look = normalize( vViewPosition ), facing = normalize( normal );
         float glance = pow( 1.0 - clamp( dot( facing, look ), 0.0, 1.0 ), 4.0 );
@@ -163,6 +156,12 @@ export function shiny(glass: boolean, map: THREE.Texture | null = null): THREE.M
         #endif
         diffuseColor.a = min( 1.0, diffuseColor.a + mirror );
         #include <opaque_fragment>`)
+    if (!map) return // the jet has a picture of its own, which it is multiplied by as usual
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <map_fragment>', '')
+      .replace('#include <color_fragment>', /* glsl */`#include <color_fragment>
+        vec4 over = texture2D( map, vMapUv ); // with its colours already multiplied by how solid it is
+        diffuseColor.rgb = diffuseColor.rgb * ( 1.0 - over.a ) + over.rgb;`)
   }
   return material
 }
@@ -194,6 +193,7 @@ export class Traffic {
   private physics: Physics
   private allowed: (x: number, z: number) => boolean
   private meshes: Record<string, THREE.InstancedMesh>
+  private closeUp: number
   private bodies: { body: RAPIER.RigidBody; taxi: Taxi | null }[] = []
   /** The parts of the cars, for the player's own. */
   shapes: Map<string, THREE.BufferGeometry>
@@ -214,9 +214,10 @@ export class Traffic {
     this.physics = physics
     this.allowed = allowed
     this.shapes = shapes
-    const small = matchMedia('(pointer: coarse)').matches
-    const count = small ? 36 : 84
-    const [paint, glass, pictures, slashes, cloth] = [shiny(false), shiny(true), shiny(false, paintTrucks(small)), shiny(false, livery()), shiny(false)]
+    const phone = matchMedia('(pointer: coarse)').matches
+    const count = phone ? 36 : 84
+    this.closeUp = CLOSE_UP[phone ? 1 : 0]
+    const [paint, glass, pictures, slashes, cloth] = [shiny(false), shiny(true), shiny(false, paintTrucks(phone)), shiny(false, livery()), shiny(false)]
     cloth.side = THREE.DoubleSide
     const riding = new Set(KINDS.filter(({ clothes }) => clothes).map(({ name }) => name))
     const look = (name: string) => name.endsWith('glass') ? glass : name.startsWith('truck') ? pictures : name === 'bike-body' ? slashes : riding.has(name.split('-')[0]) ? cloth : paint
@@ -654,7 +655,7 @@ export class Traffic {
       const { name, wheel, front, rear, track, radius, paints, clothes } = taxi.kind
       const paint = paints.length ? taxi.paint : undefined
       BODY.compose(taxi.position, this.pose(taxi, TURN), ONE)
-      if (taxi.position.distanceTo(camera) > CLOSE_UP) {
+      if (taxi.position.distanceTo(camera) > this.closeUp) {
         put(`${name}-far`, BODY, clothes ? taxi.clothes : paint) // which show more than the bike
         continue
       }

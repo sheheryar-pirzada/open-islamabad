@@ -165,8 +165,14 @@ async function start() {
   const air = new Atmosphere(fog, light, time, asked.has('weather') ? Number(asked.get('weather')) : null,
     (time) => store.savePrefs({ ...store.load().prefs, time }))
   air.finished = picture !== null
+  // Rain lands on roofs, cars and trees where they are solid, and elsewhere on the ground.
+  const [drop, down] = [new THREE.Vector3(), new THREE.Vector3(0, -1, 0)]
+  const land = (x: number, z: number, from: number) => {
+    const hit = physics.solidAt(drop.set(x, from, z)) ? physics.ray(drop, down, 60) : null
+    return hit ? from - hit.distance : from > world.ground(x, z) + 60 ? null : world.ground(x, z)
+  }
   const lights = new Headlights()
-  scene.add(air.rain.mesh, lights.group)
+  scene.add(air.clouds.mesh, air.rain.group, lights.group)
   const sound = new Soundscape(saved.prefs.muted, (muted) => store.savePrefs({ ...store.load().prefs, muted }))
   player.jet.onFeat = (title, note) => trip.tell(title, note, 3.5)
   player.jet.onBoom = () => sound.boom()
@@ -297,7 +303,7 @@ async function start() {
     // No rain in the tunnels, or under the roofs of the landmarks when near the ground.
     const { x, y, z } = camera.position
     const under = y < world.bed(x, z) - 0.5 || (player.mode !== 'drone' && player.altitude < 12 && grounds.roofed(x, z))
-    air.update(dt, camera.position, !under)
+    air.update(dt, camera.position, !under, land)
     lights.begin(air.dim)
     if (player.mode === 'drive') {
       const { model } = player.car

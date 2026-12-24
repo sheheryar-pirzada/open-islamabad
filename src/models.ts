@@ -1,16 +1,7 @@
-/** What the player drives, and the paraglider's wing. They face -z. The motorbike is in src/bike.ts. */
+/** The cars the player can drive, and what they share with the motorbike in src/bike.ts. They face -z. */
 import * as THREE from 'three'
-import { DAY } from './daylight.ts'
 import { Person } from './avatar.ts'
 import { SALOON, shiny, YELLOW, type Kind } from './traffic.ts'
-
-function add(to: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0) {
-  const mesh = new THREE.Mesh(geometry, material)
-  mesh.position.set(x, y, z)
-  mesh.castShadow = true
-  to.add(mesh)
-  return mesh
-}
 
 const at = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
 
@@ -168,48 +159,4 @@ export class CarModel implements Model {
     this.shell.add(someone.group)
     someone.sit(back, [-0.1, 0.1].map((x) => back.clone().add(at(x, 0.12, -0.36))))
   }
-}
-
-/** Thin fabric, so sunlight glows through to the underside. */
-function canopyMaterial(): THREE.Material {
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, emissive: '#ffffff' })
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.day = DAY
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float day;')
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= vColor.rgb * 0.45 * day;')
-  }
-  return material
-}
-
-/** The wing and its lines. The origin is where the pilot's chest is. */
-export function makeWing(): THREE.Group {
-  const group = new THREE.Group()
-  const [span, across, along] = [26, 24, 6]
-  const canopy = new THREE.PlaneGeometry(1, 1, span, along)
-  const p = canopy.attributes.position
-  const colour = new Float32Array(p.count * 3)
-  const tones = [new THREE.Color('#d9572b'), new THREE.Color('#f1ece0'), new THREE.Color('#1f6f78')]
-  const point = (u: number, v: number) => {
-    const angle = u * 0.95 // round the arch
-    const chord = 2.5 * Math.sqrt(1 - 0.75 * u * u)
-    return new THREE.Vector3(Math.sin(angle) * 5.4, 1.6 + Math.cos(angle) * 5 + 0.22 * Math.sin(Math.PI * Math.sqrt(v)), (v - 0.4) * chord)
-  }
-  for (let i = 0; i < p.count; i++) {
-    const u = p.getX(i) * 2
-    p.setXYZ(i, ...point(u, 0.5 - p.getY(i)).toArray())
-    tones[Math.abs(u) > 0.72 ? 2 : Math.abs(u) > 0.35 ? 0 : 1].toArray(colour, i * 3)
-  }
-  canopy.setAttribute('color', new THREE.BufferAttribute(colour, 3))
-  canopy.computeVertexNormals()
-  add(group, canopy, canopyMaterial())
-  const ends: number[] = []
-  for (let i = 0; i <= across; i += 2) {
-    const u = (i / across) * 2 - 1
-    for (const v of [0.15, 0.7]) ends.push(Math.sign(u) * 0.22, 0.25, 0, ...point(u, v).toArray())
-  }
-  const lines = new THREE.BufferGeometry()
-  lines.setAttribute('position', new THREE.Float32BufferAttribute(ends, 3))
-  group.add(new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ color: '#3a3a3a', transparent: true, opacity: 0.55 })))
-  return group
 }

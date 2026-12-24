@@ -57,6 +57,14 @@ A few are made in the game itself as it starts, and need no command: the motorbi
 
 The people on the motorbikes are the same ones who walk the streets. `npm run riders` works out how they sit, and does not need Blender.
 
+The private cars follow the Honda Civic, Toyota Corolla and Suzuki Alto common in the city, measured from openly licensed photos on Wikimedia Commons. They carry no maker's name or badge.
+
+The F-16 follows a public domain drawing on Wikimedia Commons, with a made-up number. `npm run jet` builds it and paints its texture.
+
+The clouds and the rain are made in Blender too, with `npm run clouds` and `npm run rain`, and photographed for the game to draw. The clouds are lit from six sides, so that the game can light them for any time of day. They take the best part of an hour.
+
+To see some weather, add `?weather=` and a [WMO code](https://open-meteo.com/en/docs#weather_variable_documentation) to the address: 2 for scattered clouds, 3 for overcast or 65 for heavy rain. `&time=evening` picks the time of day.
+
 ## Sounds
 
 Footsteps, rain, trees and crickets are recordings, softened and cut up by `npm run sounds`. The wind, the road, the engine and the music are made as you play.

@@ -117,7 +117,7 @@ export class Player {
     this.glider = new Glider(physics, world, city)
     this.jet = new Jet(jet, world, physics)
     this.walker.person.group.visible = false
-    this.group.add(this.walker.person.group, ...Object.values(this.cars).map((car) => car.model.group), this.glider.wing, this.jet.model.group, this.jet.model.trails)
+    this.group.add(this.walker.person.group, ...Object.values(this.cars).map((car) => car.model.group), this.glider.wing.group, this.jet.model.group, this.jet.model.trails)
     input.onKey = (code) => {
       if (WAYS[code]) this.take(WAYS[code])
       else if (code === 'KeyF') this.act()
@@ -636,7 +636,7 @@ export class Player {
     this.walker.person.barefoot = mode === 'walk' && this.grounds.shoeless(this.walker.position)
     if (mode === 'glide') {
       const landed = this.glider.update(dt, x, y, input.held('Space'))
-      this.glider.draw(this.walker.person.group, (pull) => this.walker.person.hang(pull))
+      this.glider.draw(this.walker.person)
       if (landed) this.touchDown()
     }
     if (this.gettingOut && this.course.pace < (mode === 'ride' ? 0.3 : 1.5)) this.go('walk')

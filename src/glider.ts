@@ -1,9 +1,10 @@
 /** Paragliding: rising air over the Margalla slopes and in thermals, slow sinking everywhere else. */
 import * as THREE from 'three'
+import type { Person } from './avatar.ts'
 import { WIND as WEATHER } from './daylight.ts'
-import { makeWing } from './models.ts'
 import type { Physics } from './physics.ts'
 import type { City } from './tiles.ts'
+import { Wing } from './wing.ts'
 import type { World } from './world.ts'
 
 // Brisker than a real wing, because the city is large.
@@ -32,7 +33,7 @@ function* thermalsNear(x: number, z: number, rings: number): Generator<Thermal> 
 }
 
 export class Glider {
-  wing = makeWing()
+  wing = new Wing()
   /** The pilot's chest. */
   position = new THREE.Vector3()
   yaw = 0
@@ -53,7 +54,7 @@ export class Glider {
     this.physics = physics
     this.map = map
     this.city = city
-    this.wing.visible = false
+    this.wing.group.visible = false
   }
 
   /** Whether a launch line is still pulling the wing up. */
@@ -74,11 +75,11 @@ export class Glider {
       const ahead = this.map.ground(at.x - Math.sin(yaw) * 350, at.z - Math.cos(yaw) * 350)
       this.towTo = Math.max(ground, at.y) + (ground - ahead > 50 ? 12 : 140)
     }
-    this.wing.visible = true
+    this.wing.group.visible = true
   }
 
   stop() {
-    this.wing.visible = false
+    this.wing.group.visible = false
   }
 
   /** Speed of the air going up at a place. */
@@ -157,16 +158,21 @@ export class Glider {
     return p.y - ground < 1.25 || (!!below && below.normal.y > 0.6)
   }
 
-  draw(person: THREE.Object3D, hang: (pull: number) => void) {
+  draw(person: Person) {
+    const { group } = person
+    group.rotation.order = 'YXZ'
+    group.rotation.set(0, this.yaw, -this.bank)
+    group.position.set(0, -1.25, 0).applyEuler(group.rotation).add(this.position)
+    // One brake to turn, and both to slow down.
+    const slow = THREE.MathUtils.clamp((TRIM - this.speed) / (TRIM - SLOW), 0, 1) * 0.55
+    const [left, right] = [-this.bank, this.bank].map((lean) => Math.min(slow + Math.max(lean / 0.72, 0), 1))
+    person.hang(left, right)
     // The wing swings out over the pilot in a turn, and opens up from behind at launch.
     const open = THREE.MathUtils.smoothstep(this.airborne, 0, 0.9)
-    this.wing.position.copy(this.position)
-    this.wing.rotation.set((1 - open) * 1.35 - (this.speed - TRIM) * 0.008, this.yaw, -this.bank * 1.06, 'YXZ')
-    this.wing.scale.set((0.35 + 0.65 * open) * (1 - 0.3 * this.fold), 1, 1)
-    person.rotation.order = 'YXZ'
-    person.rotation.set(0, this.yaw, -this.bank)
-    person.position.set(0, -1.25, 0).applyEuler(person.rotation).add(this.position)
-    hang(this.bank / 0.72)
+    this.wing.draw(this.position, {
+      yaw: this.yaw, bank: this.bank * 1.06, lean: (1 - open) * 1.35 - (this.speed - TRIM) * 0.008,
+      open: 0.35 + 0.65 * open, left, right, fold: this.fold, seconds: this.clock,
+    }, person)
   }
 }
 

@@ -372,6 +372,9 @@ export const SHINE_FRAGMENT = /* glsl */`
     // Puddles lie in the hollows of roads and pavements.
     float hollow = texture2D( groundNoise, groundAt / 23.0 ).r * 0.7 + texture2D( groundNoise, clumpAt( groundAt ) ).r * 0.3;
     float puddle = slick * wet * smoothstep( 0.62 - 0.12 * wet, 0.68, hollow );
+    // Rings spread from where the drops land, on puddles and open water alike.
+    vec2 rings = pour > 0.01 && off < 26.0 ? ( ringed( groundAt * 3.1, 0.0 ) + ringed( groundAt * 2.3 + 7.7, 0.5 ) ) * pour * 0.2 * ( 1.0 - smoothstep( 8.0, 26.0, off ) ) : vec2( 0.0 );
+    lean += rings / ( rough * calm * 2.4 );
     vec3 flat3 = normalize( ( viewMatrix * vec4( lean.x * rough * calm * 2.4, 1.0, lean.y * rough * calm * 2.4, 0.0 ) ).xyz );
     vec3 facing = normalize( mix( normal, flat3, max( watery, puddle * 0.9 ) ) );
     vec3 way = inverseTransformDirection( reflect( - eye, facing ), viewMatrix );
