@@ -1,7 +1,7 @@
 /** What is on the map, tile by tile, and what is where. Nothing here draws, so the worker uses it too. */
 import * as THREE from 'three'
 import { lookOf, type Look } from './facade.ts'
-import { CABINET, COURT, FOUNTAIN, PARLIAMENT, PRESIDENCY, within } from './keepout.ts'
+import { CABINET, COURT, FOUNTAIN, GARDEN, PARLIAMENT, PRESIDENCY, within } from './keepout.ts'
 import type { World } from './world.ts'
 
 export const COMMERCIAL = 1
@@ -84,7 +84,7 @@ export class Parcel {
   /** Take on the map of this tile, but for what is modelled in place of it. */
   read(map: ArrayBuffer) {
     const data = parse(map)
-    const kept = (x: number, z: number) => !within([COURT, PARLIAMENT, PRESIDENCY, CABINET, FOUNTAIN], this.x + x / 10, this.z + z / 10)
+    const kept = (x: number, z: number) => !within([COURT, PARLIAMENT, PRESIDENCY, CABINET, FOUNTAIN, GARDEN], this.x + x / 10, this.z + z / 10)
     data.outlines = data.outlines.filter(({ points }) => {
       const n = points.length / 2
       const [x, z] = [0, 1].map((k) => points.reduce((sum, p, i) => sum + (i % 2 === k ? p : 0), 0) / n)

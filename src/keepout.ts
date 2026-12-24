@@ -2,8 +2,9 @@
 import type { World } from './world.ts'
 
 export type Ring = [right: number, forward: number][]
-export type Shape = { kind: 'mosque' | 'monument' | 'centaurus' | 'school' | 'court' | 'parliament' | 'presidency' | 'cabinet' | 'fountain' } | { kind: 'station'; middle: number; half: number; deep: number }
+export type Shape = { kind: 'mosque' | 'monument' | 'centaurus' | 'school' | 'court' | 'parliament' | 'presidency' | 'cabinet' } | { kind: 'station'; middle: number; half: number; deep: number }
   | { kind: 'campus'; edge: Ring } | { kind: 'footbridge'; half: number }
+  | { kind: 'fountain'; left: number; right: number; deep: number }
 /** The grounds of a landmark: where they are, the way it faces as a direction one metre long, and their shape. */
 export interface Plot { x: number; z: number; facing: [x: number, z: number]; shape: Shape }
 /** The way the buses go round, and which points of it are near each square of ground. */
@@ -18,8 +19,10 @@ export const PARLIAMENT: Plot = { x: 3428, z: -3344, facing: [-0.8577, 0.5141], 
 export const PRESIDENCY: Plot = { x: 3549, z: -3554, facing: [-0.8473, 0.5312], shape: { kind: 'presidency' } }
 /** The Cabinet Secretariat, beside the way up to the Presidency. */
 export const CABINET: Plot = { x: 3304.5, z: -3541, facing: [-0.8499, 0.527], shape: { kind: 'cabinet' } }
-/** The fountain at the top of Jinnah Avenue, whose basin the map takes for offices. */
-export const FOUNTAIN: Plot = { x: 3176.8, z: -3321.6, facing: [-0.8577, 0.5141], shape: { kind: 'fountain' } }
+/** The fountain at the top of Jinnah Avenue, whose basin the map takes for offices, and the paving beside it, where the map has a tower. */
+export const FOUNTAIN: Plot = { x: 3176.8, z: -3321.6, facing: [-0.8577, 0.5141], shape: { kind: 'fountain', left: 42, right: 24, deep: 26 } }
+/** The one where the paths meet in the garden before the Presidency, which the map takes for a house. */
+export const GARDEN: Plot = { x: 3366.7, z: -3438.8, facing: [-0.8473, 0.5312], shape: { kind: 'fountain', left: 9.4, right: 9.4, deep: 9.4 } }
 
 /** The wall round the school, in metres right and forward. */
 const SCHOOL: Ring = [[-46, -39], [-51, 119], [-32, 134], [-3, 133], [35, 123], [83, 105], [98, 73], [115, 32], [119, -8], [149, -18], [160, -49]]
@@ -50,8 +53,8 @@ export function covers(shape: Shape, right: number, forward: number): boolean {
       return across < 70 && forward > -180 && forward < 16
     case 'cabinet':
       return across < 59.5 && Math.abs(forward) < 55.5
-    case 'fountain': // and the paving on one side, where the map has a tower
-      return right > -42 && right < 24 && Math.abs(forward) < 26
+    case 'fountain':
+      return right > -shape.left && right < shape.right && Math.abs(forward) < shape.deep
     case 'presidency':
       return across < 48 && Math.abs(forward) < 92
     case 'parliament':
