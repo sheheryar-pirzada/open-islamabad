@@ -40,6 +40,7 @@ export class Minimap {
   private landmarks: Landmark[] = []
   private car = document.createElement('canvas')
   private cab = document.createElement('canvas')
+  private bike = document.createElement('canvas')
   private flag = document.createElement('canvas')
   private north = document.createElement('canvas')
   private taken: number[] = []
@@ -212,7 +213,7 @@ export class Minimap {
     }
     const { cars, car } = player
     if (place) pin(this.flag, place.x, place.z, true)
-    for (const [it, image] of [[cars.own, this.car], [cars.cab, this.cab]] as const) {
+    for (const [it, image] of [[cars.own, this.car], [cars.cab, this.cab], [cars.bike, this.bike]] as const) {
       if (it.placed && !(this.mode === 'drive' && it === car)) pin(image, it.position.x, it.position.z, true)
     }
     const taxi = this.coming()
@@ -270,6 +271,7 @@ export class Minimap {
     }
     badge(this.car, MODE_ICONS.drive, '#ffc94d')
     badge(this.cab, MODE_ICONS.taxi, '#ffc94d')
+    badge(this.bike, MODE_ICONS.motorbike, '#ffc94d')
     disc(this.flag, 18, '#e2442f', '#ffffff')
     const n = disc(this.north, 16, '#0a3d22', '#f4f7f2')
     n.font = '700 11px Oswald, "Arial Narrow", sans-serif'

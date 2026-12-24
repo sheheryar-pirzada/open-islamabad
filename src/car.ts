@@ -1,15 +1,12 @@
-/** Relaxed driving. */
+/** Relaxed driving, of anything on wheels. */
 import RAPIER from '@dimforge/rapier3d-compat'
 import * as THREE from 'three'
 import { WET } from './daylight.ts'
-import { CarModel, type Make } from './models.ts'
+import type { Model } from './models.ts'
 import { GROUPS, STEP, type Physics } from './physics.ts'
 import type { City } from './tiles.ts'
 import type { World } from './world.ts'
 
-const REVERSE = 8 // metres a second
-const PULL = 5.2 // newtons from the front wheels, at most, for each kilogram
-const DRAG = 0.62 // newtons of air resistance, times the speed squared
 const REST = 0.32
 const HIGHWAY = 80 / 3.6 // metres a second, on the largest roads
 const STREET = 60 / 3.6 // and on every other road, and off them
@@ -18,12 +15,16 @@ const STREET = 60 / 3.6 // and on every other road, and off them
 const TARMAC = { dry: 1.12, wet: 0.72, drag: 0.013, rough: 0 }
 const EARTH = { dry: 0.72, wet: 0.46, drag: 0.07, rough: 1 }
 
-export class Car {
-  model: CarModel
+const ALL = [0, 1, 2, 3]
+
+export class Car<M extends Model = Model> {
+  model: M
   position = new THREE.Vector3()
   /** Forward speed, negative in reverse. */
   speed = 0
   yaw = 0
+  /** How hard the engine is working, from 0 to 1. */
+  effort = 0
   /** False until the car has been put somewhere. */
   placed = false
   private physics: Physics
@@ -42,15 +43,15 @@ export class Car {
   private now = { p: new THREE.Vector3(), q: new THREE.Quaternion() }
   private dry = new THREE.Vector3()
 
-  constructor(physics: Physics, map: World, city: City, shapes: Map<string, THREE.BufferGeometry>, make: Make) {
-    this.model = new CarModel(shapes, make)
-    const { mass, inertia, boxes, kind: { front, rear, track, radius } } = make
+  constructor(physics: Physics, map: World, city: City, model: M) {
+    this.model = model
+    const { mass, inertia, boxes, handling, kind: { front, rear, track, radius } } = model.make
     this.physics = physics
     this.map = map
     this.city = city
     this.body = physics.sim.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setAngularDamping(0.6)
-        .setAdditionalMassProperties(mass, { x: 0, y: -0.35, z: 0 }, inertia, { x: 0, y: 0, z: 0, w: 1 }))
+        .setAdditionalMassProperties(mass, { x: 0, y: handling.low, z: 0 }, inertia, { x: 0, y: 0, z: 0, w: 1 }))
     for (const [half, middle] of boxes) {
       physics.sim.createCollider(
         RAPIER.ColliderDesc.cuboid(half.x, half.y, half.z).setTranslation(middle.x, middle.y, middle.z).setDensity(0)
@@ -108,8 +109,9 @@ export class Car {
     if (!this.placed) return
     const solid = this.physics.solidAt(this.now.p)
     if (solid !== this.body.isEnabled()) this.body.setEnabled(solid) // parked out of range
+    this.effort = 0
     if (!solid) return
-    const { mass, power, kind: { front: ahead, rear: behind } } = this.model.make
+    const { mass, power, handling, kind: { front: ahead, rear: behind } } = this.model.make
     const { x, y, brake } = controls ?? { x: 0, y: 0, brake: true }
     if (x || y) this.body.wakeUp() // the engine alone does not wake a resting car
     const pace = Math.abs(this.speed)
@@ -121,34 +123,35 @@ export class Car {
     const mix = (of: 'dry' | 'wet' | 'drag' | 'rough') => THREE.MathUtils.lerp(TARMAC[of], EARTH[of], this.off)
     const grip = THREE.MathUtils.lerp(mix('dry'), mix('wet'), WET.value)
     // Turn the wheels no further than the tyres can follow, and a touch more, so that it can still be overdone.
-    const most = Math.min(0.62, Math.atan(((behind - ahead) * 1.25 * grip * 9.81) / Math.max(pace * pace, 1)) + 0.015)
-    this.steering += (-x * most - this.steering) * (1 - Math.exp(-STEP * 7))
+    const most = Math.min(0.62, Math.atan(((behind - ahead) * handling.corner * grip * 9.81) / Math.max(pace * pace, 1)) + 0.015)
+    this.steering += (-x * most - this.steering) * (1 - Math.exp(-STEP * handling.nimble))
     const against = y * this.speed < 0 && pace > 0.8
-    const pull = Math.min(PULL * mass, power / Math.max(pace, 1), grip * mass * 9.81 * 0.5) * (y > 0 ? 1 : 0.7 * Math.max(0, 1 - (pace / REVERSE) ** 2))
+    const pull = Math.min(handling.pull * mass, power / Math.max(pace, 1), grip * mass * 9.81 * 0.5) * (y > 0 ? 1 : 0.7 * Math.max(0, 1 - (pace / handling.reverse) ** 2))
     // Ease off as the limit nears, and hold the engine once it is reached.
     const room = THREE.MathUtils.clamp((this.limit - pace) / 1.2, 0, 1)
     const engine = against || brake ? 0 : -y * pull * room
     const parked = !controls
+    if (engine && y > 0) this.effort = y * (0.4 + 0.6 * room)
     // Rolls to a stop against the engine, and then stays put on a hill.
     const idle = y || brake ? 0 : pace < 1 ? 14 : 1.2
     const governor = pace > this.limit ? Math.min(42, 10 + (pace - this.limit) * 14) : 0
     for (let i = 0; i < 4; i++) {
       const front = i < 2
-      this.wheels.setWheelEngineForce(i, front ? engine / 2 : 0)
+      this.wheels.setWheelEngineForce(i, front !== handling.rear ? engine / 2 : 0)
       // The front does most of the braking. The handbrake only locks the back, which then steps out.
       const pedal = against ? Math.abs(y) * grip * (front ? 46 : 26) : 0 // as hard as the tyres allow
       this.wheels.setWheelBrake(i, (parked ? 26 : Math.max(pedal, idle, governor, brake && !front ? 45 * grip : 0)) * (mass / 1000))
-      this.wheels.setWheelFrictionSlip(i, grip * (brake && !parked && !front && pace > 2 ? 0.62 : 1))
+      this.wheels.setWheelFrictionSlip(i, grip * (brake && !parked && !front && pace > 2 ? handling.slide : 1))
       if (i < 2) this.wheels.setWheelSteering(i, this.steering)
     }
     this.wheels.updateVehicle(STEP, undefined, GROUPS.wheels)
     if (pace < 0.5 || parked) return
     // Air and soft ground hold it back, and rough ground shakes it.
     const v = this.body.linvel()
-    const down = [0, 1, 2, 3].filter((i) => this.wheels.wheelIsInContact(i)).length / 4
-    const hold = (DRAG * pace + (mass * 9.81 * mix('drag') * down) / Math.max(pace, 1)) * STEP
+    const down = ALL.filter((i) => this.wheels.wheelIsInContact(i)).length / 4
+    const hold = (handling.drag * pace + (mass * 9.81 * mix('drag') * down) / Math.max(pace, 1)) * STEP
     this.body.applyImpulse({ x: -v.x * hold, y: 0, z: -v.z * hold }, true)
-    const shake = mix('rough') * down * Math.min(pace, 14) * 2.2 * (mass / 1000)
+    const shake = mix('rough') * down * Math.min(pace, 14) * 2.2 * (mass / 1000) * handling.rough
     if (shake > 0.5) {
       const jolt = new THREE.Vector3((Math.random() - 0.5) * shake, 0, (Math.random() - 0.5) * shake * 0.6).applyQuaternion(this.now.q)
       this.body.applyTorqueImpulse(jolt, true)
@@ -181,18 +184,16 @@ export class Car {
       Math.abs(x) > -x0 - 400 || Math.abs(z) > -z0 - 400
   }
 
-  draw() {
+  draw(dt: number) {
     if (!this.placed) return
-    const { group, wheels } = this.model
+    const { group } = this.model
     group.position.lerpVectors(this.last.p, this.now.p, this.physics.alpha)
     group.quaternion.slerpQuaternions(this.last.q, this.now.q, this.physics.alpha)
     this.position.copy(group.position)
-    wheels.forEach((wheel, i) => {
-      wheel.position.y = -(this.wheels.wheelSuspensionLength(i) ?? REST)
-      wheel.rotation.y = i < 2 ? this.steering : 0
-      wheel.rotation.x = this.wheels.wheelRotation(i) ?? 0
+    this.model.pose({
+      drops: ALL.map((i) => this.wheels.wheelSuspensionLength(i) ?? REST), spins: ALL.map((i) => this.wheels.wheelRotation(i) ?? 0),
+      steering: this.steering, speed: this.speed, dt,
     })
-    this.model.steer(this.steering)
   }
 
   /** 80 km/h on a highway, 60 on any other road or off it. */

@@ -8,7 +8,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { REFLECT, REFLECT_PARS, WET } from './daylight.ts'
 import type { Headlights, Lamps } from './headlights.ts'
-import { paintMotorbikes } from './motorbike-art.ts'
+import { livery } from './motorbike-art.ts'
 import * as motorbike from './motorbike.ts'
 import { GROUPS, type Physics } from './physics.ts'
 import type { Leg, RoadNet, Stop } from './roads.ts'
@@ -29,7 +29,6 @@ const CEILING = 900 // too high up to see them
 const PACE = [16, 12.5, 8.5] // metres a second on each kind of road
 const LIMIT = [80 / 3.6, 60 / 3.6, 60 / 3.6] // and the most they may do there
 const BUSWAY = 7 // metres wide, which no other road of its kind is
-const HEAD = -0.42 // where the steering of a motorbike turns, in metres behind its middle
 /** Fit for lorries. */
 const large = ({ kind, width }: Segment) => kind < 2 && width >= 7
 
@@ -75,6 +74,8 @@ const KINDS: Kind[] = [
 export const SALOON = KINDS.find(({ name }) => name === 'saloon')!
 /** And the taxi they can drive. */
 export const YELLOW = KINDS[0]
+/** And their motorbike, though they ride it themselves. */
+export const SOLO = KINDS.find(({ name }) => name === 'solo')!
 const MIX = [4, 5, 0, 2, 7, 3, 6, 4, 1, 9, 5, 2, 8, 4, 3, 6, 2, 0, 4, 10] // which kinds, over and over
 
 /** What a taxi on hire has been told to do. */
@@ -215,10 +216,10 @@ export class Traffic {
     this.shapes = shapes
     const small = matchMedia('(pointer: coarse)').matches
     const count = small ? 36 : 84
-    const [paint, glass, pictures, livery, cloth] = [shiny(false), shiny(true), shiny(false, paintTrucks(small)), shiny(false, paintMotorbikes()), shiny(false)]
+    const [paint, glass, pictures, slashes, cloth] = [shiny(false), shiny(true), shiny(false, paintTrucks(small)), shiny(false, livery()), shiny(false)]
     cloth.side = THREE.DoubleSide
     const riding = new Set(KINDS.filter(({ clothes }) => clothes).map(({ name }) => name))
-    const look = (name: string) => name.endsWith('glass') ? glass : name.startsWith('truck') ? pictures : name === 'bike-body' ? livery : riding.has(name.split('-')[0]) ? cloth : paint
+    const look = (name: string) => name.endsWith('glass') ? glass : name.startsWith('truck') ? pictures : name === 'bike-body' ? slashes : riding.has(name.split('-')[0]) ? cloth : paint
     const mesh = (name: string, most: number) => {
       const made = new THREE.InstancedMesh(shapes.get(name)!, look(name), most)
       made.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
@@ -637,7 +638,7 @@ export class Traffic {
     for (const taxi of this.taxis) {
       if (!taxi.active) continue
       BODY.compose(taxi.position, this.pose(taxi, TURN), ONE)
-      lights.add(BODY, taxi.kind.head, BODY, taxi.kind.tail, camera)
+      lights.add(BODY, taxi.kind.head, BODY, taxi.kind.tail, camera, taxi.lean)
     }
   }
 
@@ -661,7 +662,7 @@ export class Traffic {
       if (clothes) {
         put(`${name}-${taxi.position.distanceTo(camera) < FACES ? 'near' : 'riders'}`, BODY, taxi.clothes)
         // The fork turns about the steering head, and the front wheel with it.
-        FORK.makeRotationY(taxi.steer).setPosition(-Math.sin(taxi.steer) * HEAD, 0, HEAD - Math.cos(taxi.steer) * HEAD).premultiply(BODY)
+        motorbike.turned(taxi.steer, FORK).premultiply(BODY)
         put('bike-fork', FORK, paint)
         for (const [z, on] of [[front, FORK], [rear, BODY]] as const) {
           put(wheel, WHEEL.makeRotationX(taxi.spin).setPosition(0, radius, z).premultiply(on))

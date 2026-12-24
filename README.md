@@ -26,7 +26,7 @@ The map is not kept in Git, so the game does not start until `npm run map` has b
 
 | Key | |
 |---|---|
-| 1 to 8 | Walk, drive, paraglide, drone, drive a taxi, take a taxi, Metro Bus, F-16 |
+| 1 to 9 | Walk, drive, paraglide, drone, drive a taxi, take a taxi, Metro Bus, F-16, motorbike |
 | Arrows | Move |
 | F | Get in, get out, or talk |
 | G | Go somewhere |

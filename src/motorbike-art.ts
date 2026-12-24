@@ -20,7 +20,11 @@ export const seventy = (t: number, u: number): [number, number] => [across(SIZE.
 /** Where nothing covers the paint. */
 export const CLEAR: [number, number] = [1000 / WIDE, 1 - 480 / TALL]
 
-export function paintMotorbikes(): THREE.Texture {
+let sheet: THREE.Texture | null = null
+/** The pictures, which every motorbike shares. */
+export const livery = () => sheet ??= paintMotorbikes()
+
+function paintMotorbikes(): THREE.Texture {
   const canvas = document.createElement('canvas')
   ;[canvas.width, canvas.height] = [WIDE, TALL]
   const g = canvas.getContext('2d')!

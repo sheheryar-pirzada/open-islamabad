@@ -300,10 +300,10 @@ async function start() {
     air.update(dt, camera.position, !under)
     lights.begin(air.dim)
     if (player.mode === 'drive') {
-      const { group, make: { ride, kind } } = player.car.model
-      group.updateMatrix()
-      chassis.makeTranslation(0, -ride, 0).premultiply(group.matrix)
-      lights.add(chassis, kind.head, chassis, kind.tail, camera.position)
+      const { model } = player.car
+      const { kind } = model.make
+      model.stand(chassis)
+      lights.add(chassis, kind.head, chassis, kind.tail, camera.position, player.riding ? player.cars.bike.model.lean : 0)
       lights.drive(chassis, kind.head)
     } else if (player.taxi) lights.drive(traffic.standing(player.taxi, chassis), player.taxi.kind.head)
     if (ready) {

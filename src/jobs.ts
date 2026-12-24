@@ -176,7 +176,7 @@ export class Jobs {
     }
     if (!this.walk(this.door, dt) && this.clock < 9) return
     this.group.remove(person.group)
-    player.car.model.carry(person)
+    player.cars.cab.model.carry(person)
     this.stage = 'carry'
     this.clock = this.knocks = 0
     this.guide.set(fare!.to, true)

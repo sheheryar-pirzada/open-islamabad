@@ -2,13 +2,14 @@
  * The small 70 cc motorbike that Pakistan rides. Its lines are measured from pictures of the real one, at its published
  * size, without the maker's name or badge. It faces -z and stands on the ground, like the cars. Riders are in src/riders.ts.
  */
-import type { BufferGeometry } from 'three'
+import type { BufferGeometry, Matrix4 } from 'three'
 import { CLEAR, LIVERY, NUMBER, seventy } from './motorbike-art.ts'
 import { BLACK, CHROME, PAINT, RUBBER, Shaping, STEEL, type Finish, type P, type Slice } from './shaping.ts'
 
 export const FRONT = -0.6
 export const REAR = 0.6 // the axles
 export const RADIUS = 0.27
+const HEAD = -0.42 // where the steering turns, in metres behind the middle
 
 const LENS: Finish = { colour: '#e9edf0', shine: 1 }
 const AMBER: Finish = { colour: '#e8780f', shine: 0.9 }
@@ -22,6 +23,10 @@ const all = Math.PI * 2
 /** Slices by z, top and bottom, as read off a side view. */
 const profile = (rows: [z: number, top: number, bottom: number, wide: number][]): Slice[] =>
   rows.map(([z, top, bottom, wide]) => ({ z, y: (top + bottom) / 2, high: (top - bottom) / 2, wide }))
+
+/** Where the fork, the bars and the front wheel go as they turn to the left, by an angle in radians. */
+export const turned = (angle: number, out: Matrix4) =>
+  out.makeRotationY(angle).setPosition(-Math.sin(angle) * HEAD, 0, HEAD - Math.cos(angle) * HEAD)
 
 /** By name, as for the models from Blender: the wheel, what steers, and the rest. */
 export function makeMotorbikes(): Map<string, BufferGeometry> {
