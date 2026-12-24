@@ -53,6 +53,8 @@ It pulls up by itself if it is about to fly into the ground, as the real one doe
 
 They are built by scripts, so Blender is only needed to change them. Each has its own command, such as `npm run mosque` or `npm run taxi`: see `package.json`. The commands expect Blender in the macOS Applications folder.
 
+A few are made in the game itself as it starts, and need no command: the motorbikes (`src/motorbike.ts`), the painted lorries (`src/truck.ts`, with their pictures in `src/truck-art.ts`), and the buildings at the top of Jinnah Avenue.
+
 ## Sounds
 
 Footsteps, rain, trees and crickets are recordings, softened and cut up by `npm run sounds`. The wind, the road, the engine and the music are made as you play.

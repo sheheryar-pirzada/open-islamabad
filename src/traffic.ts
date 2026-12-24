@@ -1,5 +1,5 @@
 /**
- * Taxis and private cars going about the city. The names here say taxi for all of them. They keep to the
+ * Taxis, private cars, motorbikes and lorries going about the city. The names here say taxi for all of them. They keep to the
  * left, slow for bends and for whatever is in front, and pick a turning at each junction. Only
  * those near the player exist. One left far behind is put back on a road somewhere ahead.
  */
@@ -8,10 +8,13 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { REFLECT, REFLECT_PARS, WET } from './daylight.ts'
 import type { Headlights, Lamps } from './headlights.ts'
+import * as motorbike from './motorbike.ts'
 import { GROUPS, type Physics } from './physics.ts'
 import type { Leg, RoadNet, Stop } from './roads.ts'
 import { served } from './served.ts'
 import type { City, Segment } from './tiles.ts'
+import { paintTrucks } from './truck-art.ts'
+import * as truck from './truck.ts'
 import type { World } from './world.ts'
 
 const NEAREST = 45 // metres from the player that one may appear, once the first have been placed
@@ -23,6 +26,9 @@ const CEILING = 900 // too high up to see them
 const PACE = [16, 12.5, 8.5] // metres a second on each kind of road
 const LIMIT = [80 / 3.6, 60 / 3.6, 60 / 3.6] // and the most they may do there
 const BUSWAY = 7 // metres wide, which no other road of its kind is
+const HEAD = -0.42 // where the steering of a motorbike turns, in metres behind its middle
+/** Fit for lorries. */
+const large = ({ kind, width }: Segment) => kind < 2 && width >= 7
 
 /** A model, with its axles, half the track, the wheels, and half its length and width, all in metres. */
 export interface Kind {
@@ -30,10 +36,18 @@ export interface Kind {
   front: number; rear: number; track: number; radius: number; long: number; wide: number; high: number
   head: Lamps; tail: Lamps
   paints: string[] // empty if painted already. Listed more than once if common
+  /** Has two wheels, one behind the other, and leans. `clothes` are the colours its rider may wear. */
+  clothes?: string[]
+  /** Slow, and keeps to the bigger roads. */
+  heavy?: boolean
 }
 const TAXI = { wheel: 'wheel', front: -1.02, rear: 1.14, track: 0.6, radius: 0.262, long: 1.65, wide: 0.7, high: 1.4,
   head: { x: 0.49, y: 0.565, z: -1.62 }, tail: { x: 0.57, y: 0.66, z: 1.64 }, paints: [] } // as in tools/build_taxi.py
 const [WHITE, SILVER, GREY, BLACK, RED, BLUE] = ['#eceded', '#b4b8bb', '#4d5257', '#101114', '#8c121c', '#27507f']
+const BIKE = { wheel: 'bike-wheel', front: motorbike.FRONT, rear: motorbike.REAR, track: 0.3, radius: motorbike.RADIUS, long: 0.95, wide: 0.36, high: 1.65,
+  head: { x: 0.01, y: 0.8, z: -0.52 }, tail: { x: 0.01, y: 0.66, z: 0.88 }, paints: [RED, RED, BLACK, RED, BLUE, RED, BLACK] }
+const TRUCK = { wheel: 'truck-wheel', front: truck.FRONT, rear: truck.REAR, track: truck.TRACK, radius: truck.RADIUS, long: 3.95, wide: 1.27, high: 3.8,
+  head: { x: 0.86, y: 1.3, z: -3.76 }, tail: { x: 1.0, y: 0.97, z: 3.9 }, heavy: true }
 const KINDS: Kind[] = [
   { name: 'yellow', ...TAXI },
   { name: 'black', ...TAXI },
@@ -47,12 +61,16 @@ const KINDS: Kind[] = [
   { name: 'hatch', wheel: 'hatch-wheel', front: -1.15, rear: 1.31, track: 0.645, radius: 0.27, long: 1.7, wide: 0.74, high: 1.49,
     head: { x: 0.54, y: 0.695, z: -1.6 }, tail: { x: 0.5, y: 0.48, z: 1.64 },
     paints: [WHITE, SILVER, WHITE, '#3f7fae', GREY, WHITE, BLACK, SILVER] },
+  { name: 'solo', ...BIKE, clothes: [WHITE, '#6d7f94', '#7a2b2f', '#c9b48c', '#3b5a45', '#2c3e63', '#b9bcc0', '#8a5a34'] },
+  { name: 'pair', ...BIKE, clothes: ['#dcd6c6', '#8fa3b5', '#7d7768', '#e6e4dc', '#5b6b5c', '#a48d6c', '#4b5563'] },
+  { name: 'truck-0', ...TRUCK, paints: ['#f1bd1c', '#1d7a4c', '#1c58b8'] },
+  { name: 'truck-1', ...TRUCK, paints: ['#c2272b', '#e8862a', '#0f7f86'] },
 ]
 /** The player's car, which is one of them. */
 export const SALOON = KINDS.find(({ name }) => name === 'saloon')!
 /** And the taxi they can drive. */
 export const YELLOW = KINDS[0]
-const MIX = [4, 0, 2, 3, 4, 1, 2, 4, 3] // which kinds, over and over
+const MIX = [4, 5, 0, 2, 6, 3, 5, 4, 1, 7, 5, 2, 6, 4, 3, 5, 2, 0, 4, 8] // which kinds, over and over
 
 /** What a taxi on hire has been told to do. */
 export interface Hire {
@@ -68,10 +86,13 @@ export interface Hire {
 export interface Taxi {
   kind: Kind
   paint: THREE.Color
+  clothes: THREE.Color
   position: THREE.Vector3
   yaw: number
   pitch: number
   roll: number
+  /** How far a motorbike leans into a bend, on top of that. */
+  lean: number
   speed: number
   spin: number
   steer: number
@@ -99,10 +120,10 @@ export interface Obstacle { x: number; y: number; z: number; radius: number }
 const { clamp } = THREE.MathUtils
 const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
 
-/** Paint and glass that catch the sun, and reflect the sky at a glancing angle. */
-export function shiny(glass: boolean): THREE.Material {
+/** Paint and glass that catch the sun, and reflect the sky at a glancing angle. `map` is a picture on some of it. */
+export function shiny(glass: boolean, map: THREE.Texture | null = null): THREE.Material {
   const material = new THREE.MeshLambertMaterial(
-    { vertexColors: true, transparent: glass, opacity: glass ? 0.42 : 1, depthWrite: !glass, side: glass ? THREE.DoubleSide : THREE.FrontSide })
+    { map, vertexColors: true, transparent: glass, opacity: glass ? 0.42 : 1, depthWrite: !glass, side: glass ? THREE.DoubleSide : THREE.FrontSide })
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, REFLECT)
     shader.vertexShader = shader.vertexShader
@@ -167,7 +188,7 @@ export class Traffic {
 
   static async create(world: World, city: City, physics: Physics, allowed: (x: number, z: number) => boolean): Promise<Traffic> {
     const [taxi, cars] = await Promise.all([loadShapes('taxi'), loadShapes('cars')])
-    const shapes = new Map([...taxi, ...cars])
+    const shapes = new Map([...taxi, ...cars, ...motorbike.makeMotorbikes(), ...truck.makeTrucks()])
     return new Traffic(world, city, physics, allowed, shapes)
   }
 
@@ -178,10 +199,11 @@ export class Traffic {
     this.physics = physics
     this.allowed = allowed
     this.shapes = shapes
-    const count = matchMedia('(pointer: coarse)').matches ? 26 : 60
-    const [paint, glass] = [shiny(false), shiny(true)]
+    const small = matchMedia('(pointer: coarse)').matches
+    const count = small ? 36 : 84
+    const [paint, glass, pictures] = [shiny(false), shiny(true), shiny(false, paintTrucks(small))]
     const mesh = (name: string, most: number) => {
-      const made = new THREE.InstancedMesh(shapes.get(name)!, name.endsWith('glass') ? glass : paint, most)
+      const made = new THREE.InstancedMesh(shapes.get(name)!, name.endsWith('glass') ? glass : name.startsWith('truck') ? pictures : paint, most)
       made.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
       made.frustumCulled = false
       made.castShadow = !name.endsWith('glass')
@@ -196,20 +218,21 @@ export class Traffic {
       const nth = seen.get(kind) ?? 0
       seen.set(kind, nth + 1)
       this.taxis.push({
-        kind, paint: new THREE.Color(kind.paints[nth % kind.paints.length] ?? '#ffffff'), position: new THREE.Vector3(), yaw: 0, pitch: 0, roll: 0, speed: 0, spin: 0, steer: 0,
+        kind, paint: new THREE.Color(kind.paints[nth % kind.paints.length] ?? '#ffffff'), clothes: new THREE.Color(kind.clothes?.[nth % kind.clothes.length]), position: new THREE.Vector3(), yaw: 0, pitch: 0, roll: 0, lean: 0, speed: 0, spin: 0, steer: 0,
         legs: [], along: 0, lane: 1, hurry: 1, waiting: 0, active: false,
         hire: null, kerb: 0, ridden: false, inside: false,
       })
     }
     this.meshes = {}
     for (const [kind, most] of seen) {
-      for (const part of ['body', 'glass', 'driver', 'far']) {
+      for (const part of ['body', 'glass', 'driver', 'riders', 'far']) {
         if (shapes.has(`${kind.name}-${part}`)) this.meshes[`${kind.name}-${part}`] = mesh(`${kind.name}-${part}`, most)
       }
       this.meshes[kind.wheel] ??= mesh(kind.wheel, count * 4)
     }
+    this.meshes['bike-fork'] = mesh('bike-fork', count)
     // Something to bump into, for the few that are closest.
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 8; i++) {
       const body = physics.sim.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased())
       physics.sim.createCollider(
         RAPIER.ColliderDesc.cuboid(0.7, 0.56, 1.66).setCollisionGroups(GROUPS.solid).setFriction(0.2), body)
@@ -347,6 +370,7 @@ export class Traffic {
     const [x, z] = [player.x + Math.sin(angle) * out, player.z + Math.cos(angle) * out]
     const road = this.city.nearestRoad(x, z, (a, b) => this.allowed(a, b), true)
     if (!road || road.segment.width < 5 || !this.usable(road.segment)) return
+    if (taxi.kind.heavy && !large(road.segment)) return
     if (Math.hypot(road.x - player.x, road.z - player.z) < least * 0.8) return
     if (this.taxis.some((other) => other.active && Math.hypot(other.position.x - road.x, other.position.z - road.z) < 14)) return
     const { segment } = road
@@ -355,14 +379,14 @@ export class Traffic {
     const done = Math.hypot(road.x - segment.ax, road.z - segment.az)
     taxi.legs = [{ segment, way, from: way > 0 ? done : length - done, length }]
     taxi.along = taxi.legs[0].from
-    taxi.lane = Math.random() < 0.6 ? -1 : 1
-    taxi.hurry = 0.8 + Math.random() * 0.35
+    taxi.lane = taxi.kind.heavy || Math.random() < 0.6 ? -1 : 1
+    taxi.hurry = (taxi.kind.heavy ? 0.6 : 0.8) + Math.random() * (taxi.kind.heavy ? 0.15 : 0.35)
     const at = this.spot(taxi, taxi.legs[0], taxi.along)
     const top = segment.raised ? Infinity : -Infinity
     taxi.position.set(at.x, this.world.deck(at.x, at.z, top) ?? this.world.street(at.x, at.z), at.z)
     taxi.yaw = heading(taxi.legs[0])
     taxi.speed = PACE[segment.kind] * 0.6
-    taxi.steer = taxi.waiting = taxi.kerb = 0
+    taxi.steer = taxi.lean = taxi.waiting = taxi.kerb = 0
     taxi.active = true
     this.settle(taxi, 1)
   }
@@ -416,7 +440,8 @@ export class Traffic {
     const u = way > 0 ? t : 1 - t
     const [dx, dz] = [((bx - ax) / length) * way, ((bz - az) / length) * way]
     // Left is towards (dz, -dx). Two-way roads have one lane each way.
-    const lane = oneWay ? (width > 7 ? -taxi.lane * width * 0.22 : 0) : width * 0.25
+    const usual = oneWay ? (width > 7 ? -taxi.lane * width * 0.22 : 0) : width * 0.25
+    const lane = taxi.kind.clothes ? Math.max(width / 2 - 0.9, usual) : usual // motorbikes slip by along the edge
     const left = lane + (Math.max(width / 2 - 0.95, lane) - lane) * taxi.kerb
     return { x: ax + (bx - ax) * u + dz * left, z: az + (bz - az) * u - dx * left }
   }
@@ -446,7 +471,7 @@ export class Traffic {
         const leg = { segment: next, way, from, length }
         const turn = Math.abs(wrap(heading(leg) - facing))
         if (turn > 2.3 || !this.usable(next)) continue
-        choices.push({ leg, weight: Math.exp(-1.1 * turn) * (next.kind === 2 ? 0.5 : 1) })
+        choices.push({ leg, weight: Math.exp(-1.1 * turn) * (taxi.kind.heavy && !large(next) ? 0.01 : next.kind === 2 ? 0.5 : 1) })
       }
     }
     let pick = Math.random() * choices.reduce((sum, c) => sum + c.weight, 0)
@@ -502,7 +527,7 @@ export class Traffic {
 
     const room = this.room(taxi, obstacles)
     want = Math.min(want, Math.max(0, (room - 1.6) * 0.9))
-    taxi.speed += clamp(want - taxi.speed, (hire?.halt ? -3.2 : -9) * dt, 2.4 * dt)
+    taxi.speed += clamp(want - taxi.speed, (hire?.halt ? -3.2 : -9) * dt, (taxi.kind.heavy ? 1.1 : 2.4) * dt)
     taxi.speed = Math.min(taxi.speed, LIMIT[kind] ?? LIMIT[2])
     if (taxi.speed < 0.05 && want === 0) taxi.speed = 0
     taxi.waiting = taxi.waiting >= 100 ? 100 : taxi.speed < 0.3 ? taxi.waiting + dt : 0
@@ -513,6 +538,8 @@ export class Traffic {
     const steer = clamp(Math.atan((2 * base * Math.sin(off)) / reach) * (Math.abs(off) > 1.6 ? 3 : 1), -0.68, 0.68)
     taxi.steer += (steer - taxi.steer) * (1 - Math.exp(-dt * 9))
     taxi.yaw = wrap(taxi.yaw + (taxi.speed * Math.tan(taxi.steer) * dt) / base)
+    const lean = taxi.kind.clothes ? clamp(Math.atan((taxi.speed ** 2 * Math.tan(taxi.steer)) / (base * 9.8)), -0.55, 0.55) : 0
+    taxi.lean += (lean - taxi.lean) * (1 - Math.exp(-dt * 6))
     position.x -= Math.sin(taxi.yaw) * taxi.speed * dt
     position.z -= Math.cos(taxi.yaw) * taxi.speed * dt
     taxi.spin -= (taxi.speed * dt) / taxi.kind.radius
@@ -555,7 +582,7 @@ export class Traffic {
   }
 
   private pose(taxi: Taxi, out: THREE.Quaternion) {
-    return out.setFromEuler(EULER.set(taxi.pitch, taxi.yaw, taxi.roll, 'YXZ'))
+    return out.setFromEuler(EULER.set(taxi.pitch, taxi.yaw, taxi.roll + taxi.lean, 'YXZ'))
   }
 
   /** Move the solid shapes to the closest taxis. */
@@ -606,15 +633,25 @@ export class Traffic {
     }
     for (const taxi of this.taxis) {
       if (!taxi.active) continue
-      const { name, wheel, front, rear, track, radius, paints } = taxi.kind
+      const { name, wheel, front, rear, track, radius, paints, clothes } = taxi.kind
       const paint = paints.length ? taxi.paint : undefined
       BODY.compose(taxi.position, this.pose(taxi, TURN), ONE)
       if (taxi.position.distanceTo(camera) > CLOSE_UP) {
-        put(`${name}-far`, BODY, paint)
+        put(`${name}-far`, BODY, clothes ? taxi.clothes : paint) // which show more than the bike
         continue
       }
       put(`${name}-body`, BODY, paint)
-      if (!taxi.inside) put(`${name}-glass`, BODY)
+      if (clothes) {
+        put(`${name}-riders`, BODY, taxi.clothes)
+        // The fork turns about the steering head, and the front wheel with it.
+        FORK.makeRotationY(taxi.steer).setPosition(-Math.sin(taxi.steer) * HEAD, 0, HEAD - Math.cos(taxi.steer) * HEAD).premultiply(BODY)
+        put('bike-fork', FORK, paint)
+        for (const [z, on] of [[front, FORK], [rear, BODY]] as const) {
+          put(wheel, WHEEL.makeRotationX(taxi.spin).setPosition(0, radius, z).premultiply(on))
+        }
+        continue
+      }
+      if (!taxi.inside && this.meshes[`${name}-glass`]) put(`${name}-glass`, BODY)
       if (this.meshes[`${name}-driver`]) put(`${name}-driver`, BODY) // taxi drivers are part of the taxi
       for (const z of [front, rear]) {
         for (const side of [-1, 1]) {
@@ -635,7 +672,7 @@ export class Traffic {
 }
 
 const [EULER, TURN, SPOT] = [new THREE.Euler(), new THREE.Quaternion(), new THREE.Vector3()]
-const [BODY, WHEEL, ONE] = [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Vector3(1, 1, 1)]
+const [BODY, WHEEL, FORK, ONE] = [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Vector3(1, 1, 1)]
 
 /** Facing -z at 0, turning left as it grows. */
 function heading({ segment, way }: Leg): number {
