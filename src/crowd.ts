@@ -17,7 +17,7 @@ for (const [name, count] of Object.entries(CLIPS)) {
   MOMENTS += count
 }
 /** Metres a second, and metres in each stride, slowest first. They match PACES in src/avatar.ts. */
-const PACES: [Clip, number, number][] = [['idle', 0, 0], ['stroll', 1.1, 1.254], ['walk', 2, 1.72], ['jog', 4, 2.8]]
+const PACES: [Clip, number, number][] = [['idle', 0, 0], ['stroll', 1.1, 1.254], ['walk', 2.2, 1.848], ['jog', 4, 2.8]]
 const SLOTS = 6
 /** Metres within which each level of detail is used. */
 const WITHIN = [13, 48, Infinity]

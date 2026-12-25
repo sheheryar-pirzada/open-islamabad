@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three'
 import { POSES, Seating } from './astride.ts'
+import { locks, skinned, unpacked, type Dye } from './hair.ts'
 import { loadModel } from './load.ts'
 import { served } from './served.ts'
 
@@ -11,9 +12,19 @@ export const CHOICES = {
   body: { man: 'Man', woman: 'Woman' },
   skin: { fair: '#e2b08a', wheat: '#d39f74', tan: '#c48c60', brown: '#a5724a', deep: '#80553a', dark: '#5c3c2a' },
   glasses: { none: 'None', clear: 'Glasses', sun: 'Sunglasses' },
-  hair: { short: 'Short', swept: 'Swept', curly: 'Curly', bob: 'Bob', long: 'Long', tail: 'Ponytail', bun: 'Bun', bald: 'Bald' },
-  hairColour: { black: '#2b2422', brown: '#4a2f1e', chestnut: '#74431f', henna: '#8f3a14', grey: '#8b8a87', white: '#dcdad4' },
-  beard: { none: 'None', stubble: 'Stubble', moustache: 'Moustache', short: 'Short beard', full: 'Full beard' },
+  hair: {
+    bald: 'Bald', buzz: 'Buzz cut', short: 'Side parting', crop: 'Crop', quiff: 'Quiff', swept: 'Swept back', curly: 'Curly', wavy: 'Wavy',
+    bob: 'Bob', long: 'Long', tail: 'Ponytail', bun: 'Bun', braid: 'Plait',
+  },
+  hairLength: { short: 'Shorter', medium: 'Medium', long: 'Longer' },
+  hairColour: {
+    black: '#1c1715', dark: '#2d221c', brown: '#453325', chestnut: '#63402a', auburn: '#6b3320', henna: '#96400f', honey: '#96683a', grey: '#8b8a87', white: '#dcdad4',
+  },
+  grey: { none: 'None', touch: 'A touch', some: 'Some', half: 'Half' },
+  beard: { none: 'Clean shaven', stubble: 'Stubble', goatee: 'Goatee', boxed: 'Trimmed', full: 'Full' },
+  beardLength: { close: 'Close', medium: 'Medium', long: 'Long', flowing: 'Very long' },
+  moustache: { none: 'None', thin: 'Pencil', chevron: 'Natural', walrus: 'Thick', horseshoe: 'Horseshoe', handlebar: 'Handlebar' },
+  beardColour: { match: 'match', black: '#1c1715', dark: '#2d221c', brown: '#453325', henna: '#a3440c', grey: '#8b8a87', white: '#dcdad4' },
   headwear: { none: 'None', topi: 'Topi', pakol: 'Pakol', sindhi: 'Sindhi topi', dupatta: 'Dupatta', hijab: 'Hijab', cap: 'Cap' },
   outfit: { shalwar: 'Shalwar kameez', kurta: 'Kurta and jeans', shirt: 'Shirt and trousers', tshirt: 'T-shirt and jeans' },
   top: {
@@ -32,53 +43,77 @@ export type Look = { [K in keyof typeof CHOICES]: string }
 
 const PRESETS: Record<string, Look> = {
   man: {
-    body: 'man', skin: 'tan', glasses: 'none', hair: 'short', hairColour: 'black', beard: 'short', headwear: 'none',
+    body: 'man', skin: 'tan', glasses: 'none', hair: 'short', hairLength: 'medium', hairColour: 'black', grey: 'none',
+    beard: 'boxed', beardLength: 'close', moustache: 'chevron', beardColour: 'match', headwear: 'none',
     outfit: 'shalwar', top: 'white', bottom: 'match', over: 'waistcoat', extra: 'black',
   },
   woman: {
-    body: 'woman', skin: 'tan', glasses: 'none', hair: 'long', hairColour: 'black', beard: 'none', headwear: 'none',
+    body: 'woman', skin: 'tan', glasses: 'none', hair: 'long', hairLength: 'medium', hairColour: 'black', grey: 'none',
+    beard: 'none', beardLength: 'close', moustache: 'none', beardColour: 'match', headwear: 'none',
     outfit: 'shalwar', top: 'green', bottom: 'white', over: 'shawl', extra: 'pink',
   },
 }
 export const DEFAULT_LOOK = PRESETS.man
+
+/** Beards that are more than a shadow, and hair that may be longer or shorter. */
+const GROWN = new Set(['goatee', 'boxed', 'full'])
+const VARIED = new Set(['short', 'crop', 'quiff', 'swept', 'curly', 'wavy', 'bob', 'long', 'tail', 'braid'])
+/** What a beard was called when it came with a moustache. */
+const BEFORE: Record<string, Partial<Look>> = {
+  moustache: { beard: 'none', moustache: 'chevron' }, short: { beard: 'boxed', moustache: 'chevron' }, full: { beard: 'full', beardLength: 'medium', moustache: 'chevron' },
+}
 
 /** What may be chosen, given the rest. */
 export function allowed(look: Look, key: keyof Look): string[] {
   const all = Object.keys(CHOICES[key])
   const woman = look.body === 'woman'
   if (key === 'headwear') return all.filter((it) => !(woman ? ['topi', 'pakol', 'sindhi'] : ['dupatta', 'hijab']).includes(it))
-  if (key === 'beard') return woman ? ['none'] : all
+  if (key === 'beard' || key === 'moustache') return woman ? ['none'] : all
   if (key === 'bottom') return look.outfit === 'shalwar' ? all : all.filter((it) => it !== 'match')
   return all
 }
 
+/** Whether a choice makes any difference, given the rest. */
+export function matters(look: Look, key: keyof Look): boolean {
+  const bearded = look.beard !== 'none' || look.moustache !== 'none'
+  if (key === 'beard' || key === 'moustache') return look.body === 'man'
+  if (key === 'beardLength') return GROWN.has(look.beard)
+  if (key === 'beardColour') return bearded
+  if (key === 'hairLength') return VARIED.has(look.hair) && look.headwear !== 'hijab'
+  if (key === 'grey') return look.hairColour !== 'white'
+  return true
+}
+
 /** The nearest look that makes sense, from anything: an old save, or a change of one part. */
 export function mend(value: unknown): Look {
-  const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+  let raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+  if (typeof raw.beard === 'string' && raw.moustache === undefined) raw = { moustache: 'none', ...raw, ...(Object.hasOwn(BEFORE, raw.beard) ? BEFORE[raw.beard] : {}) }
   const preset = PRESETS[raw.body === 'woman' ? 'woman' : 'man']
   const look = { ...preset }
   for (const key of Object.keys(CHOICES) as (keyof Look)[]) {
     const wish = raw[key]
     if (typeof wish === 'string' && Object.hasOwn(CHOICES[key], wish)) look[key] = wish
   }
-  for (const key of ['headwear', 'beard'] as const) if (!allowed(look, key).includes(look[key])) look[key] = 'none'
+  for (const key of ['headwear', 'beard', 'moustache'] as const) if (!allowed(look, key).includes(look[key])) look[key] = 'none'
   if (!allowed(look, 'bottom').includes(look.bottom)) look.bottom = look.outfit === 'shirt' ? 'khaki' : 'denim'
   return look
 }
 
 /** The same person in the other body, with hair and clothes to suit. */
 export function swapBody(look: Look, body: string): Look {
-  const { skin, hairColour, glasses } = look
-  return { ...PRESETS[body === 'woman' ? 'woman' : 'man'], skin, hairColour, glasses }
+  const { skin, hairColour, grey, glasses } = look
+  return { ...PRESETS[body === 'woman' ? 'woman' : 'man'], skin, hairColour, grey, glasses }
 }
 
 export function randomLook(): Look {
   const one = (list: string[]) => list[Math.floor(Math.random() * list.length)]
   const look = { ...PRESETS[one(['man', 'woman'])] }
-  for (const key of ['skin', 'hair', 'hairColour', 'beard', 'outfit', 'top', 'over', 'extra'] as const) look[key] = one(allowed(look, key))
+  for (const key of ['skin', 'hair', 'hairLength', 'hairColour', 'beard', 'beardLength', 'moustache', 'outfit', 'top', 'over', 'extra'] as const) look[key] = one(allowed(look, key))
   if (Math.random() < 0.6) look.hairColour = 'black'
-  if (look.body === 'woman' && ['short', 'bald'].includes(look.hair)) look.hair = 'long'
-  if (look.body === 'man' && !['short', 'swept', 'curly', 'bald'].includes(look.hair)) look.hair = 'swept'
+  if (look.body === 'woman' && !['curly', 'wavy', 'bob', 'long', 'tail', 'bun', 'braid'].includes(look.hair)) look.hair = one(['long', 'braid', 'wavy'])
+  if (look.body === 'man' && ['bob', 'long', 'tail', 'bun', 'braid'].includes(look.hair)) look.hair = one(['short', 'crop', 'quiff', 'swept'])
+  look.grey = Math.random() < 0.2 ? one(['touch', 'some', 'half']) : 'none'
+  if (look.beardLength === 'flowing' && look.beard !== 'full') look.beardLength = 'medium'
   look.bottom = one(allowed(look, 'bottom'))
   look.headwear = Math.random() < 0.4 ? one(allowed(look, 'headwear')) : 'none'
   look.glasses = Math.random() < 0.3 ? one(['clear', 'sun']) : 'none'
@@ -94,29 +129,51 @@ interface Kit {
   clips: Map<string, THREE.AnimationClip>
   /** How thick each kind of sole is. */
   soles: Record<string, number>
+  /** How high the eyes are. */
+  eyes: number
+  /** Where hair grows on the picture of the skin. */
+  growth: Record<string, number[]>
 }
 
-const kits = new Map<string, Promise<Kit>>()
+const fetched = new Map<string, Promise<unknown>>()
 
-function kit(body: string): Promise<Kit> {
-  let found = kits.get(body)
+/** Fetch something once. A lost connection should not last for good. */
+function once<T>(name: string, make: () => Promise<T>): Promise<T> {
+  let found = fetched.get(name) as Promise<T> | undefined
   if (!found) {
-    found = loadModel(body).then(({ scene, animations }) => {
-      const parts = new Map<string, THREE.SkinnedMesh>()
-      let soles = {}
-      scene.traverse((it) => {
-        if (it instanceof THREE.SkinnedMesh) parts.set(it.name.slice(body.length + 1), it)
-        if (it.userData.soles) soles = it.userData.soles
-      })
-      for (const part of parts.values()) part.removeFromParent()
-      return { root: scene, parts, clips: new Map(animations.map((clip) => [clip.name, clip])), soles }
-    })
-    // A lost connection should not last for good.
-    found.catch(() => kits.delete(body))
-    kits.set(body, found)
+    found = make()
+    found.catch(() => fetched.delete(name))
+    fetched.set(name, found)
   }
   return found
 }
+
+function sorted(scene: THREE.Object3D, body: string): Map<string, THREE.SkinnedMesh> {
+  const parts = new Map<string, THREE.SkinnedMesh>()
+  scene.updateMatrixWorld(true)
+  scene.traverse((it) => {
+    if (it instanceof THREE.SkinnedMesh) parts.set(it.name.slice(body.length + 1), it)
+  })
+  return parts
+}
+
+const kit = (body: string) => once(body, async (): Promise<Kit> => {
+  const { scene, animations } = await loadModel(body)
+  const parts = sorted(scene, body)
+  let notes = {} as Pick<Kit, 'soles' | 'eyes' | 'growth'>
+  scene.traverse((it) => {
+    if (it.userData.soles) notes = it.userData as typeof notes
+  })
+  for (const part of parts.values()) part.removeFromParent()
+  return { root: scene, parts, clips: new Map(animations.map((clip) => [clip.name, clip])), soles: notes.soles, eyes: notes.eyes, growth: notes.growth }
+})
+
+/** One style of hair, beard or moustache. Without it they can still go about, only barer. */
+const style = (body: string, name: string) => once(`${body}/${name}`, async () => sorted((await loadModel(`${body}/${name}`)).scene, body))
+  .catch((error) => {
+    console.warn(error)
+    return new Map<string, THREE.SkinnedMesh>()
+  })
 
 const textures = new Map<string, THREE.Texture>()
 
@@ -142,10 +199,15 @@ const mix = (a: string, b: string, t: number) => '#' + new THREE.Color(a).lerp(n
 const { clamp, damp } = THREE.MathUtils
 
 /** The clips for getting about, slowest first: metres a second, and metres a stride. They match GAITS in tools/person_motion.py. */
-const PACES: [clip: string, speed: number, stride: number][] = [['idle', 0, 0], ['stroll', 1.1, 1.1 * 1.14], ['walk', 2, 2 * 0.86], ['jog', 4, 4 * 0.7], ['run', 7, 7 * 0.6]]
+const PACES: [clip: string, speed: number, stride: number][] = [['idle', 0, 0], ['stroll', 1.1, 1.1 * 1.14], ['walk', 2.2, 2.2 * 0.84], ['jog', 4, 4 * 0.7], ['run', 7, 7 * 0.6]]
 
 /** How many seconds before a foot lands to say so: the time a recorded step takes to come down, and a little for the speakers. */
 const HERALD = 0.06
+
+/** How far each style is from its shortest shape to its longest. */
+const LENGTHS = { short: 0, medium: 0.48, long: 1 }
+const BEARDS = { close: 0, medium: 0.3, long: 0.65, flowing: 1 }
+const GREYING = { none: 0, touch: 0.42, some: 0.68, half: 0.92 }
 
 const SHOES = new Set(['chappal', 'chappal-sole', 'shoes', 'trainers'])
 
@@ -175,6 +237,14 @@ export class Person {
   private speed = 0
   private aloft = 0
   private clock = 0
+  /** Which way they faced and how fast they went a moment ago, and how that has them leaning: over to the left, and back. */
+  private faced: number | null = null
+  private last = 0
+  private lean = new THREE.Vector2()
+  /** How far the ends of long hair are swung, in the world, and as seen from the figure with how fast that changes. */
+  private sway = { value: new THREE.Vector3() }
+  private swing = new THREE.Vector2()
+  private swinging = new THREE.Vector2()
   private seated: [THREE.Vector3, THREE.Vector3[]] | null = null
   /** On a motorbike, and how they sat down on it. */
   private riding: [THREE.Matrix4, number, number] | null = null
@@ -188,8 +258,10 @@ export class Person {
   /** Change into another look, as soon as it is here. */
   async wear(choice: Look) {
     const look = this.look = mend(choice)
-    const found = await kit(look.body)
+    const names = [look.hair !== 'bald' && look.headwear !== 'hijab' && `hair-${look.hair}`, GROWN.has(look.beard) && `beard-${look.beard}`, look.moustache !== 'none' && `moustache-${look.moustache}`]
+    const [body, ...styles] = await Promise.all([kit(look.body), ...names.filter((it) => it !== false).map((name) => style(look.body, name))])
     if (this.look !== look) return // changed again meanwhile
+    const found = { ...body, parts: new Map([body.parts, ...styles].flatMap((parts) => [...parts])) }
     if (this.body !== look.body) this.embody(found, look.body)
     this.undress()
     this.dress(look, found)
@@ -262,7 +334,7 @@ export class Person {
     this.mixer.update(0)
   }
 
-  private add(from: Kit, name: string, material: THREE.Material, run?: [number, number]) {
+  private add(from: Kit, name: string, material: THREE.Material, run?: [number, number], far = 0) {
     const part = from.parts.get(name)
     if (!part) return
     let { geometry } = part
@@ -271,11 +343,17 @@ export class Person {
       const whole = geometry
       geometry = new THREE.BufferGeometry()
       Object.assign(geometry.attributes, whole.attributes)
+      Object.assign(geometry.morphAttributes, whole.morphAttributes)
+      geometry.morphTargetsRelative = whole.morphTargetsRelative
       geometry.setIndex(whole.index)
       geometry.setDrawRange(...run)
     }
     const mesh = new THREE.SkinnedMesh(geometry, material)
     mesh.name = name
+    // A cap has a fuller shape as well, for the crowd.
+    const long = part.morphTargetDictionary?.long
+    mesh.morphTargetInfluences?.fill(0)
+    if (long !== undefined) mesh.morphTargetInfluences![long] = far
     mesh.position.copy(part.position)
     mesh.quaternion.copy(part.quaternion)
     mesh.scale.copy(part.scale)
@@ -292,19 +370,29 @@ export class Person {
     const top = CHOICES.top[look.top as 'white']
     const bottom = look.bottom === 'match' ? top : CHOICES.bottom[look.bottom as 'white']
     const extra = CHOICES.extra[look.extra as 'black']
-    const hair = CHOICES.hairColour[look.hairColour as 'black']
+    const dye: Dye = { colour: CHOICES.hairColour[look.hairColour as 'black'], grey: GREYING[look.grey as 'none'] }
+    const hair = dye.colour
+    const beard: Dye = look.beardColour === 'match' ? dye : { colour: CHOICES.beardColour[look.beardColour as 'black'], grey: 0 }
     const long = outfit === 'shalwar' || outfit === 'kurta'
     const bright = new THREE.Color(top).getHSL({ h: 0, s: 0, l: 0 }).l > 0.4
     const trim = mix(top, bright ? '#4a4336' : '#e3c98a', 0.45)
     const add = (name: string, material: THREE.Material, run?: [number, number]) => this.add(from, name, material, run)
 
-    const skin = () => skinned(look, hair)
-    add('skin-head', skin(), look.headwear === 'hijab' ? from.parts.get('skin-head')?.userData.hijab : undefined)
+    const tone = CHOICES.skin[look.skin as 'tan']
+    const skin = () => new THREE.MeshStandardMaterial({ map: texture(`skin-${body}`), color: over(tone, 0.8), roughness: 0.6 })
+    const shaved = look.beard === 'stubble' ? 0.45 : 0.04
+    const head = skinned(texture(`skin-${body}`), over(tone, 0.8), {
+      picture: texture(`growth-${body}`, false), stubble: texture('stubble', false), spots: from.growth,
+      scalp: [look.hair === 'bald' ? (body === 'woman' ? 0 : 0.16) : look.hair === 'buzz' ? 0.86 : 0.95, mix(tone, hair, 0.93)],
+      beard: [look.beard in from.growth ? look.beard : 'stubble', body === 'woman' ? 0 : GROWN.has(look.beard) ? 0.86 : shaved, mix(tone, beard.colour, 0.92)],
+      moustache: [look.moustache in from.growth ? look.moustache : 'chevron', body === 'woman' ? 0 : look.moustache !== 'none' ? 0.85 : 0],
+    })
+    add('skin-head', head, look.headwear === 'hijab' ? from.parts.get('skin-head')?.userData.hijab : undefined)
     add('skin-hands', skin())
     if (outfit === 'tshirt') add('skin-arms', skin())
     add('eyes', new THREE.MeshStandardMaterial({ map: texture('eyes'), roughness: 0.12, alphaTest: 0.5 }))
-    const grey = look.hairColour === 'white' || look.hairColour === 'grey'
-    add('brows', wisps(`brows-${body}`, grey ? hair : mix(hair, '#17130f', 0.5)))
+    const grey = look.hairColour === 'white' || look.hairColour === 'grey' || look.grey === 'half'
+    add('brows', wisps(`brows-${body}`, grey ? mix(hair, '#8b8a87', 0.4) : mix(hair, '#17130f', 0.5)))
     add('lashes', wisps(`lashes-${body}`, '#120c09'))
 
     if (long) {
@@ -336,15 +424,19 @@ export class Person {
     }
     if (look.over === 'shawl' && look.headwear !== 'dupatta') add('shawl', cloth(extra))
 
-    if (look.beard !== 'none' && look.beard !== 'stubble') add(`beard-${look.beard}`, new THREE.MeshStandardMaterial({ color: hair, vertexColors: true, roughness: 0.75, side: THREE.DoubleSide }))
+    const strands = texture('strands', false)
     const { headwear } = look
-    if (look.hair !== 'bald' && headwear !== 'hijab') {
-      const name = `hair-${look.hair}`
-      const runs = from.parts.get(name)?.userData as Record<string, [number, number]> | undefined
-      const sheet = { bob: 'long', bun: 'tail' }[look.hair] ?? look.hair
-      add(name, new THREE.MeshStandardMaterial({ map: texture(`hair-${sheet}`), color: over(hair, 0.5), roughness: 0.72, side: THREE.DoubleSide, alphaTest: 0.42 }),
-        headwear === 'none' ? undefined : runs?.[headwear === 'dupatta' ? 'dupatta' : 'hat'])
+    /** Locks, and what they grow over. Only what shows from under a hat, or in front of a dupatta. */
+    const grow = (name: string, colours: Dye, far: number, bearded = false) => {
+      const part = from.parts.get(name)
+      if (!part) return
+      const run = (part.userData as Record<string, [number, number]>)[headwear === 'dupatta' ? 'dupatta' : 'hat']
+      this.add(from, name, locks(strands, colours, unpacked(part), headwear === 'dupatta' ? { value: new THREE.Vector3() } : this.sway, from.eyes - 0.09, bearded), bearded || headwear === 'none' ? undefined : run, far)
     }
+    if (look.hair !== 'buzz') grow(`cap-${look.hair}`, dye, LENGTHS[look.hairLength as 'medium']) // which is short enough for skin to show
+    grow(`hair-${look.hair}`, dye, LENGTHS[look.hairLength as 'medium'])
+    grow(`beard-${look.beard}`, beard, BEARDS[look.beardLength as 'medium'], true)
+    grow(`moustache-${look.moustache}`, beard, 0, true)
     if (headwear === 'sindhi') add('sindhi', new THREE.MeshStandardMaterial({ map: texture('sindhi'), roughness: 0.8, side: THREE.DoubleSide }))
     else if (headwear !== 'none') add(headwear, cloth({ topi: '#f1eee6', pakol: '#84694b' }[headwear] ?? extra))
     if (look.glasses !== 'none') {
@@ -372,6 +464,7 @@ export class Person {
   /** On foot, at some metres a second. The feet keep pace with the ground. */
   move(dt: number, speed: number, airborne: boolean) {
     this.seated = null
+    this.balance(dt, speed, airborne)
     this.clock += dt
     this.speed = damp(this.speed, speed < 0.05 ? 0 : speed, 12, dt)
     this.aloft = damp(this.aloft, Number(airborne), airborne ? 9 : 14, dt)
@@ -395,9 +488,45 @@ export class Person {
     this.play({ [slow]: [(1 - share) * ground, at(slow)], [fast]: [share * ground, at(fast)], air: [this.aloft, this.clock / 1.33] })
   }
 
+  /** Lean into bends, and into speeding up and slowing down. Long hair lags behind. */
+  private balance(dt: number, speed: number, airborne: boolean) {
+    const yaw = this.group.rotation.y
+    const turned = this.faced === null || dt <= 0 ? 0 : Math.atan2(Math.sin(yaw - this.faced), Math.cos(yaw - this.faced)) / dt
+    const gained = dt > 0 ? (speed - this.last) / dt : 0
+    this.faced = yaw
+    this.last = speed
+    const { lean, swing, swinging } = this
+    const still = airborne ? 0 : 1
+    lean.x = damp(lean.x, clamp((turned * speed) / 9.8 * 0.5, -0.2, 0.2) * still, 7, dt)
+    lean.y = damp(lean.y, clamp(gained * -0.016, -0.13, 0.11) * still, 6, dt)
+    this.figure.rotation.set(lean.y, 0, lean.x)
+    // A weight on a spring, never forward through the back.
+    const pace = Math.min(speed / 7, 1)
+    const beat = this.stride * Math.PI * 2
+    const goal = [clamp(turned * 0.022, -0.09, 0.09) + 0.035 * pace * Math.sin(beat), 0.1 * pace + 0.022 * pace * Math.sin(beat * 2)]
+    const step = Math.min(dt, 0.04)
+    swinging.x += ((goal[0] - swing.x) * 90 - swinging.x * 9) * step
+    swinging.y += ((goal[1] - swing.y) * 90 - swinging.y * 9) * step
+    swing.addScaledVector(swinging, step)
+    swing.y = Math.max(swing.y, 0)
+    this.sway.value.set(swing.x, swing.y * 0.25, swing.y).applyAxisAngle(THREE.Object3D.DEFAULT_UP, yaw)
+  }
+
+  /** Sit up straight again, off their feet. */
+  private settle() {
+    this.faced = null
+    this.last = 0
+    this.lean.set(0, 0)
+    this.swing.set(0, 0)
+    this.swinging.set(0, 0)
+    this.sway.value.set(0, 0, 0)
+    this.figure.rotation.set(0, 0, 0)
+  }
+
   /** Sitting back in a harness, holding the brake lines. Each hand is pulled down from 0 to 1. */
   hang(left: number, right: number) {
     this.seated = null
+    this.settle()
     // The mixer leaves a bone alone when its clip has not moved it, so take back the last turn, or they would add up.
     const bones = this.arms.flatMap(({ upper, fore }) => [upper, fore])
     if (this.hung.length) bones.forEach((bone, i) => bone.quaternion.copy(this.hung[i]))
@@ -429,6 +558,7 @@ export class Person {
   sit(hips: THREE.Vector3, hands: THREE.Vector3[]) {
     this.seated = [hips, hands]
     const { group, figure } = this
+    this.settle()
     group.rotation.set(0, 0, 0)
     group.position.copy(hips).sub(this.hips.clone().add(figure.position).multiplyScalar(group.scale.x))
     if (!this.mixer) return
@@ -460,6 +590,7 @@ export class Person {
   ride(bars: THREE.Matrix4, foot: number, lean: number) {
     this.riding = [bars, foot, lean]
     if (!this.mixer) return
+    this.settle()
     const { group } = this
     // Worked out as if it stood in the middle of the world, facing north.
     const { parent } = group
@@ -485,24 +616,6 @@ function point(bone: THREE.Bone, from: THREE.Vector3, to: THREE.Vector3) {
 }
 
 // --- materials -------------------------------------------------------------------------------
-
-/** Skin, with the roots of the hair and beard showing through it. Where those are is in its colours. */
-function skinned(look: Look, hair: string): THREE.Material {
-  const woman = look.body === 'woman'
-  const skin = CHOICES.skin[look.skin as 'tan']
-  const material = new THREE.MeshStandardMaterial({ map: texture(`skin-${look.body}`), color: over(skin, 0.8), roughness: 0.6, vertexColors: true })
-  const uniforms = {
-    roots: { value: new THREE.Color(mix(skin, hair, 0.82)) },
-    scalp: { value: look.hair === 'bald' ? (woman ? 0 : 0.12) : 0.9 },
-    beard: { value: { none: 0, stubble: 0.5, moustache: 0.1, short: 0.85, full: 0.85 }[look.beard] ?? 0 },
-  }
-  material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms)
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 roots; uniform float scalp; uniform float beard;')
-      .replace('#include <color_fragment>', 'diffuseColor.rgb = mix(diffuseColor.rgb, roots, max(vColor.r * scalp, vColor.g * beard));')
-  }
-  return material
-}
 
 /** Cloth, darker in its folds. `kind` says which of the finer textures it has. */
 function cloth(colour: string, kind: 'plain' | 'folds' | 'denim' = 'plain'): THREE.Material {
