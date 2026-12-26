@@ -6,6 +6,7 @@ import type { Crew } from './crew.ts'
 import { GROUND_FRAGMENT, GROUND_PARS } from './detail.ts'
 import { SORTS, wallMaterial, wallShadows, type Wall } from './facade.ts'
 import { GLOSS_PARS, groundUniforms, RELIEF_FRAGMENT, SHINE_FRAGMENT } from './ground.ts'
+import { LAST } from './reflections.ts'
 import { PAINT, paintGround } from './paint.ts'
 import { timed } from './timing.ts'
 import { trenchShader, type Underpass } from './underpass.ts'
@@ -85,7 +86,7 @@ export function groundMaterial(trenches: Underpass[]): THREE.MeshLambertMaterial
   material.customProgramCacheKey = () => `ground ${trenches.map(({ info }) => info.name).join()}`
   material.onBeforeCompile = (shader) => {
     // Paint sits over the natural ground colour, and close-up detail over that.
-    Object.assign(shader.uniforms, groundUniforms, REFLECT, { wet: WET, pour: POUR, seconds: TIME, breeze: { value: WIND } })
+    Object.assign(shader.uniforms, groundUniforms, REFLECT, LAST, { wet: WET, pour: POUR, seconds: TIME, breeze: { value: WIND } })
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 groundAt; varying float groundY;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>

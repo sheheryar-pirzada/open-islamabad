@@ -31,6 +31,8 @@ The map is not kept in Git, so the game does not start until `npm run map` has b
 | F | Get in, get out, or talk |
 | G | Go somewhere |
 | T, N, M | Time of day, minimap, sound |
+| P | Photo mode |
+| B | Motion blur on or off |
 
 In the F-16:
 
@@ -68,6 +70,12 @@ To see some weather, add `?weather=` and a [WMO code](https://open-meteo.com/en/
 ## Ground up close
 
 Asphalt, paving, soil and gravel take their grain from photographs, and their colours from the game. `npm run ground` fetches the photographs and packs each into one grey picture of how light it is, how high, and how far it leans. The shader is in `src/ground.ts`.
+
+## Light and lens
+
+On a computer each frame is finished in `src/picture.ts`: sunbeams between trees and buildings, glow round bright lights, colours for the time of day, an eye that gets used to light and dark, motion blur, and air that shimmers behind the jet and over hot roads. Wet roads and water reflect the frame before, which is in `src/reflections.ts`. Phones go without all of this.
+
+Photo mode (P) holds everything still while you move the camera, zoom, tilt it, click what should be sharp and save the picture.
 
 ## Ground pictures
 

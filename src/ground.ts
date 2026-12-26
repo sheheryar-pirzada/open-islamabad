@@ -6,6 +6,7 @@
 import * as THREE from 'three'
 import { trenchShader } from './underpass.ts'
 import { wind } from './kit.ts'
+import { TRACE_PARS } from './reflections.ts'
 import { loadPhotos, plainPhotos } from './photos.ts'
 import type { World } from './world.ts'
 
@@ -149,6 +150,7 @@ const SHARED = /* glsl */`
   }`
 
 export const SURFACE_PARS = /* glsl */`${SHARED}
+  ${TRACE_PARS}
   uniform highp sampler2DArray groundPhotos;
   float relief = 0.0; // height of the surface in metres, for the light to catch
   vec2 tilted = vec2( 0.0 ); // how far its grain leans east and south
@@ -178,6 +180,40 @@ export const SURFACE_PARS = /* glsl */`${SHARED}
   float cut( float v, float middle, float zoom ) {
     float soft = clamp( zoom * 0.6, 0.04, 0.5 );
     return mix( smoothstep( middle - soft, middle + soft, v ), v, smoothstep( 0.6, 1.6, zoom ) );
+  }
+  float dice( vec2 p ) { p = fract( p * vec2( 0.1031, 0.1130 ) + 0.27 ); p += dot( p, p.yx + 33.33 ); return fract( ( p.x + p.y ) * p.x ); }
+  bool tarred( vec2 at ) { vec3 p = textureLod( detailMap, planAt( at ), 0.0 ).rgb; return p.b - max( p.r, p.g ) > 0.75; }
+  // Manhole covers, patches, oil and tyre marks. Each square of road has one of them at most, clear of its sides.
+  vec3 marked( vec3 c, vec2 at, float grain2, float pixel, float near ) {
+    mat2 grid = mat2( 0.8419, 0.5396, -0.5396, 0.8419 ); // as the streets are laid out
+    vec2 g = grid * at / 11.0, id = floor( g );
+    float luck = dice( id ), size = dice( id + 41.3 );
+    if ( luck > 0.62 ) return c;
+    vec2 middle = id + 0.34 + 0.32 * vec2( dice( id + 7.7 ), dice( id + 19.1 ) ), d = ( g - middle ) * 11.0;
+    if ( max( abs( d.x ), abs( d.y ) ) > 3.6 ) return c;
+    vec2 on = middle * 11.0 * grid;
+    if ( ! tarred( on ) ) return c;
+    if ( ! ( tarred( on + vec2( 7.0, 0.0 ) * grid ) && tarred( on - vec2( 7.0, 0.0 ) * grid ) ) ) d = d.yx; // along the road is x
+    float soft = pixel + 0.006, rough = texture2D( groundNoise, at / 2.9 ).r - 0.5;
+    if ( luck < 0.09 ) {
+      float r = length( d ), cover = 1.0 - smoothstep( 0.32 - soft, 0.32 + soft, r );
+      vec2 stud = abs( fract( d * 14.0 ) - 0.5 );
+      float raised = smoothstep( 0.18, 0.3, max( stud.x, stud.y ) ) * ( 1.0 - smoothstep( 0.01, 0.04, pixel ) );
+      vec3 iron = vec3( 0.105, 0.098, 0.09 ) * ( 0.75 + 0.55 * raised + 0.5 * rough );
+      c = mix( c, c * 1.22, ( 1.0 - smoothstep( 0.5 - soft, 0.5 + soft, r ) ) * near ); // set in concrete
+      c = mix( c, iron, cover * near );
+      return c * ( 1.0 - 0.6 * near * ( 1.0 - smoothstep( 0.012, 0.03 + pixel, abs( r - 0.335 ) ) ) );
+    }
+    if ( luck < 0.3 ) {
+      vec2 e = abs( d + 0.22 * rough * vec2( 1.0, -1.0 ) + 0.05 * grain2 ) - vec2( 0.7 + 1.9 * size, 0.5 + 0.7 * dice( id + 3.3 ) );
+      float out2 = max( e.x, e.y ), laid = 1.0 - smoothstep( - soft - 0.03, soft + 0.03, out2 );
+      c *= mix( 1.0, 0.8 + 0.14 * size, laid * near ); // newer, and darker for it
+      return c * ( 1.0 - 0.3 * near * smoothstep( 0.35, 0.65, grain2 + rough ) * ( 1.0 - smoothstep( 0.0, 0.035, abs( out2 ) ) ) * ( 1.0 - smoothstep( 0.01, 0.04, pixel ) ) );
+    }
+    if ( luck < 0.5 ) return c * ( 1.0 - 0.5 * near * smoothstep( 0.1, 0.75, exp( - dot( d, d ) / ( 0.1 + 0.4 * size ) ) + rough * 0.8 ) );
+    float bend = d.y + 0.03 * d.x * d.x * ( size - 0.5 ), tread = abs( abs( bend ) - 0.74 );
+    float rubber = ( 1.0 - smoothstep( 0.05, 0.11 + pixel, tread ) ) * smoothstep( 3.5, 1.2, abs( d.x ) );
+    return c * ( 1.0 - 0.42 * near * rubber * smoothstep( 0.15, 0.6, grain2 + rough ) );
   }
   vec3 surface( vec2 at, vec3 plan, vec3 natural ) {
     vec2 across = fwidth( at );
@@ -238,7 +274,9 @@ export const SURFACE_PARS = /* glsl */`${SHARED}
     asphalt *= toned( tar.x, 0.2 );
     // Cracks follow the contours of the noise. Dividing by its slope keeps them about a centimetre wide.
     float slope = max( length( vec2( dFdx( clumps.r ), dFdy( clumps.r ) ) ) / pixel, 0.02 );
-    float crack = 1.0 - smoothstep( 0.004, 0.014 + pixel, abs( clumps.r - 0.5 ) / slope );
+    float crack = 1.0 - smoothstep( 0.004, 0.014 + pixel, abs( clumps.r - 0.5 + ( close.g - 0.5 ) * 0.012 ) / slope );
+    crack *= smoothstep( 0.5, 0.64, texture2D( groundNoise, at / 6.7 + 0.21 ).r ); // in short lengths, and not all round like a map
+    if ( near > 0.0 && road > 0.5 ) asphalt = marked( asphalt, at, tar.y, pixel, near );
     asphalt *= 1.0 - 0.3 * crack * smoothstep( 0.55, 0.7, patches ) * ( 1.0 - smoothstep( 0.02, 0.08, pixel ) );
     vec3 paint = mix( vec3( 0.55, 0.54, 0.5 ), ${vec3(AMBER)}, smoothstep( 0.1, 0.3, amber / max( painted, 0.01 ) ) );
     asphalt = mix( asphalt, paint, cut( painted, 0.5, zoom ) * ( 0.55 + 0.5 * close.g ) * ( 0.7 + 0.6 * tar.y ) ); // worn off the stones, and never in the pits
@@ -437,13 +475,22 @@ export const SHINE_FRAGMENT = /* glsl */`
     vec2 rings = pour > 0.01 && off < 26.0 ? ( ringed( groundAt * 3.1, 0.0 ) + ringed( groundAt * 2.3 + 7.7, 0.5 ) ) * pour * 0.2 * ( 1.0 - smoothstep( 8.0, 26.0, off ) ) : vec2( 0.0 );
     lean += rings / ( rough * calm * 2.4 );
     vec3 flat3 = normalize( ( viewMatrix * vec4( lean.x * rough * calm * 2.4, 1.0, lean.y * rough * calm * 2.4, 0.0 ) ).xyz );
-    vec3 facing = normalize( mix( normal, flat3, max( watery, puddle * 0.9 ) ) );
+    // A film of water evens out the grain beneath it, and lies almost flat in a puddle.
+    vec3 filmed = normalize( mix( normal, normalize( vNormal ), 0.8 * slick * wet ) );
+    vec3 facing = normalize( mix( filmed, normalize( mix( flat3, normalize( vNormal ), ( 1.0 - watery ) * ( 0.35 + 0.6 * smoothstep( 8.0, 60.0, off ) ) ) ), max( watery, puddle * 0.9 ) ) );
     vec3 way = inverseTransformDirection( reflect( - eye, facing ), viewMatrix );
     way.y = abs( way.y );
     float graze = pow( 1.0 - clamp( dot( facing, eye ), 0.0, 1.0 ), 5.0 );
     vec3 deep = vec3( 0.022, 0.05, 0.052 ) * ( 0.15 + 0.85 * day );
     outgoingLight = mix( outgoingLight, deep, watery * 0.86 );
-    float mirror = max( watery * ( 0.03 + mix( 0.8, 0.5, gust ) * graze ), max( puddle * ( 0.05 + 0.75 * graze ), slick * wet * ( 0.02 + 0.3 * graze ) ) );
-    outgoingLight = mix( outgoingLight, skyLight( way, mix( 900.0, 160.0, min( off / 1500.0, 1.0 ) ), 7.0 * watery + 2.0 * puddle ), mirror );
+    float mirror = max( watery * ( 0.03 + mix( 0.8, 0.5, gust ) * graze ), max( puddle * ( 0.05 + 0.75 * graze ), slick * wet * ( 0.03 + 0.42 * graze ) ) );
+    if ( mirror > 0.004 ) {
+      vec3 shown = skyLight( way, mix( 900.0, 160.0, min( off / 1500.0, 1.0 ) ), 7.0 * watery + 2.0 * puddle );
+      if ( off < 1200.0 ) {
+        vec4 found = traced( vec3( groundAt.x, groundY + 0.06, groundAt.y ), way, mix( 130.0, 900.0, watery ), 0.7 + 1.0 * ( 1.0 - max( watery, puddle ) ) );
+        shown = mix( shown, found.rgb, found.a * ( 1.0 - smoothstep( 800.0, 1200.0, off ) ) );
+      }
+      outgoingLight = mix( outgoingLight, shown, mirror );
+    }
   }
   #include <opaque_fragment>`

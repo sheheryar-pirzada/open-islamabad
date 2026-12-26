@@ -1,6 +1,6 @@
 /** The models made by tools/build_kit.py, drawn many at a time. */
 import * as THREE from 'three'
-import { GLINT, LAMPS, SUN } from './daylight.ts'
+import { GLINT, LAMPS, POUR, SUN } from './daylight.ts'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { PARAPET, PLACE, type Places } from './planted.ts'
 import { loadModel } from './load.ts'
@@ -65,7 +65,9 @@ function kitMaterial(map: THREE.Texture | null): THREE.Material {
       // Against the sun, leaves glow with the light coming through them.
       .replace('#include <emissivemap_fragment>', `if ( vMapUv.x < 0.66 || vMapUv.y < 0.5 ) {
         float against = max( dot( inverseTransformDirection( normalize( - vViewPosition ), viewMatrix ), sunward ), 0.0 );
-        totalEmissiveRadiance += diffuseColor.rgb * vec3( 1.0, 1.05, 0.5 ) * glint * ( 0.12 + 0.75 * against * against * against );
+        totalEmissiveRadiance += diffuseColor.rgb * vec3( 1.0, 1.05, 0.5 ) * glint * ( 0.12 + 0.75 * against * against * against
+          // Straight against it they are lit through, the pale parts of each leaf most.
+          + 1.5 * pow( against, 10.0 ) * smoothstep( 0.02, 0.16, diffuseColor.g ) );
       }`)
       // Smaller versions of the picture lose their leaf edges, so firm them up to keep trees full.
       .replace('#include <map_fragment>', `#include <map_fragment>
@@ -184,6 +186,32 @@ export function makeHalo(heads: [x: number, y: number, z: number][]): THREE.Mesh
       void main() {
         float r = length( across );
         gl_FragColor = vec4( glow * ( 0.5 * pow( max( 1.0 - r, 0.0 ), 2.6 ) + 1.2 * ( 1.0 - smoothstep( 0.03, 0.13, r ) ) ), 1.0 );
+        #include <colorspace_fragment>
+      }`,
+  }))
+}
+
+/** The air lit by each head of a lamp, as a cone down to the road. Rain shows it up more. */
+export function makeShaft(heads: [x: number, y: number, z: number][]): THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> {
+  const geometry = mergeGeometries(heads.map(([x, y, z]) => new THREE.CylinderGeometry(0.16, 4.2, y, 20, 1, true).translate(x, y / 2, z)))
+  return new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    uniforms: { lamps: LAMPS, pour: POUR },
+    vertexShader: `uniform float lamps, pour; varying vec3 glow, face, toEye; varying float down;
+      void main() {
+        vec4 at = modelViewMatrix * instanceMatrix * vec4( position, 1.0 );
+        float far = length( at.xyz );
+        down = 1.0 - uv.y;
+        face = normalize( mat3( modelViewMatrix ) * mat3( instanceMatrix ) * normal ); toEye = - at.xyz;
+        glow = ${byLamp('instanceColor.r', 'vec3( 1.0, 0.42, 0.09 )', 'vec3( 0.45, 0.6, 0.85 )')} * lamps * ( 0.05 + 0.07 * pour )
+          * ( 1.0 - smoothstep( 120.0, 260.0, far ) ) * smoothstep( 1.0, 7.0, far );
+        gl_Position = far > 260.0 ? vec4( 0.0, 0.0, 2.0, 1.0 ) : projectionMatrix * at;
+      }`,
+    fragmentShader: `varying vec3 glow, face, toEye; varying float down;
+      void main() {
+        // Thickest through the middle, and spread thinner the wider it gets.
+        float through = abs( dot( normalize( face ), normalize( toEye ) ) );
+        gl_FragColor = vec4( glow * through * through * through * ( 0.12 + 1.6 * exp( - down * 5.0 ) ) * ( 1.0 - smoothstep( 0.7, 1.0, down ) ), 1.0 );
         #include <colorspace_fragment>
       }`,
   }))

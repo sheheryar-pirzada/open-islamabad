@@ -35,6 +35,8 @@ import { Minimap } from './minimap.ts'
 import { Monument } from './monument.ts'
 import { Mosque } from './mosque.ts'
 import { Pace } from './pace.ts'
+import { NOZZLE } from './jet-model.ts'
+import { Photo } from './photo.ts'
 import { Picture } from './picture.ts'
 import { Parked } from './parked.ts'
 import { Pedestrians, type Vehicle } from './pedestrians.ts'
@@ -120,7 +122,8 @@ async function start() {
   dressing.park(parked)
   const signals = detail.signals = traffic.signals = new Signals(world, city)
   const people = await Pedestrians.load(world, city, physics, dressing, grounds, { mosque, monument, centaurus, stations, campus })
-  const player = new Player(world, city, physics, new Input(canvas), camera, drone, grounds, traffic.shapes)
+  const input = new Input(canvas)
+  const player = new Player(world, city, physics, input, camera, drone, grounds, traffic.shapes)
   // Whoever left in the jet comes back in it.
   if (store.load().last?.mode === 'fly') await player.jet.model.load().catch(console.error)
   welcome.attach({
@@ -200,8 +203,13 @@ async function start() {
     else fade.through(again)
   }
   const visor = new Visor(player, camera)
+  const able = () => ready && picture !== null && !document.body.classList.contains('welcoming') && !document.querySelector('dialog[open]')
+  const photo = new Photo(camera, input, world, canvas, able)
   sound.mount(document.querySelector('#hud-right')!)
   air.mount(document.querySelector('#hud-right')!)
+  if (picture) photo.mount(document.querySelector('#hud-right')!, able)
+  // Those who have asked their computer for less movement do not get the blur of speed.
+  let blur = saved.prefs.blur && !matchMedia('(prefers-reduced-motion: reduce)').matches
   const minimap = new Minimap(world, city, player, traffic, buses, guide, saved.prefs.map,
     (map) => store.savePrefs({ ...store.load().prefs, map }), find, () => rides.coming)
   addEventListener('keydown', (event) => {
@@ -209,6 +217,11 @@ async function start() {
     if (event.code === 'KeyM') sound.setMuted(!sound.muted)
     if (event.code === 'KeyT') air.next()
     if (event.code === 'KeyN') minimap.toggle()
+    if (event.code === 'KeyB' && picture) {
+      blur = !blur
+      store.savePrefs({ ...store.load().prefs, blur })
+      trip.tell(blur ? 'Motion blur on' : 'Motion blur off', 'B to change it', 2)
+    }
     if (event.code === 'KeyG' && !event.metaKey && !event.ctrlKey) find()
   })
   const hud = new Hud(world, drone, player, saved.prefs, (prefs) => store.savePrefs({ ...store.load().prefs, labels: prefs.labels }), find)
@@ -261,12 +274,18 @@ async function start() {
   const was = new THREE.Vector3()
   const ahead = new THREE.Vector3()
   const chassis = new THREE.Matrix4()
-  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, planting, signals, crew, grass, benches, traffic, buses, people, sound, air, lights, minimap, pace, timings, net, guide, atlas, rides, jobs, trip, line, chat, stations }
+  const state = { settled: false, frames: 0, renderer, drone, city, player, physics, detail, dressing, planting, signals, crew, grass, benches, traffic, buses, people, sound, air, lights, minimap, picture, photo, pace, timings, net, guide, atlas, rides, jobs, trip, line, chat, stations }
   if (import.meta.env.DEV) Object.assign(window, { game: state })
   renderer.setAnimationLoop((now) => {
-    pace.frame((now - last) / 1000, ready && state.settled)
+    pace.frame((now - last) / 1000, ready && state.settled && !photo.on)
     const dt = Math.min(Math.max(now - last, 0) / 1000, 0.1)
     last = now
+    if (photo.on && picture) {
+      photo.update(dt)
+      picture.render(renderer, scene, camera, { fog: fog.density, light, dt, floor: world.ground(camera.position.x, camera.position.z, camera.position.y), heat: air.heat, own: null, engine: null, focus: photo.focus })
+      photo.keep(canvas)
+      return
+    }
     was.copy(player.position)
     player.update(dt)
     sound.update(dt, player.listen(dt), { rain: air.wet, breeze: air.wind, hour: air.hour })
@@ -345,7 +364,13 @@ async function start() {
       hud.updateText(air.text)
       remember()
     }
-    if (picture) picture.render(renderer, scene, camera, fog.density)
+    if (picture) {
+      const { jet, mode } = player
+      const own = !blur ? null : mode === 'drive' ? { at: player.position, size: 3.2 } : mode === 'fly' ? { at: jet.position, size: 9 } : null
+      const engine = mode === 'fly' && jet.model.group.visible
+        ? { at: jet.model.group.localToWorld(new THREE.Vector3(0, 0, NOZZLE)), way: new THREE.Vector3(0, 0, 1).transformDirection(jet.model.group.matrixWorld), power: Math.max(jet.thrust * 0.6, jet.afterburner) } : null
+      picture.render(renderer, scene, camera, { fog: fog.density, light, dt, floor: world.ground(camera.position.x, camera.position.z, camera.position.y), heat: air.heat, own, engine, focus: null })
+    }
     else renderer.render(scene, camera)
     state.frames++
   })

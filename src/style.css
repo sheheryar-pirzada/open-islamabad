@@ -301,3 +301,18 @@ button:focus-visible { outline: 2px solid #ffe9b8; }
 }
 #fade { position: fixed; inset: 0; background: #05090a; opacity: 0; pointer-events: none; transition: opacity ease-in-out; z-index: 1; }
 #fade.dark { opacity: 1; pointer-events: auto; }
+
+/* Photo mode, in which nothing else is shown. */
+#photo, #photo-focus { display: none; }
+.photo :is(#where, #labels, #trip, #hud-right, #minimap, #action, #help, #credits, #status, #pad, #visor) { visibility: hidden !important; }
+.photo #photo {
+  position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 16px;
+  width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 10px 12px 10px 18px; border-radius: 16px; font-size: 13px; color: #f4f7f2; background: #06201ad9;
+}
+#photo label { display: flex; align-items: center; gap: 8px; }
+#photo input { width: 110px; accent-color: #1a9a52; }
+#photo button { padding: 8px 14px; border: 0; border-radius: 10px; font: inherit; font-weight: 600; white-space: nowrap; color: #f4f7f2; background: #1a7f49; cursor: pointer; }
+#photo button:last-child { background: #ffffff24; }
+.photo #photo-focus {
+  position: fixed; display: block; width: 44px; height: 44px; margin: -22px; border: 1.5px solid #fffc; border-radius: 8px; pointer-events: none; z-index: 4;
+}
