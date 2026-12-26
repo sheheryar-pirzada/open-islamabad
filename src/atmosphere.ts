@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { Clouds } from './clouds.ts'
 import { DAY, GLINT, HAZE, LAMPS, POUR, SUN, TIME, WET, WIND, ZENITH } from './daylight.ts'
-import { Rain, type Landing } from './rain.ts'
+import { Rain, type Below } from './rain.ts'
 import { skyUniforms, type Light } from './scenery.ts'
 import type { TimeChoice } from './store.ts'
 import { dayTimes, localTime, moonAt, skyDirection, sunAt } from './time.ts'
@@ -123,8 +123,8 @@ export class Atmosphere {
     return { time, weather: [now && `${Math.round(now.temperature)}°`, kind].filter(Boolean).join(' ') }
   }
 
-  /** `open` is whether there is sky, and not a roof, over the camera, and `land` is what the rain falls on. */
-  update(dt: number, camera: THREE.Vector3, open: boolean, land: Landing) {
+  /** `open` is whether there is sky, and not a roof, over the camera, and `below` is what the rain falls on. */
+  update(dt: number, camera: THREE.Vector3, open: boolean, below: Below) {
     this.due -= dt
     if (this.due <= 0) this.aimAt()
     const gap = this.target - this.clock
@@ -148,7 +148,7 @@ export class Atmosphere {
     drift.value.x += air.windX * dt * 0.0012
     drift.value.y += air.windZ * dt * 0.0012
     POUR.value = this.wet
-    this.rain.update(dt, camera, open ? air.rain : 0, air.snow, air.windX, air.windZ, land)
+    this.rain.update(dt, camera, open ? air.rain : 0, air.snow, air.windX, air.windZ, below)
   }
 
   /** The time of day, from 0 to 24. */

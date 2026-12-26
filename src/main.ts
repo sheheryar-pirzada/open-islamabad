@@ -187,6 +187,7 @@ async function start() {
     const hit = physics.solidAt(drop.set(x, from, z)) ? physics.ray(drop, down, 60) : null
     return hit ? from - hit.distance : from > world.ground(x, z) + 60 ? null : world.ground(x, z)
   }
+  const below = { land, bed: (x: number, z: number) => world.bed(x, z) }
   const lights = new Headlights()
   scene.add(air.clouds.mesh, air.rain.group, lights.group)
   const sound = new Soundscape(saved.prefs.muted, (muted) => store.savePrefs({ ...store.load().prefs, muted }))
@@ -282,6 +283,7 @@ async function start() {
     last = now
     if (photo.on && picture) {
       photo.update(dt)
+      air.rain.stand(dt, camera.position, below)
       picture.render(renderer, scene, camera, { fog: fog.density, light, dt, floor: world.ground(camera.position.x, camera.position.z, camera.position.y), heat: air.heat, own: null, engine: null, focus: photo.focus })
       photo.keep(canvas)
       return
@@ -338,7 +340,7 @@ async function start() {
     // No rain in the tunnels, or under the roofs of the landmarks when near the ground.
     const { x, y, z } = camera.position
     const under = y < world.bed(x, z) - 0.5 || (player.mode !== 'drone' && player.altitude < 12 && grounds.roofed(x, z))
-    air.update(dt, camera.position, !under, land)
+    air.update(dt, camera.position, !under, below)
     lights.begin(air.dim)
     if (player.mode === 'drive') {
       const { model } = player.car
