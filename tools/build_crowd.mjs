@@ -60,6 +60,9 @@ async function picture(name) {
   return pictures.get(name)
 }
 
+/** From the packed numbers to metres, standing as modelled. It is the same for every bone. */
+const unpacked = ({ skeleton }) => new THREE.Matrix4().multiplyMatrices(skeleton.bones[0].matrixWorld, skeleton.boneInverses[0])
+
 async function load(body) {
   const file = await readFile(`${MODELS}${body}.glb`)
   const { scene, animations } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
@@ -71,9 +74,18 @@ async function load(body) {
     if (it.isSkinnedMesh) parts.set(it.name.slice(body.length + 1), it)
     if (it.userData.soles) soles = it.userData.soles
   })
+  // The plain shape under each head of hair that is worn here, at its fullest.
+  const styles = new Set(Object.entries(OUTFITS).filter(([name]) => name.startsWith(body)).map(([, { hair }]) => hair).filter(Boolean))
+  for (const hair of styles) {
+    const file = await readFile(`${MODELS}${body}/hair-${hair}.glb`)
+    const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(file.buffer.slice(file.byteOffset, file.byteOffset + file.length), '')
+    scene.updateMatrixWorld(true)
+    scene.traverse((it) => {
+      if (it.isSkinnedMesh && it.name.endsWith(`-cap-${hair}`)) parts.set(`cap-${hair}`, it)
+    })
+  }
   const { skeleton } = parts.get('skin-head')
-  // From the packed numbers to metres, standing as modelled. It is the same for every bone.
-  const open = new THREE.Matrix4().multiplyMatrices(skeleton.bones[0].matrixWorld, skeleton.boneInverses[0])
+  const open = unpacked(parts.get('skin-head'))
   return { body, scene, animations, parts, soles, skeleton, open }
 }
 
@@ -82,15 +94,21 @@ async function part(kit, name, slot, tint, run) {
   const mesh = kit.parts.get(name)
   if (!mesh) throw new Error(`No ${name} for the ${kit.body}`)
   const { position, normal, uv, color, skinIndex, skinWeight } = mesh.geometry.attributes
+  const fuller = mesh.geometry.morphAttributes.position?.[mesh.morphTargetDictionary?.full]
+  const open = unpacked(mesh)
+  const places = mesh.skeleton.bones.map(({ name }) => kit.skeleton.bones.findIndex((it) => it.name === name))
   let index = Array.from(mesh.geometry.index.array)
   if (run) index = index.slice(run[0], run[0] + run[1])
   const p = new THREE.Vector3()
-  const turn = new THREE.Matrix3().getNormalMatrix(kit.open)
+  const more = new THREE.Vector3()
+  const turn = new THREE.Matrix3().getNormalMatrix(open)
   // Points in the same place are one, so that the simplifier does not open the seams.
   const seen = new Map()
   const points = []
   const place = Array.from({ length: position.count }, (_, i) => {
-    p.fromBufferAttribute(position, i).applyMatrix4(kit.open)
+    p.fromBufferAttribute(position, i)
+    if (fuller) p.add(more.fromBufferAttribute(fuller, i))
+    p.applyMatrix4(open)
     const key = [p.x, p.y, p.z].map((v) => Math.round(v * 5000)).join()
     let at = seen.get(key)
     const facing = new THREE.Vector3().fromBufferAttribute(normal, i).applyMatrix3(turn).normalize()
@@ -99,7 +117,7 @@ async function part(kit, name, slot, tint, run) {
       const [u, v] = [uv.getX(i), uv.getY(i)]
       const shade = color ? [color.getX(i), color.getY(i), color.getZ(i)] : [1, 1, 1]
       const { tone, roots = [0, 0], alpha = 1 } = tint(u, v, shade, p)
-      const bones = [0, 1, 2, 3].map((k) => [skinIndex.getComponent(i, k), skinWeight.getComponent(i, k)]).sort((a, b) => b[1] - a[1])
+      const bones = [0, 1, 2, 3].map((k) => [places[skinIndex.getComponent(i, k)], skinWeight.getComponent(i, k)]).sort((a, b) => b[1] - a[1])
       points.push({ p: p.toArray(), n: facing, tone, roots, alpha, bones })
     } else points[at].n.add(facing)
     return at
@@ -108,7 +126,7 @@ async function part(kit, name, slot, tint, run) {
   for (let i = 0; i < index.length; i += 3) {
     const [a, b, c] = [place[index[i]], place[index[i + 1]], place[index[i + 2]]]
     if (a === b || b === c || c === a) continue
-    // Hair is drawn on strips, which are clear between the strands.
+    // Leave out what is drawn clear.
     if ((points[a].alpha + points[b].alpha + points[c].alpha) / 3 < 0.4) continue
     faces.push(a, b, c)
   }
@@ -201,14 +219,10 @@ async function wardrobe(kit, name, { outfit, hair, over, head }) {
   if (over) await add(over, EXTRA, woven('plain'))
   if (head) await add(head, { topi: FIXED, pakol: FIXED }[head] ?? EXTRA, head === 'topi' ? fixed('#e4e0d5') : head === 'pakol' ? fixed('#84694b') : woven('plain'))
   if (hair) {
-    const runs = kit.parts.get(`hair-${hair}`).userData
-    // Single strands would only show as specks.
-    const strands = await drawn(`hair-${hair}`)
-    const soft = (u, v) => {
-      const { tone, alpha } = strands(u, v)
-      return { tone: tone.map((c) => 0.65 + (0.25 * c) / linear(0.5)), alpha }
-    }
-    await add(`hair-${hair}`, HAIR, soft, { run: head ? runs[head === 'dupatta' ? 'dupatta' : 'hat'] : undefined })
+    const runs = kit.parts.get(`cap-${hair}`).userData
+    // Single strands would only show as specks, but a little light and dark along them does not.
+    const soft = (u, v, shade, p) => ({ tone: [1, 1, 1].map(() => 0.85 + 0.12 * Math.sin(p.x * 260 + p.z * 90) * Math.sin(p.x * 97 - p.z * 140)) })
+    await add(`cap-${hair}`, HAIR, soft, { run: head ? runs[head === 'dupatta' ? 'dupatta' : 'hat'] : undefined })
   }
   return { name, sole: kit.soles[shoe] ?? 0, made: made.filter(([, { faces }]) => faces.length) }
 }

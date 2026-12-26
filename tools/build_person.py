@@ -2,13 +2,14 @@
 
     npm run person
 
-Writes art/blender/person.blend, to look at or adjust, public/models/man.glb and woman.glb, and the
-textures they share in public/models/person. The bodies, hair, shirts, jeans and shoes are MakeHuman's,
-which are CC0 (tools/fetch_person.py); the rest is made here to fit them, and src/avatar.ts puts a look
+Writes art/blender/person.blend, to look at or adjust, public/models/man.glb and woman.glb, a file for
+each style of hair and beard in public/models/man and woman, and the textures they share in public/models/person. The bodies, shirts, jeans and shoes are MakeHuman's, which
+are CC0 (tools/fetch_person.py); the rest is made here to fit them, and src/avatar.ts puts a look
 together and colours it. The figure faces +y here, which is -z in the game, and stands on the ground.
 
 Every piece has its own name in the .glb, and carries the shade of its folds in the red of its colours.
-On the skin of the head red is where hair grows, green a beard and blue the lips.
+Hair and beards come from tools/person_hair.py, which says what their colours are. On the skin of the
+head red is where hair grows and green a beard, for tools/build_crowd.mjs.
 """
 import math
 import sys
@@ -19,13 +20,12 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import person_hair as locks  # noqa: E402
 from person_base import ASSETS, BODY, ROOT, body  # noqa: E402
 from person_mesh import Mesh, ball, fitted, grid, outward, smooth, spline, to_blender, tube  # noqa: E402
 from person_motion import GAITS, Mover, flaps  # noqa: E402
 
 FLAPS = ["skirt_fl", "skirt_fr", "skirt_bl", "skirt_br"]
-HAIR = {"short": "short01", "swept": "short04", "curly": "afro01", "long": "long01", "tail": "ponytail01"}
-rng = np.random.default_rng(7)
 
 
 def folds(a, seed, count=5, low=3, high=11):
@@ -96,27 +96,11 @@ class Person:
         self.head_middle = np.array([0, (head[:, 1].min() + head[:, 1].max() - .02) / 2, self.eye[2]])
 
     def face(self):
-        """Colours for the head: where hair, beard and lips are."""
+        """Colours for the head: where hair and beard are."""
         s = self.skin
-        hair = self.asset("hair/short01/short01.mhclo").tree()
-        near = np.array([hair.find_nearest(Vector(p), .05)[3] or .05 for p in s.p])
-        up = s.p[:, 2] - self.eye[2]
-        head = self.col("head") > .3
-        scalp = np.where(head & (up > .0) | (head & (s.p[:, 1] < self.head_middle[1] + .02) & (up > -.055)), 1 - smooth(near, .004, .011), 0)
-        s.c = np.stack([scalp, np.clip(self.bearded(s.p) / .008, 0, 1) * head, np.zeros(len(s.p))], 1)
-
-    def bearded(self, p):
-        """How far inside the part of the face where a beard grows, in metres, more or less."""
-        k = self.scale
-        x, y, z = np.abs(p[:, 0]) / k, (p[:, 1] - self.eye[1]) / k, (p[:, 2] - self.eye[2]) / k
-        # From the ear, down the cheek, to the corner of the mouth and under the nose.
-        back = -y  # behind the eyes
-        top = np.interp(back, [-.04, -.012, .005, .03, .05, .066, .08], [-.045, -.047, -.055, -.05, -.03, .0, .004])
-        lip = (np.hypot(x / .0285, (z + .0705) / .0125) - 1) * .012
-        below = z + .138 + .25 * np.clip(back - .02, 0, 1)  # not down the neck
-        rear = .079 - back
-        nose = np.where(x < .014, -.0515 - z, 1)
-        return np.minimum.reduce([top - z, np.where(back < .03, lip, 1), below, rear, nose])
+        self.head = h = locks.Head(self)
+        on = self.col("head") > .3
+        s.c = np.stack([smooth(h.scalp(h.p), -.003, .006) * on, smooth(np.maximum(h.beard(h.p), h.tache(h.p)), -.001, .008) * on, np.zeros(len(s.p))], 1)
 
     def skins(self):
         s = self.skin
@@ -680,34 +664,15 @@ class Person:
         self.parts["dupatta"] = veil + self.parts["shawl"]
 
     def hair(self):
-        for name, asset in HAIR.items():
-            m = self.asset(f"hair/{asset}/{asset}.mhclo")
-            if name == "long":
-                cut = m.clip(m.p[:, 2] - (self.eye[2] - .118 * self.scale))
-                bob = Mesh(cut.p.copy(), cut.t, self.count, cut.uv, cut.w)
-                # The ends turn in under the jaw.
-                t = smooth(self.eye[2] - bob.p[:, 2], .03, .12)
-                bob.p[:, :2] -= (bob.p[:, :2] - self.head_middle[:2]) * (.13 * t)[:, None]
-                bob.p[:, :2] += (bob.p[:, :2] - self.head_middle[:2]) * (.1 * np.sin(t * math.pi))[:, None]
-                self.parts["hair-bob"] = self.held(bob.fresh(), "head")
-                m = m.clip(m.p[:, 2] - 1.2 * self.scale + .02 * np.sin(m.p[:, 0] * 90))
-            if name == "curly":  # not so big
-                d = m.p - self.head_middle
-                m.p = self.head_middle + d * [.95, .95, .93]
-                m.fresh()
-            if name == "tail":
-                bun = m.clip(m.p[:, 1] - (self.head_middle[1] - .108 * self.scale))
-                self.held(bun, "head")
-                knot = self.knot()
-                self.parts["hair-bun"] = bun + knot
-            self.held(m, "head")
-            if name in ("long", "tail"):
-                # Below the nape it lies on the back.
-                low = smooth(-m.p[:, 2], -(self.eye[2] - .09 * self.scale), -(self.eye[2] - .24 * self.scale))[:, None] * (.9 if name == "long" else .5)
-                m.w = m.w * (1 - low) + self.bone("spine_03") * low
-            self.parts[f"hair-{name}"] = m
-        for name in [it for it in self.parts if it.startswith("hair-")]:
-            self.tucked(self.parts[name])
+        for name in locks.HAIR:
+            for kind, m in zip(("hair", "cap"), locks.hair(self.head, name)):
+                self.tucked(m)
+                self.parts[f"{kind}-{name}"] = m
+        if not self.woman:
+            for name in locks.BEARDS:
+                self.parts[f"beard-{name}"] = locks.beard(self.head, name)
+            for name in locks.TACHES:
+                self.parts[f"moustache-{name}"] = locks.moustache(self.head, name)
         self.parts["brows"] = self.held(self.asset("eyebrows/eyebrow%s.mhclo" % ("010/eyebrow010" if self.woman else "001/eyebrow001")), "head")
         self.parts["lashes"] = self.held(self.asset("eyelashes/eyelashes0%d/eyelashes0%d.mhclo" % ((2, 2) if self.woman else (1, 1))), "head")
         self.parts["eyes"] = self.held(self.asset("eyes/high-poly/high-poly.mhclo", 0, None), "head")
@@ -716,82 +681,21 @@ class Person:
         """Put the faces in order, so that a run of them is what shows below a hat, and another what shows before a dupatta."""
         k = self.scale
         q = m.p[m.t].mean(1) - self.head_middle
-        low = q[:, 2] < (.05 + .11 * q[:, 1]) * k
+        # Nor do the ends of a fringe show below a hat.
+        low = (q[:, 2] < (.05 + .11 * q[:, 1]) * k) & ((np.abs(q[:, 0]) > .062 * k) | (q[:, 1] < .03 * k))
         front = np.zeros(len(q), bool)
         if self.woman:
-            inside = np.zeros(len(m.p), bool)
-            for i, p in enumerate(m.p):
-                at, normal, _, _ = self.veil.find_nearest(Vector(p))
-                inside[i] = (Vector(p) - at).dot(normal) < -.004 * k and p[2] - self.eye[2] > -.13 * k
+            inside = np.ones(len(m.p), bool)
+            for shape in (m.p, *m.far.values()):  # however long it is
+                for i in np.flatnonzero(inside):
+                    p = Vector(shape[i])
+                    at, normal, _, _ = self.veil.find_nearest(p)
+                    inside[i] = (p - at).dot(normal) < -.006 * k and p[2] - self.eye[2] > -.13 * k
             front = inside[m.t].all(1)
         kind = np.where(low & ~front, 0, np.where(low, 1, np.where(front, 2, 3)))
         m.t = m.t[np.argsort(kind, kind="stable")]
         a, b, c = ((kind <= i).sum() * 3 for i in range(3))
         m.notes = {"hat": [0, int(b)], "dupatta": [int(a), int(c - a)]}
-
-    def knot(self):
-        """Hair wound into a bun."""
-        k = self.scale
-        at = self.head_middle + [0, -.118 * k, .035 * k]
-        t = np.linspace(0, 1, 70)
-        a = t * 2 * math.pi * 2.6
-        r = .03 * (1 - t * .72) * k
-        path = at + np.stack([np.cos(a) * r, -.004 * k - .022 * k * t, np.sin(a) * r], 1)
-        m = tube(path, .0145 * k * (1 - .25 * t), self.count, 10)
-        m = m + ball(at, (.03 * k, .02 * k, .03 * k), self.count, 12)
-        # A stretch of the long hair's texture, along the coil.
-        m.uv = np.stack([.12 + .1 * (m.uv[:, 0] % 1), .35 + .4 * m.uv[:, 1]], 1)
-        return self.held(m, "head")
-
-    def beards(self):
-        """Strands, each a thin blade, growing down and out of the face."""
-        s = self.skin
-        inside = self.bearded(s.p)
-        k = self.scale
-        tri = s.t[((inside[s.t] > 0).any(1)) & (self.col("head")[s.t] > .3).all(1)]
-        styles = {"short": (6500, .009, .0018), "full": (6500, .03, .0023), "moustache": (2400, .009, .0014)}
-        every = tri
-        for name, (count, long, wide) in styles.items():
-            tri = every
-            if name == "moustache":
-                q = s.p[every].mean(1)
-                tri = every[(np.abs(q[:, 0]) < .045 * k) & (q[:, 2] - self.eye[2] > -.085 * k) & (q[:, 1] - self.eye[1] > -.02 * k)]
-            area = np.linalg.norm(np.cross(s.p[tri[:, 1]] - s.p[tri[:, 0]], s.p[tri[:, 2]] - s.p[tri[:, 0]]), axis=1)
-            pick = rng.choice(len(tri), count * 3, p=area / area.sum())
-            r = np.sort(rng.random((count * 3, 2)), 1)
-            bary = np.stack([r[:, 0], r[:, 1] - r[:, 0], 1 - r[:, 1]], 1)
-            p = (s.p[tri[pick]] * bary[..., None]).sum(1)
-            nrm = (s.n[tri[pick]] * bary[..., None]).sum(1)
-            nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
-            deep = self.bearded(p)
-            x, z = p[:, 0] / k, (p[:, 2] - self.eye[2]) / k
-            lip = (np.abs(x) < .031) & (z > -.0725 - .25 * np.clip(np.abs(x) - .02, 0, 1)) & ((p[:, 1] - self.eye[1]) / k > -.012)
-            good = deep > rng.random(len(p)) * np.where(lip, .0004, .003)
-            good &= lip if name == "moustache" else ~lip
-            keep = np.flatnonzero(good)[:count]
-            p, nrm, deep, lip, x, z = p[keep], nrm[keep], deep[keep], lip[keep], x[keep], z[keep]
-            chin = smooth(-z, .07, .115) * (1 - smooth(np.abs(x), .035, .07))
-            grow = long * k * (.45 + .55 * smooth(deep, 0, .012)) * (.8 + .4 * rng.random(len(p)))
-            if name == "full":
-                grow *= .38 + .85 * chin
-            grow = np.where(lip, (.0065 + .0025 * rng.random(len(p))) * k, grow)
-            down = np.stack([np.where(lip, x * 28, x * -2.0), np.where(lip, .1, .12), np.where(lip, -.9, -1.0)], 1) + rng.normal(0, .16, (len(p), 3))
-            down -= nrm * (down * nrm).sum(1, keepdims=True)
-            down /= np.linalg.norm(down, axis=1, keepdims=True)
-            side = np.cross(down, nrm)
-            root = p - nrm * .0006
-            mid = root + (down * .5 + nrm * .3) * grow[:, None]
-            tip = root + (down * .97 + nrm * (.34 if name != "full" else .22) * (1 - .8 * np.clip(-nrm[:, 2:], 0, 1))) * grow[:, None]
-            half = side * wide * k * .5
-            pts = np.stack([root - half, root + half, mid, tip], 1).reshape(-1, 3)
-            base = np.arange(len(p))[:, None] * 4
-            t = np.concatenate([base + [0, 1, 2], base + [0, 2, 3], base + [1, 3, 2]])
-            m = Mesh(pts, t, self.count, n=np.repeat(nrm * .8 + down * -.1 + [0, 0, .25], 4, 0))
-            m.n /= np.linalg.norm(m.n, axis=1, keepdims=True)
-            m.c = np.repeat((.72 + .28 * rng.random(len(p)))[:, None], 4, 0) * np.tile([.55, .55, .85, 1.0], len(p))[:, None] * np.ones(3)
-            self.parts[f"beard-{name}"] = self.held(m, "head")
-        for name in ("short", "full"):
-            self.parts[f"beard-{name}"] += self.parts["beard-moustache"]
 
     def glasses(self):
         k, n = self.scale, self.count
@@ -821,12 +725,9 @@ class Person:
         self.parts["lenses"] = self.held(lens, "head")
 
     def dress(self):
-        for make in (self.landmarks, self.face, self.skins, self.shirts, self.kameez, self.shalwar, self.shoes, self.waistcoat, self.scarves,
-                     self.hats, self.hair, self.beards, self.glasses):
+        for make in (self.landmarks, self.shirts, self.kameez, self.face, self.skins, self.shalwar, self.shoes, self.waistcoat, self.scarves,
+                     self.hats, self.hair, self.glasses):
             make()
-        if self.woman:
-            for name in [it for it in self.parts if it.startswith("beard")]:
-                del self.parts[name]
         return self
 
 
@@ -858,13 +759,14 @@ def skeleton(person):
 
 
 def animate(person, rig):
-    """Every clip as an action of its own, with the skirt following the legs a moment late."""
+    """Every clip as an action of its own, with the skirt following the legs a moment late. Each pose has a whole frame to
+    itself, or a loop would not end where it begins. The game plays them by how far through they are, whatever their length."""
     mover = Mover(person.body.bones())
     rest = {b.name: b.matrix_local.to_3x3() for b in rig.data.bones}
     parent = {b.name: b.parent.name if b.parent else None for b in rig.data.bones}
     rig.animation_data_create()
     actions = {}
-    for clip, (poses, fps) in mover.clips().items():
+    for clip, (poses, _) in mover.clips().items():
         action = bpy.data.actions.new(f"{person.who}-{clip}")
         action.use_fake_user = True
         rig.animation_data.action = action
@@ -872,26 +774,25 @@ def animate(person, rig):
         late = round(.035 * (len(poses) - 1)) if clip in GAITS else 0
         before = {}
         for i, pose in enumerate(poses):
-            at = 1 + i * bpy.context.scene.render.fps / fps
             for name, turn in pose["turn"].items():
                 p = parent[name]
                 local = Matrix((pose["turn"][p].T @ turn).tolist()) if p else Matrix(turn.tolist())
-                key(rig, name, rest[name].inverted() @ local @ rest[name], at, before)
+                key(rig, name, rest[name].inverted() @ local @ rest[name], i, before)
             swing = skirts[(i - late) % (len(poses) - 1)] if late else skirts[i]
             for name, (ahead, out) in swing.items():
                 flutter = 2.2 * math.sin(4 * math.pi * i / (len(poses) - 1) + (1 if "b" in name[6] else 0)) if clip in ("jog", "run", "air", "hang") else 0
                 local = Matrix.Rotation(math.radians(-out * .85), 3, "Y") @ Matrix.Rotation(math.radians(ahead + flutter), 3, "X")
-                key(rig, name, rest[name].inverted() @ local @ rest[name], at, before)
+                key(rig, name, rest[name].inverted() @ local @ rest[name], i, before)
             hips = rig.pose.bones["pelvis"]
             hips.location = rest["pelvis"].inverted() @ Vector(pose["shift"])
-            hips.keyframe_insert("location", frame=at)
+            hips.keyframe_insert("location", frame=i)
         actions[clip] = action
     # A track for each, of which the first is on show.
     rig.animation_data.action = None
     for clip, action in actions.items():
         track = rig.animation_data.nla_tracks.new()
         track.name = clip
-        track.strips.new(clip, 1, action)
+        track.strips.new(clip, 0, action)
         track.mute = clip != "idle"
 
 
@@ -952,22 +853,8 @@ def textures():
     denim = np.clip(denim / np.median(legs[legs > .2]) * .5, 0, 1)
     shade = np.repeat(np.repeat(shade, 2, 0), 2, 1)
     save(np.concatenate([np.clip(shade * 1.05, .35, 1), denim, np.zeros_like(denim)], 2), "cloth", 84)
-    for name, asset in {**HAIR, "tail": "ponytail01"}.items():
-        a = pixels(next((ASSETS / f"hair/{asset}").glob("*_diffuse.png")))
-        light, cover = a[..., :3].mean(2), a[..., 3]
-        # Even out the dye: only the strands are wanted.
-        size = 128
-        tile = lambda v: v.reshape(size, 2048 // size, size, 2048 // size).mean((1, 3))
-        broad = tile(light * cover) / np.maximum(tile(cover), .02)
-        broad = np.where(tile(cover) > .05, broad, np.median(light[cover > .7]))
-        at = np.clip((np.arange(2048) + .5) / 2048 * size - .5, 0, size - 1.001)
-        i, f = at.astype(int), at % 1
-        rows = broad[i] * (1 - f)[:, None] + broad[i + 1] * f[:, None]
-        light = light / np.maximum(rows[:, i] * (1 - f) + rows[:, i + 1] * f, .02) * .5
-        light = .5 + (light - .5) * .85
-        a = shrink(np.stack([light * cover, light * cover, light * cover, cover], 2), 1024 if name in ("long", "tail") else 1024)
-        a[..., :3] = np.where(a[..., 3:] > .02, a[..., :3] / np.maximum(a[..., 3:], .02), .4)
-        save(a, f"hair-{name}", 80)
+    save(locks.strands(), "strands", 82)
+    save(np.repeat(locks.stubble()[..., None], 3, 2), "stubble", 80)
     for name, path in (("brows-man", "eyebrows/eyebrow001/eyebrow001"), ("brows-woman", "eyebrows/eyebrow010/eyebrow010"), ("lashes-man", "eyelashes/eyelashes01/eyelashes01"),
                        ("lashes-woman", "eyelashes/eyelashes02/eyelashes02"), ("eyes", "eyes/materials/brown_eye"), 
                        ("shoes", "clothes/shoes01/shoes01_diffuse"), ("trainers", "clothes/shoes05/shoes05_diffuse")):
@@ -998,6 +885,13 @@ def sindhi():
 
 # --- all of it --------------------------------------------------------------------------------
 
+def spot(i, j, wide, low, high):
+    """How to get from a place on the skin's picture, as the game counts them, to one on the picture of what
+    grows there: times and plus, and then the corner and the size of the part it is in."""
+    a, c = (wide / 4 / (high - low)).tolist()
+    return [a, c, float(i / 4 - low[0] * a), float(1 - j / 4 - c + low[1] * c), i / 4, 1 - (j + wide) / 4, wide / 4]
+
+
 def main():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     who = [a for a in args if a in ("man", "woman")] or ["man", "woman"]
@@ -1005,6 +899,7 @@ def main():
     scene = bpy.context.scene
     scene.unit_settings.system = "METRIC"
     scene.render.fps = 30
+    scene.frame_start = 0
     if "--no-textures" not in args:
         textures()
     if "--textures" in args:
@@ -1012,6 +907,8 @@ def main():
     for i, name in enumerate(who):
         person = Person(name).dress()
         rig = skeleton(person)
+        grows, crops = locks.growth(person.head)
+        save(np.repeat(shrink(grows, 1024)[..., None], 3, 2), f"growth-{name}", 88)
         obs = {part: to_blender(f"{name}-{part}", m, person.bones, rig) for part, m in person.parts.items()}
         material = bpy.data.materials.new(name)
         for ob in obs.values():
@@ -1019,13 +916,21 @@ def main():
         animate(person, rig)
         rig["soles"] = person.soles
         rig["eyes"] = float(person.eye[2])
-        for other in scene.objects:
-            other.select_set(other == rig or other.parent == rig)
-        bpy.ops.export_scene.gltf(
-            filepath=str(ROOT / f"public/models/{name}.glb"), export_format="GLB", use_selection=True, export_yup=True, export_extras=True,
-            export_vertex_color="ACTIVE", export_all_vertex_colors=False, export_materials="PLACEHOLDER", export_animations=True,
-            export_animation_mode="NLA_TRACKS", export_force_sampling=True, export_optimize_animation_size=False, export_anim_single_armature=True,
-            export_skins=True, export_def_bones=False)
+        rig["growth"] = {part: spot(*locks.TILES[part], *crops["scalp" if part == "scalp" else "face"]) for part in locks.TILES if part == "scalp" or "face" in crops}
+        # Hair and beards are fetched one style at a time, as they are chosen.
+        files = {}
+        for part, ob in obs.items():
+            kind, _, style = part.partition("-")
+            files.setdefault(f"{name}/{'hair' if kind == 'cap' else kind}-{style}" if style and kind in ("hair", "cap", "beard", "moustache") else name, []).append(ob)
+        (ROOT / f"public/models/{name}").mkdir(exist_ok=True)
+        for path, worn in files.items():
+            for other in scene.objects:
+                other.select_set(other == rig or other in worn)
+            bpy.ops.export_scene.gltf(
+                filepath=str(ROOT / f"public/models/{path}.glb"), export_format="GLB", use_selection=True, export_yup=True, export_extras=True,
+                export_vertex_color="ACTIVE", export_all_vertex_colors=False, export_materials="PLACEHOLDER", export_animations=path == name,
+                export_animation_mode="NLA_TRACKS", export_force_sampling=True, export_optimize_animation_size=False, export_anim_single_armature=True,
+                export_skins=True, export_def_bones=False, export_morph=True, export_morph_normal=False, export_morph_tangent=False)
         print(name, "points", sum(len(m.p) for m in person.parts.values()), {k: len(m.p) for k, m in person.parts.items()}, person.soles)
         rig.location.x = i * 1.4
     if "--no-blend" not in args:

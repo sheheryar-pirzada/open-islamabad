@@ -81,7 +81,7 @@ The code and the models are under the [MIT licence](LICENSE). The data they are 
 - **Buildings:** also Microsoft building footprints, under the ODbL.
 - **Terrain:** Copernicus DEM, © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.
 - **Weather:** [Open-Meteo](https://open-meteo.com/), CC BY 4.0.
-- **People:** bodies, hair and some of the clothes are from [MakeHuman](http://www.makehumancommunity.org), CC0.
+- **People:** bodies and some of the clothes are from [MakeHuman](http://www.makehumancommunity.org), CC0. Hair, beards and moustaches are grown by `tools/person_hair.py`.
 - **Sounds:** from [OpenGameArt](https://opengameart.org), all CC0: footsteps by Fantozzi, qubodup, Corsica_S and TinyWorlds, and field recordings by yorgen of Australwaves.
 
 If you publish the game, keep the credits at the foot of the screen.

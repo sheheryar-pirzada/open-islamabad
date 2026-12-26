@@ -1,25 +1,39 @@
 """How a person moves: each clip as the turn of every bone, frame by frame.
 
 The axes are a body's own: x to its right, y ahead and z up. A turn is from the pose the body was
-modelled in, so the same clip suits any body. Feet follow the ground at the clip's own speed and
-the legs are bent to reach them, so nothing slides when the clip is played at the pace of the player.
+modelled in, so the same clip suits any body. While a foot is down it follows the ground at the clip's
+own speed and the leg is bent to reach it, so nothing slides when the clip is played at the pace of the
+player. While it is in the air the hip and knee bend as they do in people filmed walking and running.
 """
 import math
 
 import numpy as np
 
 FPS = 30
-# How each pace goes: metres a second, seconds a stride, and what share of it a foot is down.
+# How each pace goes: metres a second, seconds a stride, and what share of it a foot is down. `hip`, `knee` and `ankle` are
+# how far each is bent, in degrees, at some moments of a stride while the foot is in the air: rounded from the usual published
+# averages for walking and running (Winter; Novacheck). A thigh is measured from straight down.
+# `rise` is how far the hips go up and down, `sway` from side to side, `drop` how far they tip and `turn` how far they twist, with
+# the chest twisting `chest` against them. The arms swing about `back` by `arm`, their elbows between `elbow` and that and `pump`.
 GAITS = {
-    "stroll": dict(speed=1.1, time=1.14, down=.62, strike=16, off=-48, high=.105, kick=.16, bob=.016, sway=.022, turn=4, chest=5,
-                   lean=1.5, arm=15, back=1, elbow=17, pump=8, wide=8, ahead=-.01, curl=24),
-    "walk": dict(speed=2.0, time=.86, down=.585, strike=21, off=-58, high=.12, kick=.21, bob=.022, sway=.02, turn=7, chest=9,
-                 lean=4, arm=27, back=2, elbow=30, pump=16, wide=9, ahead=-.02, curl=30),
-    "jog": dict(speed=4.0, time=.7, down=.37, strike=9, off=-56, high=.17, kick=.33, bob=-.032, sway=.012, turn=7, chest=12,
-                lean=8, arm=33, back=8, elbow=82, pump=16, wide=13, ahead=-.07, curl=55),
-    "run": dict(speed=7.0, time=.6, down=.245, strike=2, off=-60, high=.27, kick=.47, bob=-.036, sway=.008, turn=10, chest=16,
-                lean=12, arm=47, back=8, elbow=92, pump=24, wide=12, ahead=-.15, curl=62),
+    "stroll": dict(speed=1.1, time=1.14, down=.63, strike=17, off=-52, rise=.021, sway=.024, drop=3.5, turn=4, chest=4, lean=1, arm=13, back=2, elbow=12, pump=9,
+                   wide=7, inward=(5, 5), palm=-30, curl=20, straight=.993, narrow=.78,
+                   hip=[(.7, 10), (.77, 21), (.84, 27), (.92, 27)], knee=[(.7, 55), (.745, 60), (.82, 44), (.91, 15)],
+                 ankle=[(.7, -10), (.78, -2), (.87, 2)]),
+    "walk": dict(speed=2.2, time=.84, down=.585, strike=24, off=-62, rise=.038, sway=.017, drop=4.5, turn=8, chest=8, lean=4, arm=25, back=3, elbow=20, pump=22,
+                 wide=7, inward=(8, 8), palm=-24, curl=30, straight=.994, narrow=.62,
+                 hip=[(.66, 8), (.74, 25), (.82, 34), (.91, 33)], knee=[(.66, 58), (.715, 66), (.8, 48), (.9, 17)],
+                 ankle=[(.66, -14), (.75, -3), (.86, 3)]),
+    "jog": dict(speed=4.0, time=.7, down=.31, strike=8, off=-56, rise=-.032, sway=.009, drop=4, turn=7, chest=10, lean=7, arm=30, back=10, elbow=84, pump=10,
+                wide=12, inward=(3, 13), palm=-14, curl=62, straight=.985, narrow=.45,
+                hip=[(.46, -15), (.58, 12), (.7, 34), (.82, 43), (.92, 37)], knee=[(.46, 56), (.58, 92), (.65, 98), (.76, 78), (.88, 36)],
+                 ankle=[(.46, -20), (.6, -8), (.8, 2)]),
+    "run": dict(speed=7.0, time=.6, down=.205, strike=1, off=-58, rise=-.030, sway=.005, drop=5, turn=10, chest=14, lean=11, arm=48, back=9, elbow=88, pump=14,
+                wide=11, inward=(0, 13), palm=-8, curl=66, straight=.98, narrow=.3,
+                hip=[(.34, -25), (.46, 4), (.6, 44), (.73, 64), (.87, 52)], knee=[(.34, 60), (.46, 107), (.55, 121), (.67, 106), (.8, 66), (.91, 32)],
+                 ankle=[(.34, -24), (.5, -12), (.75, 2)]),
 }
+RUNS = ("jog", "run")
 FINGERS = ("index", "middle", "ring", "pinky")
 
 
@@ -53,6 +67,13 @@ def curve(keys, t):
             s = (t - a) / d
             return (2 * s**3 - 3 * s**2 + 1) * p + (s**3 - 2 * s**2 + s) * d * m + (3 * s**2 - 2 * s**3) * q + (s**3 - s**2) * d * n
     return keys[-1][1]
+
+
+def through(keys, t, first, last):
+    """Smoothly through (time, value) keys, without going past any of them. `first` and `last` are how fast it goes at the ends."""
+    slope = [(q - p) / (b - a) for (a, p), (b, q) in zip(keys, keys[1:])]
+    lean = [first] + [0 if m * n <= 0 else 2 * m * n / (m + n) for m, n in zip(slope, slope[1:])] + [last]
+    return curve([(a, v, m) for (a, v), m in zip(keys, lean)], t)
 
 
 class Mover:
@@ -94,8 +115,9 @@ class Mover:
         for side, s in (("l", -1), ("r", 1)):
             self.put(f"clavicle_{side}", chest @ roll(-s * shrug))
 
-    def arm(self, side, swing, wide, elbow, inward=0, wrist=0, curl=25, thumb=12, palm=-70):
-        """`swing` ahead, `wide` from the body, and `inward` how far the forearm turns across it."""
+    def arm(self, side, swing, wide, elbow, inward=0, wrist=0, curl=25, thumb=12, palm=-28):
+        """`swing` ahead, `wide` from the body, and `inward` how far the forearm turns across it. With a
+        `palm` of 0 the thumbs are ahead on a hanging arm, and below that the backs of the hands turn that way."""
         s = -1 if side == "l" else 1
         chest = self.turn["spine_03"]
         upper, fore, hand = (f"{b}_{side}" for b in ("upperarm", "lowerarm", "hand"))
@@ -106,7 +128,7 @@ class Mover:
         hinge = chest @ down @ yaw(s * inward) @ X
         ahead = rot(hinge, elbow) @ along
         self.put(upper, frame(along, hinge) @ frame(a, rest_hinge).T)
-        # The body was modelled palms down. Turn them in, half of it in the forearm.
+        # Turn the palm, half of it in the forearm.
         self.put(fore, rot(ahead, s * palm * .5) @ frame(ahead, hinge) @ frame(b, rest_hinge).T)
         self.hand(side, rot(ahead, s * palm * .5), wrist, curl, thumb)
 
@@ -165,86 +187,115 @@ class Mover:
 
     # --- walking and running --------------------------------------------------------
 
-    def track(self, g, p):
-        """One foot `p` of the way through its stride, which begins as it lands: the ankle, ahead and up, and its tilt."""
-        size = self.size
-        stride = g["speed"] * g["time"]
-        down, strike, off = g["down"], g["strike"], g["off"]
+    def grounded(self, g, q):
+        """A foot that is down, `q` of the way through its stride, which begins as it lands: the ankle, ahead and up, and its tilt."""
+        down, run = g["down"], g["rise"] < 0
+        flat, rise = (.15 if not run else .22) * down, (.40 if not run else .4) * down * min(1, 1 - 2.2 * (1 - self.size))
+        if q < flat:
+            angle = g["strike"] * (1 - ease(q / flat))
+        else:  # the heel comes up slowly, and then the toes push off
+            angle = g["off"] * max((q - rise) / (down - rise), 0) ** 1.9
+        ahead = -.015 - .02 * g["lean"] / 4
+        ball = g["speed"] * g["time"] * (down / 2 - q) + ahead * self.size + self.toe * .5
+        # It turns about the heel, and then about the ball of the foot, which stays where it is.
+        pivot, spot = (self.heel, ball - self.toe + self.heel) if angle > 0 else (self.toe, ball)
+        c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        return np.array([spot - (pivot * c + self.ankle * s), -(pivot * s - self.ankle * c), angle])
 
-        def tilt(q):
-            flat, rise = .16 * down, (.62 if g["bob"] > 0 else .42) * down
-            if q < flat:
-                return strike * (1 - ease(q / flat))
-            return off * ((q - rise) / (down - rise)) ** 1.7 if q > rise else 0
+    def bent(self, g, q, hip):
+        """How the leg of a foot that is down is bent, from the side: the thigh, the knee and the ankle."""
+        y, z, tilt = self.grounded(g, q)
+        ahead, up = np.array([y, z]) - hip(q)
+        far = min(math.hypot(ahead, up), self.leg * .9985)
+        line = math.degrees(math.atan2(ahead, -up))
+        inner = lambda a, b, c: math.degrees(math.acos(np.clip((a * a + b * b - c * c) / (2 * a * b), -1, 1)))
+        thigh, knee = line + inner(self.thigh, far, self.shin), 180 - inner(self.thigh, self.shin, far)
+        return np.array([thigh, knee, tilt - (thigh - knee)])
 
-        def grounded(q):
-            ball = stride * (down / 2 - q) + g["ahead"] * size + self.toe * .5
-            angle = tilt(q)
-            pivot, spot = (self.heel, ball - self.toe + self.heel) if angle > 0 else (self.toe, ball)
-            c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
-            return np.array([spot - (pivot * c + self.ankle * s), -(pivot * s - self.ankle * c), angle])
-
-        if p <= down:
-            return grounded(p)
-        e = 1e-3
-        a, z = grounded(down), grounded(0)
-        va, vz = (a - grounded(down - e)) / e, (grounded(e) - z) / e
-        va[2], vz[2] = np.clip(va[2], -500, 0), 0
-        air = 1 - down
-        back, through = down + .36 * air, down + .68 * air
-        run = g["bob"] < 0
-        middle = (.5 * a[0] + .5 * z[0])
-        ys = [(down, a[0], va[0] * .55), (back, a[0] + (.16 if run else .24) * (z[0] - a[0]), (z[0] - a[0]) / air * (.9 if run else 1.3)),
-              (through, middle + .28 * (z[0] - middle) + (.12 if run else .08) * size, (z[0] - a[0]) / air * 1.45), (1, z[0], vz[0])]
-        zs = [(down, a[1], va[1] * .8), (back, self.ankle + g["kick"] * size, 0), (through, self.ankle + g["high"] * size, -(.9 if run else .28) * size),
-              (1, z[1], vz[1] if run else 0)]
-        ts = [(down, a[2], va[2] * .5), (back, off * (1.35 if run else 1.05), 60 if run else 160), (through, off * (.35 if run else .02), 190), (1, z[2], 0)]
-        return np.array([curve(ys, p), curve(zs, p), curve(ts, p)])
+    def track(self, g, q, hip):
+        """Where a foot is, whether up or down. `hip` gives where its hip is at any moment, ahead and up."""
+        down = g["down"]
+        if q <= down:
+            return self.grounded(g, q)
+        # It leaves the ground bent as it was, and comes back as it will be, going on at much the same rate.
+        e = 2e-3
+        off, on = self.bent(g, down, hip), self.bent(g, 0, hip)
+        going, coming = (off - self.bent(g, down - e, hip)) / e, (self.bent(g, e, hip) - on) / e
+        thigh, knee, ankle = (through([(down, off[i]), *g[joint], (1, on[i])], q, going[i] * fast, coming[i] * slow)
+                              for i, (joint, fast, slow) in enumerate((("hip", .35, .5), ("knee", .7, 0), ("ankle", .2, 0))))
+        a, b = math.radians(thigh), math.radians(thigh - knee)
+        y, z = hip(q)
+        out = np.array([y + self.thigh * math.sin(a) + self.shin * math.sin(b), z - self.thigh * math.cos(a) - self.shin * math.cos(b), thigh - knee + ankle])
+        # The toes, and the heel, clear the ground.
+        c, s = math.cos(math.radians(out[2])), math.sin(math.radians(out[2]))
+        lowest = self.ankle * c - (self.toe * 1.35 if s < 0 else self.heel) * s
+        out[1] = max(out[1], lowest + .010 * math.sin(math.pi * (q - down) / (1 - down)))
+        return out
 
     def gait(self, name):
-        g = GAITS[name]
-        count = max(round(g["time"] * FPS * 1.6), 28)
-        size, run = self.size, g["bob"] < 0
-        half = abs(self.at["thigh_l"][0]) * (.62 if run else .8)  # how wide the feet fall
+        g = dict(GAITS[name])
+        # Shorter legs take the same strides, so each foot leaves the ground a little sooner, from further up on its toes.
+        g["down"] *= 1 - .75 * (1 - self.size)
+        g["off"] *= 1 + 1.2 * (1 - self.size)
+        g["strike"] *= 1 + 1.5 * (1 - self.size)
+        count, size, run = 48, self.size, g["rise"] < 0
+        half = abs(self.at["thigh_l"][0]) * g["narrow"]  # how wide the feet fall
+        middle = g["down"] / 2
+
+        def carried(p, height):
+            """The hips: highest over a straight leg in walking, and lowest over a bent one in running."""
+            up = g["rise"] * size * wave(2 * (p - middle))
+            if run:  # they drop faster than they rise again
+                up += g["rise"] * size * .16 * math.sin(4 * math.pi * (p - middle))
+            surge = (.010 if not run else .014) * size * math.sin(4 * math.pi * (p - middle) + (.4 if run else 0))
+            return np.array([-g["sway"] * size * math.cos(2 * math.pi * (p - middle)), surge, height + up])
 
         def pose(p, height):
-            mid = g["down"] / 2
-            bob = g["bob"] * size * wave(2 * (p - mid))
-            sway = -g["sway"] * size * math.cos(2 * math.pi * (p - mid))
-            surge = .012 * size * math.sin(4 * math.pi * (p - mid))
-            hips = yaw(-g["turn"] * wave(p)) @ roll((3.2 if not run else 4) * math.cos(2 * math.pi * (p - mid))) @ pitch(-g["lean"] * .75)
-            self.begin((sway, surge, height + bob), hips)
-            chest = yaw(g["chest"] * wave(p - .02)) @ roll(-1.6 * math.cos(2 * math.pi * (p - mid))) @ pitch(-g["lean"] - (1.5 if run else .8) * wave(2 * p))
-            head = yaw(g["chest"] * .12 * wave(p)) @ pitch(-g["lean"] * .3 + .8 * wave(2 * p + .1))
-            self.trunk(chest, head, shrug=3 if run else 0)
+            side_ = math.cos(2 * math.pi * (p - middle))
+            tilt = pitch(-g["lean"] * .7 - (1.0 if not run else 2.0) * wave(2 * (p - middle) + .1))
+            hips = yaw(-g["turn"] * wave(p)) @ roll(g["drop"] * math.cos(2 * math.pi * (p - middle + .04))) @ tilt
+            self.begin(carried(p, height), hips)
+            # The chest goes against the hips, a moment later, and the head keeps nearly still.
+            chest = yaw(g["chest"] * wave(p - .035)) @ roll(-.45 * g["drop"] * side_) @ pitch(-g["lean"] - (1.6 if run else .9) * wave(2 * (p - middle) - .12))
+            head = yaw(g["chest"] * .08 * wave(p - .05)) @ pitch(-g["lean"] * .25 + .7 * wave(2 * (p - middle)))
+            self.trunk(chest, head, shrug=2 if run else 0)
             for side, q, s in (("l", p, -1), ("r", (p + .5) % 1, 1)):
-                y, z, tilt = self.track(g, q)
-                # Toes stay on the ground as the heel comes up.
-                toes = 0 if q <= g["down"] and tilt < 0 else tilt * (.35 if tilt < 0 else 1)
-                if g["down"] < q < g["down"] + .12:
-                    toes = tilt * .35 * ease((q - g["down"]) / .12)
-                self.step(side, (s * half, y + self.at["thigh_l"][1], z), tilt, out=3 if run else 7, toes=toes)
-                swing = -wave(q - .03)
-                bend = g["elbow"] + g["pump"] * (-wave(q - .1) if run else -wave(q - .08))
-                self.arm(side, g["arm"] * swing - g["back"], g["wide"] - 3 * swing, bend, inward=(24 + 14 * swing) if run else 14 + 6 * swing,
-                         wrist=4 + 5 * wave(q - .2), curl=g["curl"])
+                def hip(when, q=q, side=side):
+                    # Only how high and how far ahead matter here, and the twist of the hips moves that a little too.
+                    at = carried((p + when - q) % 1, height)
+                    twist = g["turn"] * wave(p + when - q) * (1 if side == "r" else -1)
+                    return np.array([at[1] + abs(self.at["thigh_l"][0]) * -math.sin(math.radians(twist)) * 1.0, at[2] + self.hip])
+                y, z, angle = self.track(g, q, hip)
+                # The toes stay on the ground as the heel comes up, and hang a little just after.
+                toes = 0 if q <= g["down"] and angle < 0 else angle
+                if q > g["down"] and angle < 0:
+                    toes = angle * ease((q - g["down"]) / .1) * .8
+                x = s * half * (1 + (.25 if not run else .5) * math.sin(math.pi * max(q - g["down"], 0) / (1 - g["down"])))
+                self.step(side, (x, y + self.at["thigh_l"][1], z), angle, out=3 if run else 7, toes=toes)
+                # The arm goes with the other leg, and the forearm follows the upper arm.
+                swing, late = -wave(q - .02), -wave(q - .07)
+                near, far = g["inward"]
+                forward = (1 + late) / 2
+                bend = g["elbow"] + g["pump"] * (forward if not run else forward * 1.4 - .4 * math.cos(4 * math.pi * (q - .07)))
+                self.arm(side, g["arm"] * swing - g["back"], g["wide"] - 2 * swing, bend, inward=near + (far - near) * forward,
+                         wrist=(3 + 5 * -wave(q - .16)) if not run else 4, curl=g["curl"], palm=g["palm"], thumb=17 if not run else 24)
             return self.done()
 
         # As tall as the legs allow, short of locking straight.
         def reach(height):
             worst = 0
-            for i in range(48):
-                pose(i / 48, height)
-                for side, q in (("l", i / 48), ("r", (i / 48 + .5) % 1)):
-                    if q <= g["down"] or q > .93:
-                        y, z, _ = self.track(g, q)
+            for i in range(count):
+                pose(i / count, height)
+                for side, q in (("l", i / count), ("r", (i / count + .5) % 1)):
+                    if q <= g["down"] * .9:
+                        y, z, _ = self.grounded(g, q)
                         ankle = np.array([(-1 if side == "l" else 1) * half, y + self.at["thigh_l"][1], z])
                         worst = max(worst, np.linalg.norm(ankle - self.place[f"thigh_{side}"]))
             return worst / self.leg
         low, high = -.2, .02
-        for _ in range(9):
-            middle = (low + high) / 2
-            low, high = (middle, high) if reach(middle) < (.99 if run else .994) else (low, middle)
+        for _ in range(8):
+            mid = (low + high) / 2
+            low, high = (mid, high) if reach(mid) < g["straight"] else (low, mid)
         return [pose((i % count) / count, low) for i in range(count + 1)], count / g["time"]
 
     # --- the rest -------------------------------------------------------------------
@@ -289,7 +340,7 @@ class Mover:
             ahead, drop = math.radians(12), math.radians(34)
             knee = hip + self.thigh * np.array([s * .12, math.cos(ahead), math.sin(ahead)])
             self.step(side, knee + self.shin * np.array([0, math.sin(drop + .12), -math.cos(drop + .12)]), 22, out=5, toes=22)
-            self.arm(side, 50, 10, 45, inward=16, curl=58, thumb=20)
+            self.arm(side, 50, 10, 45, inward=16, curl=58, thumb=20, palm=-70)
         return [self.done()] * 2, FPS
 
     def hang(self):
@@ -305,7 +356,7 @@ class Mover:
                 knee = hip + self.thigh * np.array([s * .1, math.cos(ahead), math.sin(ahead)])
                 bend = math.radians(24 + 4 * w * s)
                 self.step(side, knee + self.shin * np.array([0, math.sin(bend), -math.cos(bend)]), -14, out=5, toes=-8)
-                self.arm(side, 148 + 2 * w, 14, 42, inward=-14, curl=66, thumb=24)
+                self.arm(side, 148 + 2 * w, 14, 42, inward=-14, curl=66, thumb=24, palm=-70)
             out.append(self.done())
         return out, FPS
 

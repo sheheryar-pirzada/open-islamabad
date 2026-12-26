@@ -20,6 +20,7 @@ class Mesh:
         self.c = np.ones((k, 3)) if c is None else c
         self.n = self.normals() if n is None else n
         self.notes = {}  # for the game
+        self.far = {}  # other shapes, to move towards: where every point is in each
 
     def normals(self):
         """Smooth, and across the seams of a texture too."""
@@ -269,6 +270,10 @@ def to_blender(name, m, bones, rig):
             group = ob.vertex_groups.new(name=bone)
             for i in on.tolist():
                 group.add([i], float(w[i, k]), "REPLACE")
+    if m.far:
+        ob.shape_key_add(name="Basis")
+        for key, p in m.far.items():
+            ob.shape_key_add(name=key).data.foreach_set("co", p.ravel())
     for key, value in m.notes.items():
         ob[key] = value
     ob.parent = rig

@@ -4,23 +4,23 @@
  */
 import * as THREE from 'three'
 import './welcome.css'
-import { allowed, CHOICES, DEFAULT_LOOK, mend, Person, randomLook, swapBody, type Look } from './avatar.ts'
+import { allowed, CHOICES, DEFAULT_LOOK, matters, mend, Person, randomLook, swapBody, type Look } from './avatar.ts'
 
 const KEY = 'islamabad.me'
 const LONGEST = 24
 
 interface Profile { name: string; look: Look }
 
-interface Group { key: keyof Look; label: string | ((look: Look) => string); when?: (look: Look) => boolean }
+interface Group { key: keyof Look; label: string | ((look: Look) => string) }
 
-/** The look is chosen under three tabs. */
+/** The look is chosen under a few tabs. */
 const TABS: { id: string; label: string; close: boolean; groups: Group[] }[] = [
-  { id: 'face', label: 'Face', close: true, groups: [
-    { key: 'skin', label: 'Skin' }, { key: 'beard', label: 'Beard', when: (look) => look.body === 'man' }, { key: 'glasses', label: 'Glasses' }] },
+  { id: 'face', label: 'Face', close: true, groups: [{ key: 'skin', label: 'Skin' }, { key: 'glasses', label: 'Glasses' }] },
   { id: 'hair', label: 'Hair', close: true, groups: [
-    { key: 'hair', label: 'Hair' },
-    { key: 'hairColour', label: (look) => (look.body === 'man' ? 'Hair and beard colour' : 'Hair colour') },
+    { key: 'hair', label: 'Style' }, { key: 'hairLength', label: 'Length' }, { key: 'hairColour', label: 'Colour' }, { key: 'grey', label: 'Going grey' },
     { key: 'headwear', label: 'On the head' }] },
+  { id: 'beard', label: 'Beard', close: true, groups: [
+    { key: 'moustache', label: 'Moustache' }, { key: 'beard', label: 'Beard' }, { key: 'beardLength', label: 'Beard length' }, { key: 'beardColour', label: 'Colour' }] },
   { id: 'clothes', label: 'Clothes', close: false, groups: [
     { key: 'outfit', label: 'Clothes' },
     { key: 'top', label: (look) => (['shalwar', 'kurta'].includes(look.outfit) ? 'Kameez colour' : 'Shirt colour') },
@@ -28,7 +28,7 @@ const TABS: { id: string; label: string; close: boolean; groups: Group[] }[] = [
     { key: 'over', label: 'Worn over' }] },
 ]
 const EXTRA: Group = { key: 'extra', label: (look) => ({ waistcoat: 'Waistcoat colour', shawl: 'Shawl colour' }[look.over] ?? 'Colour') }
-const SWATCHES = new Set<keyof Look>(['skin', 'hairColour', 'top', 'bottom', 'extra'])
+const SWATCHES = new Set<keyof Look>(['skin', 'hairColour', 'beardColour', 'top', 'bottom', 'extra'])
 
 function load(): Profile | null {
   try {
@@ -66,7 +66,7 @@ export class Welcome {
   private game: Game | null = null
   private ready = false
   private started = false
-  private tab = TABS[2]
+  private tab = TABS.find(({ id }) => id === 'clothes')!
   private dialog = make('dialog')
   private name = make('input')
   private go = make('button', 'go')
@@ -109,7 +109,8 @@ export class Welcome {
       button.onkeydown = (event) => {
         const by = { ArrowRight: 1, ArrowLeft: -1 }[event.key]
         if (!by) return
-        const next = TABS[(TABS.indexOf(tab) + by + TABS.length) % TABS.length]
+        const shown = TABS.filter(({ id }) => !find<HTMLElement>(`#tab-${id}`).hidden)
+        const next = shown[(shown.indexOf(tab) + by + shown.length) % shown.length]
         this.open(next)
         find<HTMLElement>(`#tab-${next.id}`).focus()
       }
@@ -222,12 +223,15 @@ export class Welcome {
 
   private change(look: Look) {
     this.look = mend(look)
+    const bearded = matters(this.look, 'beard')
+    this.dialog.querySelector<HTMLElement>('#tab-beard')!.hidden = !bearded
+    if (!bearded && this.tab.id === 'beard') return this.open(TABS.find(({ id }) => id === 'hair')!)
     this.mirror?.show(this.look, this.tab.close)
     // Put the choices out afresh, as some depend on others, without losing the place of a keyboard.
     const active = document.activeElement
     const focused = active instanceof HTMLInputElement && active.type === 'radio' ? active.id : ''
     this.bodies.replaceChildren(this.options({ key: 'body', label: 'Body' }))
-    const groups = this.tab.groups.filter(({ when }) => !when || when(this.look))
+    const groups = this.tab.groups.filter(({ key }) => matters(this.look, key))
     const scarf = this.tab.id === 'hair' && ['cap', 'hijab', 'dupatta'].includes(this.look.headwear)
     if (scarf) groups.push({ key: 'extra', label: this.look.headwear === 'cap' ? 'Cap colour' : 'Scarf colour' })
     if (this.tab.id === 'clothes' && this.look.over !== 'none') groups.push(EXTRA)
@@ -248,8 +252,8 @@ export class Welcome {
       const face = make('span')
       if (SWATCHES.has(key)) {
         const same = text === 'match'
-        face.style.setProperty('--colour', same ? CHOICES.top[this.look.top as 'white'] : text)
-        const name = same ? 'same as the kameez' : value
+        face.style.setProperty('--colour', same ? (key === 'beardColour' ? CHOICES.hairColour[this.look.hairColour as 'black'] : CHOICES.top[this.look.top as 'white']) : text)
+        const name = same ? (key === 'beardColour' ? 'same as the hair' : 'same as the kameez') : value
         radio.setAttribute('aria-label', name)
         option.title = name[0].toUpperCase() + name.slice(1)
         if (same) face.textContent = '='
