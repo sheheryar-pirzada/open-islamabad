@@ -181,7 +181,7 @@ export class Hud {
     }
     const fab = $('modes').querySelector('.hud-fab')
     if (fab) fab.innerHTML = MODE_ICONS[mode]
-    $('help').textContent = `${HELP[mode]}${mode === 'drone' ? '' : ' · N map'}${mode === 'ride' || mode === 'metro' ? '' : ' · G go somewhere'} · L labels · M sound · T time of day`
+    $('help').textContent = `${HELP[mode]}${mode === 'drone' ? '' : ' · N map'}${mode === 'ride' || mode === 'metro' ? '' : ' · G go somewhere'} · L labels · M sound · T time of day${TOUCH ? '' : ' · P photo'}`
   }
 
   private addPad() {

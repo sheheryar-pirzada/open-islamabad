@@ -12,6 +12,8 @@ export interface Prefs {
   muted: boolean
   /** The small map, which the drone goes without. */
   map: boolean
+  /** Whether speed blurs the view. */
+  blur: boolean
   /** Follow the clock in Islamabad, or keep to one time of day. */
   time: TimeChoice
 }
@@ -32,7 +34,7 @@ export interface SaveData {
   earned: number
 }
 
-export const DEFAULT_PREFS: Prefs = { labels: true, muted: false, map: true, time: 'live' }
+export const DEFAULT_PREFS: Prefs = { labels: true, muted: false, map: true, blur: true, time: 'live' }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
@@ -43,6 +45,7 @@ function prefsFrom(value: unknown): Prefs {
   if (typeof raw.labels === 'boolean') prefs.labels = raw.labels
   if (typeof raw.muted === 'boolean') prefs.muted = raw.muted
   if (typeof raw.map === 'boolean') prefs.map = raw.map
+  if (typeof raw.blur === 'boolean') prefs.blur = raw.blur
   if (TIMES.includes(raw.time as TimeChoice)) prefs.time = raw.time as TimeChoice
   return prefs
 }

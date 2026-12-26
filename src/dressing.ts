@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import type { Crew } from './crew.ts'
 import { LAMPS } from './daylight.ts'
 import type { Patch } from './ground.ts'
-import { CROSSED, makeHalo, makeLamplight, makeSpill, Pool, type loadKit } from './kit.ts'
+import { CROSSED, makeHalo, makeLamplight, makeShaft, makeSpill, Pool, type loadKit } from './kit.ts'
 import { Places, SOLID, unpack, type Block, type Packed, type Plot, type Solid } from './planted.ts'
 import type { Parked } from './parked.ts'
 import { BLOCK, PARTS, PLANTS, SCRUB, SHRUB, THICKET, VEHICLES, type Planting, type Vehicle } from './planting.ts'
@@ -38,6 +38,8 @@ export class Dressing {
   private lamplight = [makeLamplight(), makeLamplight(true)]
   private pools: Pool[]
   private halos: Record<string, Pool>
+  /** Phones go without the air lit under the lamps. */
+  private shafts: Record<string, Pool>
   private at = new THREE.Vector3(Infinity, 0, 0)
   private facing = new THREE.Vector3()
   private stale = true
@@ -59,6 +61,10 @@ export class Dressing {
       const { geometry, material } = makeHalo(heads)
       return [name, new Pool(geometry, material, false)]
     }))
+    this.shafts = Object.fromEntries((this.reach < 1 ? [] : Object.entries(LIT)).map(([name, { heads }]) => {
+      const { geometry, material } = makeShaft(heads)
+      return [name, new Pool(geometry, material, false)]
+    }))
     for (const pool of this.all()) this.group.add(pool.group)
   }
 
@@ -69,7 +75,7 @@ export class Dressing {
   }
 
   private all(): Pool[] {
-    return [...this.plants.flat(), ...this.parts.filter((pool) => pool !== null), ...this.pools, ...Object.values(this.halos)]
+    return [...this.plants.flat(), ...this.parts.filter((pool) => pool !== null), ...this.pools, ...Object.values(this.halos), ...Object.values(this.shafts)]
   }
 
   /** Whether what stands at a position is worked out, or never will be. If not, it is asked for. */
@@ -114,7 +120,7 @@ export class Dressing {
     const camera = view.position
     const facing = view.getWorldDirection(new THREE.Vector3())
     this.wait -= dt
-    for (const pool of [...this.pools, ...Object.values(this.halos)]) pool.group.visible = LAMPS.value > 0.01
+    for (const pool of [...this.pools, ...Object.values(this.halos), ...Object.values(this.shafts)]) pool.group.visible = LAMPS.value > 0.01
     for (const { material } of this.lamplight) material.opacity = LAMPS.value * 0.5
     this.spill.material.opacity = LAMPS.value * 0.62
     this.parts[PARTS.indexOf('spill')]!.group.visible = LAMPS.value > 0.01
@@ -193,6 +199,7 @@ export class Dressing {
           if (!(name in LIT)) return
           this.pools[LIT[name].both ? 1 : 0].add(places)
           this.halos[name].add(places)
+          if (d < 260) this.shafts[name]?.add(places)
         })
       }
     }

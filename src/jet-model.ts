@@ -23,7 +23,7 @@ const HINGES: Record<string, [THREE.Vector3, THREE.Vector3]> = {
 }
 /** Where the pilot's eyes are. */
 export const EYE = at(0, 0.985, -3.96)
-const NOZZLE = 6.2 // metres behind the middle
+export const NOZZLE = 6.2 // metres behind the middle
 const TIPS = [at(-4.76, 0, 3.6), at(4.76, 0, 3.6)]
 const WINGTIPS = [at(-4.57, 0, 3), at(4.57, 0, 3)]
 

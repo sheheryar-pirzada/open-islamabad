@@ -166,6 +166,11 @@ export class Atmosphere {
     return this.air.rain * (1 - this.air.snow)
   }
 
+  /** How far hot roads make the air above them shimmer, 0 to 1. */
+  get heat() {
+    return smoothstep(this.now?.temperature ?? 20, 31, 41) * smoothstep(SUN.y, 0.25, 0.6) * (1 - WET.value) * (1 - this.air.cloud ** 1.6)
+  }
+
   /** How far fog and rain call for headlights in the daytime, 0 to 1. */
   get dim() {
     return Math.max(smoothstep(1 / this.air.visibility, 1 / 5000, 1 / 1500), smoothstep(this.air.rain, 0.3, 0.8) * 0.8)
