@@ -5,7 +5,7 @@ import { sizes } from './bc7.ts'
 import type { Crew } from './crew.ts'
 import { GROUND_FRAGMENT, GROUND_PARS } from './detail.ts'
 import { SORTS, wallMaterial, wallShadows, type Wall } from './facade.ts'
-import { groundUniforms, RELIEF_FRAGMENT, SHINE_FRAGMENT } from './ground.ts'
+import { GLOSS_PARS, groundUniforms, RELIEF_FRAGMENT, SHINE_FRAGMENT } from './ground.ts'
 import { PAINT, paintGround } from './paint.ts'
 import { timed } from './timing.ts'
 import { trenchShader, type Underpass } from './underpass.ts'
@@ -97,6 +97,7 @@ export function groundMaterial(trenches: Underpass[]): THREE.MeshLambertMaterial
         vec3 slab = inverseTransformDirection( normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) ), viewMatrix );
         if ( inTrench( groundAt, abs( slab.y ) < 0.5 ) ) discard;` : '')
       .replace('#include <color_fragment>', GROUND_FRAGMENT)
+      .replace('#include <lights_lambert_pars_fragment>', `#include <lights_lambert_pars_fragment>\n${GLOSS_PARS}`)
       .replace('#include <normal_fragment_maps>', RELIEF_FRAGMENT)
       .replace('#include <opaque_fragment>', SHINE_FRAGMENT)
   }
