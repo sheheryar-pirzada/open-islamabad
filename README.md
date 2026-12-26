@@ -1,6 +1,6 @@
 # Open Islamabad
 
-**[Play it in your browser](https://open-islamabad.pages.dev)** (a first visit downloads about 31 MB)
+**[Play it in your browser](https://open-islamabad.pages.dev)** (a first visit downloads about 34 MB)
 
 Explore Islamabad in the browser: on foot, at the wheel, in a taxi, on the Metro Bus, under a paraglider, in an F-16 or as a drone. The streets, buildings and hills are laid out from open map data. Faisal Mosque, the Pakistan Monument, the Centaurus, COMSATS University and the Metro stations are modelled by hand.
 
@@ -65,6 +65,10 @@ The clouds and the rain are made in Blender too, with `npm run clouds` and `npm 
 
 To see some weather, add `?weather=` and a [WMO code](https://open-meteo.com/en/docs#weather_variable_documentation) to the address: 2 for scattered clouds, 3 for overcast or 65 for heavy rain. `&time=evening` picks the time of day.
 
+## Ground up close
+
+Asphalt, paving, soil and gravel take their grain from photographs, and their colours from the game. `npm run ground` fetches the photographs and packs each into one grey picture of how light it is, how high, and how far it leans. The shader is in `src/ground.ts`.
+
 ## Ground pictures
 
 The roads and parks seen from a distance are pictures, drawn as you play and then packed small for the graphics card. The packing is done by `src/bc7.c`, compiled to WebAssembly. `npm run packer` compiles it again after a change, and needs only uv.
@@ -82,6 +86,7 @@ The code and the models are under the [MIT licence](LICENSE). The data they are 
 - **Terrain:** Copernicus DEM, © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.
 - **Weather:** [Open-Meteo](https://open-meteo.com/), CC BY 4.0.
 - **People:** bodies and some of the clothes are from [MakeHuman](http://www.makehumancommunity.org), CC0. Hair, beards and moustaches are grown by `tools/person_hair.py`.
+- **Ground:** photographs from [Poly Haven](https://polyhaven.com), all CC0: Asphalt Pit Lane, Brick Pavement 03, Dry Ground Rocks and Floor Pebbles 01.
 - **Sounds:** from [OpenGameArt](https://opengameart.org), all CC0: footsteps by Fantozzi, qubodup, Corsica_S and TinyWorlds, and field recordings by yorgen of Australwaves.
 
 If you publish the game, keep the credits at the foot of the screen.

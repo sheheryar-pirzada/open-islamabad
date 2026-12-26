@@ -90,6 +90,8 @@ export const GROUND_FRAGMENT = `diffuseColor.rgb *= vColor.rgb;
   watery = mix( farWater, watery, close );
   slick = mix( farSlick, slick, close );
   relief *= close;
+  tilted *= close;
+  proud = mix( 0.5, proud, close );
   wild = mix( wild, 1.0, close ); // the plan knows better
   rocky *= wild; hillGreen *= wild;
   rocky *= 1.0 - close * max( max( plan.g, plan.b ), watery ); // not on roads
@@ -116,6 +118,7 @@ export const GROUND_FRAGMENT = `diffuseColor.rgb *= vColor.rgb;
     relief += canopy * ( 1.8 * bush.x * seen2.x + 6.0 * clump );
   }
   diffuseColor.rgb = mix( diffuseColor.rgb, stone, rocky );
+  tilted *= ( 1.0 - rocky ) * ( 1.0 - watery );
   relief += rocky * ( 0.5 * bed + 0.25 * grain( groundAt * 0.9 ) ) * ( 1.0 - smoothstep( 60.0, 400.0, grainFar ) );
   // Rain darkens everything, hard ground most.
   diffuseColor.rgb *= 1.0 - wet * ( 0.25 + 0.3 * slick ) * ( 1.0 - watery );

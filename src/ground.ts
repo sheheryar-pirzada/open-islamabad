@@ -6,6 +6,7 @@
 import * as THREE from 'three'
 import { trenchShader } from './underpass.ts'
 import { wind } from './kit.ts'
+import { loadPhotos, plainPhotos } from './photos.ts'
 import type { World } from './world.ts'
 
 /**
@@ -112,10 +113,15 @@ export const groundUniforms = {
   detailTexel: { value: 0.2 }, // metres
   detailOn: { value: 0 },
   groundNoise: { value: null as THREE.Texture | null },
+  groundPhotos: { value: plainPhotos() },
 }
 
 export function prepareGround(anisotropy: number) {
   groundUniforms.groundNoise.value = makeNoise(anisotropy)
+  loadPhotos(anisotropy).then((photos) => {
+    groundUniforms.groundPhotos.value.dispose()
+    groundUniforms.groundPhotos.value = photos
+  }).catch(console.warn) // and the ground stays plainer
 }
 
 const vec3 = (colour: string) => {
@@ -143,7 +149,27 @@ const SHARED = /* glsl */`
   }`
 
 export const SURFACE_PARS = /* glsl */`${SHARED}
+  uniform highp sampler2DArray groundPhotos;
   float relief = 0.0; // height of the surface in metres, for the light to catch
+  vec2 tilted = vec2( 0.0 ); // how far its grain leans east and south
+  vec2 stepX, stepY; // metres to the next pixel, worked out before any choice is made
+  float proud = 0.5; // how high its grain stands, from 0 to 1
+  // One of the photographs, turned and laid so many metres wide: light, height and lean. They even out in the distance, where near reaches 0.
+  vec4 photo( vec2 at, float which, float wide, mat2 turn, float near ) {
+    mat2 lay = turn / wide;
+    vec4 t = textureGrad( groundPhotos, vec3( lay * at, which ), lay * stepX, lay * stepY );
+    return vec4( mix( 0.5, t.x, near ), mix( 0.5, t.y, near ), ( ( t.zw * 2.0 - 1.0 ) * turn ) * near );
+  }
+  // The same laid twice over, one way in some places and another in others, so that it is not seen to repeat.
+  vec4 scattered( vec2 at, float which, float wide, float where, float near ) {
+    float other = smoothstep( 0.42, 0.58, where );
+    vec4 a = vec4( 0.0 ), b = vec4( 0.0 );
+    if ( other < 1.0 ) a = photo( at, which, wide, mat2( 0.8, 0.6, -0.6, 0.8 ), near );
+    if ( other > 0.0 ) b = photo( at + 0.37 * wide, which, wide, mat2( -0.28, 0.96, -0.96, -0.28 ), near );
+    return mix( a, b, other );
+  }
+  // How much lighter or darker than usual. Pale stones are a little warmer than dark ones.
+  vec3 toned( float light, float warmth ) { return 4.0 * light * light * ( 1.0 + warmth * ( light - 0.5 ) * vec3( 1.0, 0.1, -1.2 ) ); }
   vec2 ripple( vec2 p, vec2 e ) {
     return vec2( texture2D( groundNoise, p + e.xy ).r - texture2D( groundNoise, p - e.xy ).r, texture2D( groundNoise, p + e.yx ).r - texture2D( groundNoise, p - e.yx ).r );
   }
@@ -169,44 +195,58 @@ export const SURFACE_PARS = /* glsl */`${SHARED}
     vec4 close = texture2D( groundNoise, at / 1.7 );
 
     float fine = 1.0 - smoothstep( 0.01, 0.06, pixel );
-    vec3 soil = mix( ${vec3(SOIL)}, natural, 0.35 ) * ( 0.62 + 0.38 * close.g + 0.38 * clumps.r );
-    soil *= 1.0 + 0.5 * smoothstep( 0.74, 0.86, texture2D( groundNoise, at / 4.3 ).g ); // pebbles
+    // The photographs are looked at only where they can be seen, and only those of what is here.
+    stepX = dFdx( at ); stepY = dFdy( at );
+    float sharpest = min( length( stepX ), length( stepY ) ), near = 1.0 - smoothstep( 0.02, 0.06, sharpest );
+    vec4 grit = vec4( 0.5, 0.5, 0.0, 0.0 );
+    vec3 soil = mix( ${vec3(SOIL)}, natural, 0.35 ) * ( 0.84 + 0.38 * clumps.r );
+    if ( near > 0.0 && loose > 0.03 && thick < 0.99 ) grit = scattered( at, 2.0, 3.0, clumps.g, near );
+    soil *= toned( grit.x, 0.5 );
     vec3 grass = turf( thick, patches, clumps.r ) * ( 0.45 + 0.75 * close.b + 0.35 * clumps.g );
     float covered = growth( thick, patches, clumps.r );
-    vec3 c = mix( soil, grass, smoothstep( 0.3, 0.7, covered + ( close.b - 0.5 ) * 0.9 * covered * ( 1.0 - covered ) * 4.0 ) );
+    float hidden = smoothstep( 0.3, 0.7, covered + ( close.b - 0.5 ) * 0.9 * covered * ( 1.0 - covered ) * 4.0 );
+    vec3 c = mix( soil, grass, hidden );
+    tilted = grit.zw * ( 1.0 - hidden );
+    proud = mix( grit.y, 0.5, hidden );
 
-    relief = mix( 0.02 * close.g + 0.05 * clumps.r, 0.035 * close.b + 0.09 * clumps.r, covered );
+    relief = mix( 0.05 * clumps.r, 0.035 * close.b + 0.09 * clumps.r, covered );
 
-    // Concrete pavers, square to the city's grid.
-    vec2 p = mat2( 0.8419, 0.5396, -0.5396, 0.8419 ) * at / vec2( 0.4, 0.2 );
-    p.x += 0.5 * mod( floor( p.y ), 2.0 );
-    vec2 joint = abs( fract( p ) - 0.5 ) * vec2( 0.4, 0.2 );
-    float gap = max( smoothstep( 0.194 - pixel, 0.196 + pixel * 0.3, joint.x ), smoothstep( 0.094 - pixel, 0.096 + pixel * 0.3, joint.y ) );
-    float near = 1.0 - smoothstep( 0.03, 0.12, pixel );
-    float each = fract( sin( dot( mod( floor( p ), 512.0 ), vec2( 12.99, 78.23 ) ) ) * 4375.5 ) - 0.5;
-    vec3 paving = ${vec3(PAVING)} * ( 0.68 + 0.24 * close.g + 0.4 * clumps.r ) * ( 1.0 + near * ( 0.2 * each - 0.42 * gap ) );
+    // Interlocking concrete pavers, square to the city's grid.
+    vec4 block = vec4( 0.5, 0.5, 0.0, 0.0 );
+    if ( near > 0.0 && paved > 0.01 ) block = photo( at, 1.0, 2.5, mat2( 0.8419, 0.5396, -0.5396, 0.8419 ), near );
+    vec3 paving = ${vec3(PAVING)} * ( 0.8 + 0.4 * clumps.r ) * toned( block.x, 0.1 );
     float laid = cut( paved / max( paved + loose, 0.02 ), 0.5, zoom );
     c = mix( c, paving, laid );
-    relief = mix( relief, 0.004 * close.g - 0.01 * gap * near, laid );
+    relief *= 1.0 - laid;
+    tilted = mix( tilted, block.zw, laid );
+    proud = mix( proud, block.y, laid );
 
     // Loose stones, thinning out unevenly into the grass.
-    float stones = texture2D( groundNoise, at / 3.1 ).g;
-    vec3 shingle = ${vec3(GRAVEL)} * ( 0.5 + 0.45 * close.g + 0.45 * clumps.r ) * ( 1.0 + 0.55 * smoothstep( 0.6, 0.8, stones ) - 0.3 * smoothstep( 0.4, 0.2, stones ) );
     float strewn = gravel / max( gravel + loose, 0.02 );
-    float loosely = smoothstep( 0.3, 0.7, strewn + ( close.b - 0.5 ) * 1.2 * strewn * ( 1.0 - strewn ) * 4.0 );
+    vec4 stones = vec4( 0.5, 0.5, 0.0, 0.0 );
+    if ( near > 0.0 && gravel > 0.01 ) stones = scattered( at, 3.0, 2.6, clumps.g, near );
+    vec3 shingle = ${vec3(GRAVEL)} * ( 0.8 + 0.45 * clumps.r ) * toned( stones.x, 0.5 );
+    float loosely = smoothstep( 0.3, 0.7, strewn + ( stones.y - 0.5 ) * 1.2 * strewn * ( 1.0 - strewn ) * 4.0 );
     c = mix( c, shingle, loosely );
-    relief = mix( relief, 0.05 * stones, loosely );
+    relief *= 1.0 - loosely;
+    tilted = mix( tilted, stones.zw, loosely );
+    proud = mix( proud, stones.y, loosely );
 
-    vec3 asphalt = ${vec3(ASPHALT)} * ( 0.6 + 0.42 * close.g + 0.38 * patches );
+    vec3 asphalt = ${vec3(ASPHALT)} * ( 0.81 + 0.38 * patches );
+    vec4 tar = vec4( 0.5, 0.5, 0.0, 0.0 );
+    if ( near > 0.0 && road > 0.01 ) tar = scattered( at, 0.0, 2.0, patches, near );
+    asphalt *= toned( tar.x, 0.2 );
     // Cracks follow the contours of the noise. Dividing by its slope keeps them about a centimetre wide.
     float slope = max( length( vec2( dFdx( clumps.r ), dFdy( clumps.r ) ) ) / pixel, 0.02 );
     float crack = 1.0 - smoothstep( 0.004, 0.014 + pixel, abs( clumps.r - 0.5 ) / slope );
     asphalt *= 1.0 - 0.3 * crack * smoothstep( 0.55, 0.7, patches ) * ( 1.0 - smoothstep( 0.02, 0.08, pixel ) );
     vec3 paint = mix( vec3( 0.55, 0.54, 0.5 ), ${vec3(AMBER)}, smoothstep( 0.1, 0.3, amber / max( painted, 0.01 ) ) );
-    asphalt = mix( asphalt, paint, cut( painted, 0.5, zoom ) * ( 0.55 + 0.5 * close.g ) );
+    asphalt = mix( asphalt, paint, cut( painted, 0.5, zoom ) * ( 0.55 + 0.5 * close.g ) * ( 0.7 + 0.6 * tar.y ) ); // worn off the stones, and never in the pits
     float driven = cut( road, 0.5, zoom );
     c = mix( c, asphalt, driven );
-    relief = mix( relief, 0.006 * close.g, driven ) * fine;
+    relief *= ( 1.0 - driven ) * fine;
+    tilted = mix( tilted, tar.zw, driven );
+    proud = mix( proud, tar.y, driven );
     slick = max( driven, laid * 0.7 );
     watery = cut( water, 0.5, zoom );
     return mix( c, ${vec3(WATER)}, watery );
@@ -349,7 +389,28 @@ export const RELIEF_FRAGMENT = /* glsl */`
     float size = max( length( slope ), 1e-6 );
     slope *= min( 1.0, 0.9 * abs( area ) / size ); // no steeper than the light can make sense of
     normal = normalize( abs( area ) * normal + slope );
+    normal = normalize( normal + mat3( viewMatrix ) * vec3( tilted.x, 0.0, tilted.y ) );
   }`
+
+/**
+ * Roads and paving shine a little towards a low sun, as rough as they are. Goes after what works out the light, whose
+ * plain surfaces are dull from every side.
+ */
+export const GLOSS_PARS = /* glsl */`
+  void RE_Direct_Ground( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
+    RE_Direct_Lambert( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+    float lit = saturate( dot( geometryNormal, directLight.direction ) );
+    if ( slick < 0.01 || lit <= 0.0 ) return;
+    vec3 between = normalize( directLight.direction + geometryViewDir );
+    float rough = mix( 0.68, 0.4, wet ), a = rough * rough, a2 = a * a;
+    float nh = saturate( dot( geometryNormal, between ) ), nv = max( dot( geometryNormal, geometryViewDir ), 0.02 );
+    float d = nh * nh * ( a2 - 1.0 ) + 1.0;
+    float seen = 0.5 / ( lit * sqrt( nv * nv * ( 1.0 - a2 ) + a2 ) + nv * sqrt( lit * lit * ( 1.0 - a2 ) + a2 ) );
+    float fresnel = 0.04 + 0.96 * pow( 1.0 - saturate( dot( geometryViewDir, between ) ), 5.0 );
+    reflectedLight.directDiffuse += directLight.color * lit * slick * fresnel * seen * a2 / ( PI * d * d );
+  }
+  #undef RE_Direct
+  #define RE_Direct RE_Direct_Ground`
 
 /** Lakes, streams and wet roads, which reflect the sky. Goes in place of the last step of lighting. */
 export const SHINE_FRAGMENT = /* glsl */`
@@ -370,7 +431,7 @@ export const SHINE_FRAGMENT = /* glsl */`
     float gust = texture2D( groundNoise, ( groundAt - along * seconds * 1.6 ) * mat2( along.x, along.y * 3.0, along.y, - along.x * 3.0 ) / 900.0 ).r;
     calm *= 0.5 + 1.1 * gust;
     // Puddles lie in the hollows of roads and pavements.
-    float hollow = texture2D( groundNoise, groundAt / 23.0 ).r * 0.7 + texture2D( groundNoise, clumpAt( groundAt ) ).r * 0.3;
+    float hollow = texture2D( groundNoise, groundAt / 23.0 ).r * 0.7 + texture2D( groundNoise, clumpAt( groundAt ) ).r * 0.3 + ( 0.5 - proud ) * 0.1;
     float puddle = slick * wet * smoothstep( 0.62 - 0.12 * wet, 0.68, hollow );
     // Rings spread from where the drops land, on puddles and open water alike.
     vec2 rings = pour > 0.01 && off < 26.0 ? ( ringed( groundAt * 3.1, 0.0 ) + ringed( groundAt * 2.3 + 7.7, 0.5 ) ) * pour * 0.2 * ( 1.0 - smoothstep( 8.0, 26.0, off ) ) : vec2( 0.0 );
